@@ -1,0 +1,43 @@
+[INIT] native_runtime prototype start, log=C:\Users\law\Downloads\Project PaymeBack\analysis\native_runtime.log
+[IMPORT] data object 'SL_IID_ANDROIDSIMPLEBUFFERQUEUE' -> 0x30002000
+[IMPORT] data object 'SL_IID_ANDROIDCONFIGURATION' -> 0x30003000
+[IMPORT] data object 'SL_IID_ENGINE' -> 0x30004000
+[IMPORT] data object 'SL_IID_PLAY' -> 0x30005000
+[IMPORT] data object 'stdout' -> 0x30006000
+[IMPORT] data object 'stderr' -> 0x30007000
+[IMPORT] data object '__stack_chk_guard' -> 0x30008000
+[IMPORT] data object '__sF' -> 0x30009000
+[LOAD] libpayback3.so: mapped at 0x40000000, 2948 relocations, 2756 defined symbols, 354 undefined
+[JNI] built JavaVM@0x30000100 JNIEnv@0x30000400 with 233 native-interface thunks
+[INIT] calling JNI_OnLoad(JavaVM*, NULL)
+[FAULT] invalid memory access type=19 addr=0x0 size=8 value=0x0 pc=0x40115b08 (JNI_OnLoad+0x8c) lr=0x40115ac8 (JNI_OnLoad+0x4c)
+[REGS] x0=0x0 x1=0x400641a1 x2=0x10006 x3=0x0 x4=0x0 x5=0x0 x6=0x0 x7=0x0
+[REGS] sp=0x607fdfb0 fp=0x607fdfc0 lr=0x40115ac8 pc=0x40115b08
+[TRACE] last executed instruction addresses (oldest first):
+[TRACE]   pc=0x40115a7c JNI_OnLoad+0x0  lr=0x70000000 x0=0x30000100 x1=0x0
+[TRACE]   pc=0x40115a80 JNI_OnLoad+0x4  lr=0x70000000 x0=0x30000100 x1=0x0
+[TRACE]   pc=0x40115a84 JNI_OnLoad+0x8  lr=0x70000000 x0=0x30000100 x1=0x0
+[TRACE]   pc=0x40115a88 JNI_OnLoad+0xc  lr=0x70000000 x0=0x30000100 x1=0x0
+[TRACE]   pc=0x40115a8c JNI_OnLoad+0x10  lr=0x70000000 x0=0x30000100 x1=0x0
+[TRACE]   pc=0x40115a90 JNI_OnLoad+0x14  lr=0x70000000 x0=0x30000100 x1=0x0
+[TRACE]   pc=0x40115a94 JNI_OnLoad+0x18  lr=0x70000000 x0=0x30000100 x1=0x0
+[TRACE]   pc=0x40115a98 JNI_OnLoad+0x1c  lr=0x70000000 x0=0x30000100 x1=0x0
+[TRACE]   pc=0x40115a9c JNI_OnLoad+0x20  lr=0x70000000 x0=0x30000100 x1=0x0
+[TRACE]   pc=0x40115aa0 JNI_OnLoad+0x24  lr=0x70000000 x0=0x30000100 x1=0x0
+[TRACE]   pc=0x40115aa4 JNI_OnLoad+0x28  lr=0x70000000 x0=0x30000100 x1=0x0
+[TRACE]   pc=0x40115aa8 JNI_OnLoad+0x2c  lr=0x70000000 x0=0x30000100 x1=0x0
+[TRACE]   pc=0x40115aac JNI_OnLoad+0x30  lr=0x70000000 x0=0x30000100 x1=0x607fdfb0
+[TRACE]   pc=0x40115ab0 JNI_OnLoad+0x34  lr=0x70000000 x0=0x30000100 x1=0x607fdfb0
+[TRACE]   pc=0x40115ab4 JNI_OnLoad+0x38  lr=0x70000000 x0=0x30000100 x1=0x607fdfb0
+[TRACE]   pc=0x40115ab8 JNI_OnLoad+0x3c  lr=0x70000000 x0=0x30000100 x1=0x607fdfb0
+[TRACE]   pc=0x40115abc JNI_OnLoad+0x40  lr=0x70000000 x0=0x30000100 x1=0x607fdfb0
+[TRACE]   pc=0x40115ac0 JNI_OnLoad+0x44  lr=0x70000000 x0=0x30000100 x1=0x607fdfb0
+[TRACE]   pc=0x40115ac4 JNI_OnLoad+0x48  lr=0x70000000 x0=0x30000100 x1=0x607fdfb0
+[TRACE]   pc=0x40115ac8 JNI_OnLoad+0x4c  lr=0x40115ac8 x0=0x0 x1=0x607fdfb0
+[TRACE]   pc=0x40115afc JNI_OnLoad+0x80  lr=0x40115ac8 x0=0x0 x1=0x607fdfb0
+[TRACE]   pc=0x40115b00 JNI_OnLoad+0x84  lr=0x40115ac8 x0=0x0 x1=0x607fdfb0
+[TRACE]   pc=0x40115b04 JNI_OnLoad+0x88  lr=0x40115ac8 x0=0x0 x1=0x40064000
+[TRACE]   pc=0x40115b08 JNI_OnLoad+0x8c  lr=0x40115ac8 x0=0x0 x1=0x400641a1
+[UCERR] Invalid memory read (UC_ERR_READ_UNMAPPED) at pc=0x40115b08 (JNI_OnLoad+0x8c)
+[RUN] call 0x40115a7c (JNI_OnLoad+0x0): STOPPED at 0x40115b08 (JNI_OnLoad+0x8c), x0=0x0, 0.02s
+[INIT] stopped during JNI_OnLoad

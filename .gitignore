@@ -1,0 +1,25 @@
+# Extracted game data and local overlays are never committed
+extracted/
+mods/
+
+# Binary packages and native libraries are never committed
+*.xapk
+*.apk
+*.so
+
+# Build output
+build/
+
+# Runtime logs
+paymeback.log
+paymeback_assets.log
+
+# Decompiler output contains the title's own code; never committed
+decompiled/
+
+# Project-local tools and scratch space
+tools/jadx/
+.tmp/
+analysis/emulator_*.out
+analysis/emulator_*.err
+analysis/logcat_session.log
