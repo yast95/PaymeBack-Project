@@ -3,7 +3,7 @@
 Date: 2026-12-21
 Scope: local package `extracted/arm64/lib/arm64-v8a/libpayback3.so` (aarch64, 6,133,608 B) driven directly
 on this Windows x86_64 PC with no emulator and no VM.
-Tooling: `runtime/a64runtime.py` on Python 3.14 with Unicorn Engine 2.1.4 (`tools/pylib`, project-local),
+Tooling: `runtime/a64runtime.py` on Python 3.14 with Unicorn Engine 2.1.4 (pip package, see `requirements.txt`),
 Capstone 5.0.7 for disassembly (`runtime/disasm.py`).
 Canonical run log: `analysis/native_runtime.log` (overwritten by every run).
 
@@ -24,8 +24,8 @@ pinpoints exactly which platform services a real no-emulator port would have to 
 ## How to run
 
 ```
-cd C:\Users\law\Documents\GitHub\PaymeBack-Project
-C:\Users\law\AppData\Local\Programs\Python\Python314\python.exe runtime\a64runtime.py --call all --timeout 25
+cd <project-root>
+python runtime\a64runtime.py --call all --timeout 25
 ```
 
 Options: `--call init_array|JNI_OnLoad|initializeNativeCode|all`, `--only N` (single `.init_array` entry),
@@ -163,7 +163,9 @@ runtime behaviour is unchanged.
 | `analysis/native-runtime.md` | this document |
 | `.gitignore` | added `.runtime-data/`, `__pycache__/`, `analysis/native_runtime.out` |
 
-`runtime/a64runtime.py` needs the local copy of `extracted/` (library + assets) and the uncommitted
-`tools/pylib` packages (Unicorn 2.1.4, Capstone 5.0.7); neither is committed (see `AGENTS.md`).
+`runtime/a64runtime.py` needs the local copy of `extracted/` (library + assets) and the Python
+packages in `requirements.txt` (Unicorn 2.1.4, Capstone 5.0.7), installed with
+`pip install -r requirements.txt`; they are not committed (`tools/pylib/` is a gitignored local
+install target only; see `AGENTS.md` and `NOTICE`).
 
 AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · wrote the user-mode aarch64 runtime prototype and documented its execution trace and Vulkan blocker

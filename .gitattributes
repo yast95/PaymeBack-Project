@@ -1,0 +1,18 @@
+# Normalize line endings: text files are stored LF in the repository and
+# checked out LF on every platform, so Windows and Linux runs agree.
+* text=auto eol=lf
+
+# Binary assets and logs that must never be rewritten.
+*.dll binary
+*.lib binary
+*.obj binary
+*.jar binary
+*.xapk binary
+*.apk binary
+*.so binary
+*.png binary
+*.jpg binary
+*.ico binary
+
+# Evidence logs are kept byte-for-byte as captured.
+analysis/*.log -text

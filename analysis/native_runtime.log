@@ -1,4 +1,4 @@
-[INIT] native_runtime prototype start, log=C:\Users\law\Documents\GitHub\PaymeBack-Project\analysis\native_runtime.log
+[INIT] native_runtime prototype start, log=<project-root>\analysis\native_runtime.log
 [IMPORT] data object 'SL_IID_ANDROIDSIMPLEBUFFERQUEUE' -> 0x30002000
 [IMPORT] data object 'SL_IID_ANDROIDCONFIGURATION' -> 0x30003000
 [IMPORT] data object 'SL_IID_ENGINE' -> 0x30004000
@@ -77,7 +77,7 @@
 [JNI]   RegisterNatives  GAME_CloudSaveComplete()V -> 0x4011a098 (Java_net_apex_1designs_pb3_PaybackActivity_GAME_1CloudSaveComplete+0x0)
 [JNI] RegisterNatives(cls=0x1008, n=1) recorded 21 method(s) for class
 [RUN] call 0x40115a7c (JNI_OnLoad+0x0): returned, x0=0x10006, 0.01s
-[INIT] calling initializeNativeCode at 0x4056f930 with fake env/activity/vm/activity, paths='C:\Users\law\Documents\GitHub\PaymeBack-Project\.runtime-data\files'
+[INIT] calling initializeNativeCode at 0x4056f930 with fake env/activity/vm/activity, paths='<project-root>\.runtime-data\files'
 [ALOG] (3) GameActivity: GameActivity_register
 [JNI] FindClass('com/google/androidgamesdk/GameActivity') -> fake class 0x1028
 [JNI] GetMethodID(cls=0x1028, 'finish', '()V') -> fake id 0x1030
@@ -118,9 +118,9 @@
 [ALOG] (3) GameActivity: SDK version: 33
 [SYS] pipe(flags=0x400617c5) -> rfd=10 wfd=11
 [LOOPER] addFd(looper=0x3000a000, fd=10, ident=0x0, events=0x1, cb=0x4057196c, data=0x50003c70)
-[JNI] GetStringUTFChars(0x1010) -> 'C:\Users\law\Documents\GitHub\PaymeBack-Project\.runtime-data\files' @0x50003ef0
-[JNI] GetStringUTFChars(0x1020) -> 'C:\Users\law\Documents\GitHub\PaymeBack-Project\.runtime-data\files' @0x50003f90
-[JNI] GetStringUTFChars(0x1018) -> 'C:\Users\law\Documents\GitHub\PaymeBack-Project\.runtime-data\obb' @0x50004030
+[JNI] GetStringUTFChars(0x1010) -> '<project-root>\.runtime-data\files' @0x50003ef0
+[JNI] GetStringUTFChars(0x1020) -> '<project-root>\.runtime-data\files' @0x50003f90
+[JNI] GetStringUTFChars(0x1018) -> '<project-root>\.runtime-data\obb' @0x50004030
 [JNI] GetIntField(x1=0x1007, x2=0x1088, x3=0x1) -> 0 (default)
 [JNI] GetIntField(x1=0x1007, x2=0x1090, x3=0x1) -> 0 (default)
 [JNI] GetFloatField(x1=0x1007, x2=0x1098, x3=0x1) -> 0 (default)
@@ -200,7 +200,7 @@
 [ANDROID] ANativeWindow_getHeight(window=0x3000a200) -> 2400x1080 (fake)
 [JNI] CallObjectMethodV(obj/cls=0x1002, method=0x13f0 getCacheDir()Ljava/io/File;, ...)
 [JNI] CallObjectMethodV(obj/cls=0x1002, method=0x13f8 getPackageCodePath()Ljava/lang/String;, ...)
-[STDIO] fopen('C:\Users\law\Documents\GitHub\PaymeBack-Project\.runtime-data\files/device_id', 'rb') -> FILE 0x50022200 (host file)
+[STDIO] fopen('<project-root>\.runtime-data\files/device_id', 'rb') -> FILE 0x50022200 (host file)
 [JNI] CallStaticBooleanMethodV(obj/cls=0x1418, method=0x1420 is24HourFormat(Landroid/content/Context;)Z, ...)
 [JNI] CallIntMethodV(obj/cls=0x1002, method=0x1328 ANDROID_GetLargestScreen()I, ...)
 [JNI] CallVoidMethodV(obj/cls=0x1002, method=0x1428 ANDROID_ResetState()V, ...)
@@ -213,7 +213,7 @@
 [JNI] CallFloatMethodV(obj/cls=0x1002, method=0x1438 ANDROID_getScreenPPI()F, ...)
 [SLES] slCreateEngine(...) -> SL_RESULT_CONTENT_UNSUPPORTED (no OpenSLES implementation)
 [PTHREAD] pthread_create(thread_out=0x67dfe920, start=0x40113f00 Java_net_apex_1designs_pb3_PaybackActivity_GAME_1PhotoDone+0x5498, arg=0x0) -> handle=0x2002 (t2, runnable)
-[STDIO] fopen('C:\Users\law\Documents\GitHub\PaymeBack-Project\.runtime-data\files/receivedURL.dat', 'rb') -> NULL
+[STDIO] fopen('<project-root>\.runtime-data\files/receivedURL.dat', 'rb') -> NULL
 [JNI] CallVoidMethodV(obj/cls=0x1002, method=0x1450 ANDROID_ResetPhrases(I)V, ...)
 [JNI] NewStringUTF('void') -> 0x1460
 [JNI] CallVoidMethodV(obj/cls=0x1002, method=0x1458 ANDROID_StorePhrase(ILjava/lang/String;)V, ...)

@@ -1,0 +1,5 @@
+# Python dependencies for runtime/ (install with: pip install -r requirements.txt)
+# These are NOT vendored in the repository. tools/pylib/ is a local-only,
+# gitignored install target if you prefer `pip install --target tools/pylib`.
+unicorn==2.1.4
+capstone==5.0.7

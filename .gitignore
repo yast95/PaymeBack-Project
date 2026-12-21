@@ -17,6 +17,11 @@ paymeback_assets.log
 # Decompiler output contains the title's own code; never committed
 decompiled/
 
+# Project-local Python packages: install with `pip install -r requirements.txt`
+# (or `pip install --target tools/pylib -r requirements.txt` for a local copy).
+# Never commit downloaded wheels/binaries such as the Unicorn native library.
+tools/pylib/
+
 # Project-local tools and scratch space
 tools/jadx/
 .tmp/

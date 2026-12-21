@@ -17,6 +17,14 @@ Scope of this first prototype:
     without crashing the process
 
 Nothing here is a complete Vulkan implementation. It is a measurement tool.
+
+FROZEN FALLBACK (2026-12-21): the pure-Python translation below is frozen as a
+minimal fallback only. It implements 8 early entry points so the bridge still
+does something useful when the native DLL is missing, and returns clean
+Vulkan errors for everything else. Do NOT add new vk* handlers here and do
+not port the native handler set to Python: all new vk* translations go in
+runtime/vk_bridge/vk_bridge.cpp (29 handlers) only. Keeping two
+implementations in sync is exactly the duplication this freeze removes.
 """
 from __future__ import annotations
 
@@ -1071,6 +1079,8 @@ class VulkanBridge:
             self.log.log("VKBRIDGE", f"ERROR during bridge shutdown: {exc!r}")
 
 
+# FROZEN fallback handler set (8 entries). Do not extend — see the module
+# docstring. New vk* entry points belong in runtime/vk_bridge/vk_bridge.cpp.
 HANDLERS = {
     "vkEnumerateInstanceVersion": VulkanBridge._vk_enumerate_instance_version,
     "vkEnumerateInstanceExtensionProperties": VulkanBridge._vk_enumerate_instance_extensions,
