@@ -425,6 +425,65 @@ class VulkanBridge:
         if "VK_KHR_win32_surface" not in self.host_ext_names:
             self.log.log("VKBRIDGE", "WARNING: host does not list VK_KHR_win32_surface; Android->Win32 surface bridge may fail")
 
+    # ------------------------------------------------------------ native window
+    def show_window(self, show: bool = True) -> bool:
+        """Show or hide the bridge's Win32 window (native backend only)."""
+        dll = self.native_dll
+        if dll is None or not hasattr(dll, "vkb_show_window"):
+            return False
+        try:
+            dll.vkb_show_window.argtypes = [ctypes.c_int]
+            dll.vkb_show_window.restype = None
+            dll.vkb_show_window(1 if show else 0)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            self.log.log("VKBRIDGE", f"ERROR vkb_show_window failed: {exc!r}")
+            return False
+
+    def pump_messages(self) -> bool:
+        """Pump pending Win32 messages; returns True when the window was closed."""
+        dll = self.native_dll
+        if dll is None or not hasattr(dll, "vkb_pump_messages"):
+            return False
+        try:
+            dll.vkb_pump_messages.argtypes = []
+            dll.vkb_pump_messages.restype = ctypes.c_int
+            return bool(dll.vkb_pump_messages())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def poll_input(self) -> list[tuple[int, int, int, int]]:
+        """Drain queued window input events as (type, x, y, extra) tuples.
+
+        type: 0 LMB down, 1 LMB up, 2 LMB drag move, 3 RMB down, 4 RMB up,
+              5 wheel (extra=delta), 6 key down (extra=VK), 7 key up (extra=VK).
+        """
+        dll = self.native_dll
+        if dll is None or not hasattr(dll, "vkb_poll_input"):
+            return []
+        try:
+            dll.vkb_poll_input.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_int]
+            dll.vkb_poll_input.restype = ctypes.c_int
+            buf = (ctypes.c_int * 256)()
+            n = int(dll.vkb_poll_input(buf, 64))
+            return [(buf[i * 4], buf[i * 4 + 1], buf[i * 4 + 2], buf[i * 4 + 3]) for i in range(max(0, min(n, 64)))]
+        except Exception:  # noqa: BLE001
+            return []
+
+    def client_size(self) -> tuple[int, int]:
+        """Current Win32 window client size (width, height)."""
+        dll = self.native_dll
+        if dll is None or not hasattr(dll, "vkb_client_size"):
+            return (0, 0)
+        try:
+            dll.vkb_client_size.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]
+            dll.vkb_client_size.restype = None
+            w, h = ctypes.c_int(0), ctypes.c_int(0)
+            dll.vkb_client_size(ctypes.byref(w), ctypes.byref(h))
+            return (int(w.value), int(h.value))
+        except Exception:  # noqa: BLE001
+            return (0, 0)
+
     # ------------------------------------------------------------ native backend
     def _try_native(self) -> bool:
         """Load runtime/vk_bridge/vk_bridge.dll and delegate to vkb_dispatch.

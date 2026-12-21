@@ -1,0 +1,37 @@
+@echo off
+setlocal
+rem Launch the title through the user-mode aarch64 runtime + native Vulkan bridge.
+rem Needs: Python 3.11+, a local extracted/ copy (scripts\extract_local.ps1) and
+rem runtime\vk_bridge\vk_bridge.dll (built by runtime\vk_bridge\build.bat).
+rem
+rem   play_native.cmd                 window stays open until you close it (or Ctrl+C)
+rem   play_native.cmd --hold 60       run 60 seconds then exit
+rem   play_native.cmd --autotouch     also inject a synthetic tap every 5 seconds
+set "ROOT=%~dp0"
+set "PY="
+where py >nul 2>nul && set "PY=py -3"
+if not defined PY (
+  where python >nul 2>nul && set "PY=python"
+)
+if not defined PY (
+  echo Python 3.11+ was not found on PATH.
+  echo Run it directly with your interpreter:
+  echo   ^<python^> runtime\a64runtime.py --call all --timeout 900 --enable-vk-bridge --show-window --hold 0
+  exit /b 1
+)
+if not exist "%ROOT%extracted\arm64\lib\arm64-v8a\libpayback3.so" (
+  echo Missing extracted\arm64\lib\arm64-v8a\libpayback3.so.
+  echo Run scripts\extract_local.ps1 against your own legitimate copy of the title first.
+  exit /b 1
+)
+if not exist "%ROOT%runtime\vk_bridge\vk_bridge.dll" (
+  echo Missing runtime\vk_bridge\vk_bridge.dll. Build it with runtime\vk_bridge\build.bat.
+  exit /b 1
+)
+set "PYTHONIOENCODING=utf-8"
+if "%~1"=="" (
+  %PY% "%ROOT%runtime\a64runtime.py" --call all --timeout 900 --enable-vk-bridge --show-window --hold 0
+) else (
+  %PY% "%ROOT%runtime\a64runtime.py" --call all --timeout 900 --enable-vk-bridge --show-window %*
+)
+exit /b %ERRORLEVEL%

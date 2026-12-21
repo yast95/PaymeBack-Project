@@ -133,3 +133,49 @@ AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · implemented and built the
 - Details: `analysis/vk-bridge.md`, `analysis/native-runtime.md`.
 
 AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · implemented the swapchain and guest-mirror GPU memory handlers, rebuilt and self-tested the 29-handler DLL, and recorded both run modes
+
+
+## 2026-12-21 - fifth pass: full Vulkan bridge, free-list heap, window/hold, input injection
+
+- Native Vulkan bridge (`runtime/vk_bridge/vk_bridge.cpp`) extended from 29 to 98 handlers covering
+  all 93 imported `vk*` symbols (100%, `tools/vk_coverage.py --check` passes): buffers, images,
+  views, samplers, shader modules, render passes, framebuffers, pipeline layouts, descriptor
+  layouts/pools/sets/updates, graphics and compute pipelines (guest `VkPipelineShaderStageCreateInfo`
+  fix-up), command pools/buffers, all `vkCmd*` recording calls the engine imports, fences, semaphores,
+  queries. ASTC guest images/views are substituted with RGBA8 host images and decoded on the CPU with
+  the vendored `astc_dec` decoder (Apache-2.0, `runtime/vk_bridge/astc/`).
+- Runtime: guest heap replaced by a 512 MB best-fit free-list allocator (coalescing, splitting,
+  live/peak counters); memory layout reworked (4 MB TLS, heap at `0x50000000`, 512 MB shared stack
+  region at `0x70000000`); scheduler hardened (recursive mutex counts, rwlock/spinlock ownership and
+  waiters, real barriers, cond-wait re-acquisition, cooperative time-slicing at import-stub
+  boundaries every 512th import call); `sincos`, `remove`, `APerformanceHint_*` no-ops, LCG
+  `rand`/`srand`; `PB_WATCH_ADDR`/`PB_WATCH_LEN` write watch; `__assert2` diagnostics fixed.
+- Bridge window: `vkb_show_window`, `vkb_pump_messages`, `vkb_poll_input`, `vkb_client_size` exports;
+  WndProc queues mouse/keyboard events; runtime `--show-window`, `--hold SECONDS` (`0` = until the
+  window closes), `--autotouch`, `--surface-size WxH`; surface reported to `onSurfaceChanged` at the
+  window client size (1264x681). New `play_native.cmd` one-command launcher.
+- Input injection: `Runtime.send_touch()` / `send_key()` emulate Java `GameActivity.onTouchEventNative`
+  / `onKeyDownNative` / `onKeyUpNative` (stack args and `s0`/`s1` floats); the JNI shim answers
+  `Call*MethodV`/`Call*MethodA` on fake `MotionEvent`/`KeyEvent` objects (stable method IDs, AAPCS64
+  `va_list` and `jvalue` parsing, coordinate/axis/pointer/time/history getters). Window left mouse
+  button = touch down/drag/up, right button = Android BACK, keyboard mapped to Android key codes.
+- Flag-on run (`analysis/native_runtime.log`, `--call all --timeout 900 --enable-vk-bridge
+  --show-window --hold 75 --autotouch`): exit 0, no `[STOP]`/`[FAULT]`/`[UCERR]`/`[UNIMPL]`.
+  10,878 `vk*` calls over 74 distinct functions, 0 unknown; 938 graphics + 34 compute pipelines;
+  2,384 descriptor-set allocations; 2 swapchains (second at 1264x681, 6 images); 2 presents;
+  ASTC 45 images / 54 copies / 3,675,072 blocks / 0 failures; 309 memory allocations, 11 mappings,
+  47 flushes. Hold: 15-16 runnable threads, heap live 382.3 MB (peak 390.7 MB, 2,246 blocks, 70 free),
+  194 import symbols / 8,297,366 calls / 0 on the unimplemented fallback. Input: 11 synthetic taps =
+  22 `onTouchEventNative` calls, engine's `GameActivityMotionEvent_fromJava` read pointer id, tool
+  type, raw X/Y and axis X/Y through the JNI shim and the native call returned 1 (handled).
+- Earlier 90 s hold without input: clean as well (10,948 `vk*` calls, 74 functions, 14-15 runnable
+  threads, heap live 374 MB / peak 391 MB).
+- Still open: no `vkCmdDraw*` recorded by the engine yet during the hold (world-asset streaming);
+  OpenSLES audio unsupported; most Java gameplay services return neutral values; multi-touch, text
+  input and gamepad not wired; long-session stability and the earlier stale-`VkDevice` assert after
+  swapchain recreation are not proven fixed. Emulator path (`play_on_pc.cmd`) still needs the
+  Administrator hypervisor step for a full play session.
+- Docs refreshed: `README.md`, `PLAY_ON_PC.md`, `CHANGELOG.md`, `analysis/native-runtime.md`,
+  `analysis/vk-bridge.md`, `analysis/playability.md`.
+
+AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · completed the Vulkan bridge coverage, heap and scheduler fixes, window/hold modes and input injection, and recorded the run evidence

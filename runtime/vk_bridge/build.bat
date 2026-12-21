@@ -22,10 +22,12 @@ if exist "%LOG%" del /q "%LOG%" >nul 2>nul
 set "VCVARS="
 set "VSINSTALL="
 
-rem 1) MSVC already on PATH.
+rem 1) MSVC already on PATH with an initialised environment (INCLUDE/LIB set).
 where cl >nul 2>nul
-if not errorlevel 1 goto :msvc
+if errorlevel 1 goto :find_vcvars
+if defined INCLUDE goto :msvc
 
+:find_vcvars
 rem 2) Locate Visual Studio with vswhere, then known BuildTools locations.
 if exist "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" (
     for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSINSTALL=%%i"

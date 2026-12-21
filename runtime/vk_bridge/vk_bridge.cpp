@@ -55,6 +55,19 @@ static constexpr i32 VK_ERROR_EXTENSION_NOT_PRESENT = -7;
 static constexpr i32 VK_ERROR_FORMAT_NOT_SUPPORTED = -11;
 static constexpr u64 VK_WHOLE_SIZE = 0xFFFFFFFFFFFFFFFFull;
 
+// Host-side substitute formats used when the guest creates ASTC LDR images on
+// a GPU without ASTC support (GTX 1650 here). Guest-visible handles keep the
+// original ASTC format; images/views are created as RGBA8 and block data is
+// decoded on vkCmdCopyBufferToImage.
+static constexpr i32 VK_FORMAT_R8G8B8A8_UNORM = 37;
+static constexpr i32 VK_FORMAT_R8G8B8A8_SRGB = 43;
+static constexpr i32 VK_FORMAT_ASTC_4X4_UNORM_BLOCK = 157;
+static constexpr i32 VK_FORMAT_ASTC_12X12_SRGB_BLOCK = 184;
+static constexpr u32 VK_IMAGE_USAGE_TRANSFER_SRC_BIT = 0x1;
+static constexpr u32 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT = 0x1;
+static constexpr u32 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT = 0x2;
+static constexpr u32 VK_MEMORY_PROPERTY_HOST_COHERENT_BIT = 0x4;
+
 static constexpr u32 VK_STRUCTURE_TYPE_APPLICATION_INFO = 0;
 static constexpr u32 VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO = 1;
 static constexpr u32 VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO = 2;
@@ -1175,9 +1188,16 @@ struct BridgeState {
     HINSTANCE hinstance = nullptr;
     ATOM class_atom = 0;
     u32 win_width = 0, win_height = 0;
+    bool window_closed = false;
     const wchar_t* win_class = L"A64VkBridgeTestWnd";
 
+    // Window input queue (Win32 mouse/keyboard -> runtime touch/key injection).
+    struct InputEvent { int type; int x; int y; int extra; };
+    std::vector<InputEvent> input_queue;
+    int client_w = 0, client_h = 0;
+
     bool validation_available = false;
+    bool host_astc_ldr = false;
     std::vector<std::string> host_layers;
     std::vector<std::string> host_instance_exts;
     std::vector<std::pair<std::string, u32>> host_instance_ext_entries;
@@ -1194,6 +1214,7 @@ struct BridgeState {
     std::map<u64, BufferRecord> buffers;
     std::map<u64, std::vector<StagingAlloc>> cmd_staging;
     std::map<u64, std::vector<StagingAlloc>> fence_staging;
+    std::vector<StagingAlloc> pending_staging;
     std::vector<StagingAlloc> orphan_staging;
 
     u64 format_queries_total = 0;
@@ -1575,6 +1596,49 @@ static i32 host_device_ext_list(VkPhysicalDevice phys, const char* layer,
 }
 
 static LRESULT CALLBACK vkb_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    auto push = [](int type, int x, int y, int extra) {
+        if (g_state.input_queue.size() < 512) g_state.input_queue.push_back({type, x, y, extra});
+    };
+    switch (msg) {
+    case WM_CLOSE:
+    case WM_DESTROY:
+        g_state.window_closed = true;
+        return 0;
+    case WM_SIZE:
+        g_state.client_w = LOWORD(lp);
+        g_state.client_h = HIWORD(lp);
+        return 0;
+    case WM_LBUTTONDOWN:
+        SetCapture(hwnd);
+        push(0, static_cast<int>(static_cast<short>(LOWORD(lp))), static_cast<int>(static_cast<short>(HIWORD(lp))), 0);
+        return 0;
+    case WM_LBUTTONUP:
+        ReleaseCapture();
+        push(1, static_cast<int>(static_cast<short>(LOWORD(lp))), static_cast<int>(static_cast<short>(HIWORD(lp))), 0);
+        return 0;
+    case WM_MOUSEMOVE:
+        if (wp & MK_LBUTTON) {
+            push(2, static_cast<int>(static_cast<short>(LOWORD(lp))), static_cast<int>(static_cast<short>(HIWORD(lp))), 0);
+        }
+        return 0;
+    case WM_RBUTTONDOWN:
+        push(3, static_cast<int>(static_cast<short>(LOWORD(lp))), static_cast<int>(static_cast<short>(HIWORD(lp))), 0);
+        return 0;
+    case WM_RBUTTONUP:
+        push(4, static_cast<int>(static_cast<short>(LOWORD(lp))), static_cast<int>(static_cast<short>(HIWORD(lp))), 0);
+        return 0;
+    case WM_MOUSEWHEEL:
+        push(5, 0, 0, static_cast<int>(static_cast<short>(HIWORD(wp))));
+        return 0;
+    case WM_KEYDOWN:
+        push(6, 0, 0, static_cast<int>(wp));
+        return 0;
+    case WM_KEYUP:
+        push(7, 0, 0, static_cast<int>(wp));
+        return 0;
+    default:
+        break;
+    }
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
@@ -2181,9 +2245,13 @@ static u64 h_vk_enumerate_physical_devices(const std::string& name, const u64* a
              "-> " + res_name(res) + "; wrote " + std::to_string(written) + " physical device(s) " +
              fmt_vec_u64_hex(g_state.physical_devices) + " (capacity=" + std::to_string(cap) + ") [bridge]");
     size_t limit = std::min<size_t>(g_state.physical_devices.size(), 4);
+    g_state.host_astc_ldr = false;
     for (size_t i = 0; i < limit; ++i) {
         VkPhysicalDeviceProperties props{};
         g_state.vk.GetPhysicalDeviceProperties(buf[i], &props);
+        VkPhysicalDeviceFeatures hf{};
+        g_state.vk.GetPhysicalDeviceFeatures(buf[i], &hf);
+        if (hf.textureCompressionASTC_LDR) g_state.host_astc_ldr = true;
         std::string dname(props.deviceName, strnlen(props.deviceName, sizeof(props.deviceName)));
         vkb_logf("VKBRIDGE",
                  "host physical device 0x%llx: name='%s' type=%u apiVersion=%s driverVersion=0x%x vendorID=0x%x deviceID=0x%x",
@@ -2232,6 +2300,7 @@ static u64 h_vk_get_physical_device_features(const std::string& name, const u64*
     // images. Expose VK_TRUE to the guest, then mask it back to VK_FALSE in
     // vkCreateDevice before forwarding pEnabledFeatures to vulkan-1.dll.
     const BOOL32 host_astc = feats.textureCompressionASTC_LDR;
+    g_state.host_astc_ldr = host_astc != 0;
     feats.textureCompressionASTC_LDR = 1u;
     if (!g_write_bytes(pfeat, &feats, sizeof(feats))) {
         log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-1) [unwritable pFeatures]");
@@ -2410,6 +2479,304 @@ static void release_mirror(u64 addr, u64 size) {
         if (b.addr == addr) return;
     }
     if (g_state.mirror_pool.size() < 128) g_state.mirror_pool.push_back({addr, size});
+}
+
+// ---------------------------------------------------------------------------
+// ASTC LDR substitution helpers.
+// On a host GPU without ASTC support, guest ASTC images/views are created as
+// RGBA8 (UNORM or SRGB, matching the guest format) and compressed blocks are
+// decoded into a transient RGBA8 staging buffer when the guest records
+// vkCmdCopyBufferToImage. The staging buffer stays alive until the submitting
+// fence is observed signaled.
+// ---------------------------------------------------------------------------
+struct AstcFormatInfo {
+    int block_w = 0;
+    int block_h = 0;
+    bool srgb = false;
+    i32 host_format = 0;
+};
+
+static bool astc_format_info(i32 format, AstcFormatInfo& out) {
+    if (format < VK_FORMAT_ASTC_4X4_UNORM_BLOCK || format > VK_FORMAT_ASTC_12X12_SRGB_BLOCK) return false;
+    static const int kDims[14][2] = {
+        {4, 4}, {5, 4}, {5, 5}, {6, 5}, {6, 6}, {8, 5}, {8, 6},
+        {8, 8}, {10, 5}, {10, 6}, {10, 8}, {10, 10}, {12, 10}, {12, 12},
+    };
+    const int idx = format - VK_FORMAT_ASTC_4X4_UNORM_BLOCK;
+    out.block_w = kDims[idx / 2][0];
+    out.block_h = kDims[idx / 2][1];
+    out.srgb = (idx & 1) != 0;
+    out.host_format = out.srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+    return true;
+}
+
+static bool astc_substitution_active(i32 format, AstcFormatInfo* info = nullptr) {
+    if (g_state.host_astc_ldr) return false;
+    AstcFormatInfo tmp{};
+    if (!astc_format_info(format, tmp)) return false;
+    if (info) *info = tmp;
+    return true;
+}
+
+static bool find_host_visible_memory_type(VkPhysicalDevice phys, u32 type_bits, u32& out_type) {
+    out_type = 0;
+    if (!phys) return false;
+    VkPhysicalDeviceMemoryProperties mp{};
+    g_state.vk.GetPhysicalDeviceMemoryProperties(phys, &mp);
+    int best = -1;
+    int best_score = -1;
+    for (u32 i = 0; i < mp.memoryTypeCount && i < 32; ++i) {
+        if (!(type_bits & (1u << i))) continue;
+        const u32 f = mp.memoryTypes[i].propertyFlags;
+        if (!(f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) continue;
+        int score = 0;
+        if (f & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) score += 4;
+        if (f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) score += 1;
+        if (score > best_score) { best_score = score; best = static_cast<int>(i); }
+    }
+    if (best < 0) return false;
+    out_type = static_cast<u32>(best);
+    return true;
+}
+
+static void free_staging_alloc(StagingAlloc& s) {
+    if (!s.device) { s = StagingAlloc{}; return; }
+    if (s.buffer && g_state.vk.DestroyBuffer) g_state.vk.DestroyBuffer(s.device, s.buffer, nullptr);
+    if (s.memory && g_state.vk.FreeMemory) g_state.vk.FreeMemory(s.device, s.memory, nullptr);
+    s = StagingAlloc{};
+}
+
+static void free_staging_list(std::vector<StagingAlloc>& list) {
+    for (StagingAlloc& s : list) free_staging_alloc(s);
+    list.clear();
+}
+
+static void release_cmd_staging(VkCommandBuffer cmd) {
+    auto it = g_state.cmd_staging.find(cmd);
+    if (it == g_state.cmd_staging.end()) return;
+    free_staging_list(it->second);
+    g_state.cmd_staging.erase(it);
+}
+
+static void release_fence_staging(VkFence fence) {
+    auto it = g_state.fence_staging.find(fence);
+    if (it == g_state.fence_staging.end()) return;
+    free_staging_list(it->second);
+    g_state.fence_staging.erase(it);
+}
+
+static void release_all_staging() {
+    for (auto& kv : g_state.cmd_staging) free_staging_list(kv.second);
+    g_state.cmd_staging.clear();
+    for (auto& kv : g_state.fence_staging) free_staging_list(kv.second);
+    g_state.fence_staging.clear();
+    free_staging_list(g_state.pending_staging);
+    free_staging_list(g_state.orphan_staging);
+}
+
+static bool create_filled_staging(VkDevice dev, const std::vector<u8>& data, StagingAlloc& out,
+                                  std::string& err) {
+    out = StagingAlloc{};
+    if (data.empty()) { err = "empty staging payload"; return false; }
+    VkBufferCreateInfo bci{};
+    bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    bci.size = data.size();
+    bci.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    bci.sharingMode = 0; // VK_SHARING_MODE_EXCLUSIVE
+    VkBuffer buf = 0;
+    i32 res = g_state.vk.CreateBuffer(dev, &bci, nullptr, &buf);
+    if (res != VK_SUCCESS || !buf) { err = "host vkCreateBuffer failed (" + res_name(res) + ")"; return false; }
+    VkMemoryRequirements req{};
+    g_state.vk.GetBufferMemoryRequirements(dev, buf, &req);
+    VkPhysicalDevice phys = g_state.physical_devices.empty() ? 0 : g_state.physical_devices[0];
+    u32 mtype = 0;
+    if (!find_host_visible_memory_type(phys, req.memoryTypeBits, mtype)) {
+        g_state.vk.DestroyBuffer(dev, buf, nullptr);
+        err = "no host-visible memory type for staging buffer";
+        return false;
+    }
+    VkMemoryAllocateInfo mai{};
+    mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    mai.allocationSize = req.size;
+    mai.memoryTypeIndex = mtype;
+    VkDeviceMemory mem = 0;
+    res = g_state.vk.AllocateMemory(dev, &mai, nullptr, &mem);
+    if (res != VK_SUCCESS || !mem) {
+        g_state.vk.DestroyBuffer(dev, buf, nullptr);
+        err = "host vkAllocateMemory failed (" + res_name(res) + ")";
+        return false;
+    }
+    res = g_state.vk.BindBufferMemory(dev, buf, mem, 0);
+    if (res != VK_SUCCESS) {
+        g_state.vk.FreeMemory(dev, mem, nullptr);
+        g_state.vk.DestroyBuffer(dev, buf, nullptr);
+        err = "host vkBindBufferMemory failed (" + res_name(res) + ")";
+        return false;
+    }
+    void* ptr = nullptr;
+    res = g_state.vk.MapMemory(dev, mem, 0, req.size, 0, &ptr);
+    if (res != VK_SUCCESS || !ptr) {
+        g_state.vk.FreeMemory(dev, mem, nullptr);
+        g_state.vk.DestroyBuffer(dev, buf, nullptr);
+        err = "host vkMapMemory failed (" + res_name(res) + ")";
+        return false;
+    }
+    memcpy(ptr, data.data(), data.size());
+    g_state.vk.UnmapMemory(dev, mem);
+    out.device = dev;
+    out.buffer = buf;
+    out.memory = mem;
+    out.size = req.size;
+    g_state.astc_staging_bytes_total += data.size();
+    return true;
+}
+
+// Reads a byte range out of a guest VkBuffer using the bridge's own buffer and
+// memory bookkeeping. The buffer may currently be unmapped (typical texture
+// upload pattern: map -> fill -> flush -> unmap -> copy); in that case the
+// device memory is mapped on the host temporarily for the read.
+static bool read_guest_buffer_range(VkDevice dev, VkBuffer buf, u64 offset, u64 size,
+                                    std::vector<u8>& out, std::string& err) {
+    out.clear();
+    auto bit = g_state.buffers.find(buf);
+    if (bit == g_state.buffers.end() || bit->second.device != dev) {
+        err = "source VkBuffer is not tracked for this device";
+        return false;
+    }
+    const BufferRecord& br = bit->second;
+    if (offset > br.size || size > br.size - offset) {
+        err = "buffer range " + std::to_string(offset) + "+" + std::to_string(size) +
+              " exceeds buffer size " + std::to_string(br.size);
+        return false;
+    }
+    if (!br.memory) { err = "source VkBuffer has no bound memory"; return false; }
+    const size_t mi = allocation_index(br.memory);
+    if (mi == static_cast<size_t>(-1) || g_state.allocations[mi].device != dev) {
+        err = "source VkBuffer is bound to an unknown VkDeviceMemory";
+        return false;
+    }
+    MemoryRecord& mr = g_state.allocations[mi];
+    const u64 abs = br.memory_offset + offset;
+    if (abs > mr.size || size > mr.size - abs) {
+        err = "source VkBuffer binding exceeds allocation size";
+        return false;
+    }
+    out.resize(static_cast<size_t>(size));
+    if (mr.guest_mapped && abs >= mr.map_offset && abs + size <= mr.map_offset + mr.map_size) {
+        if (!guest_read_chunked(mr.guest_addr + (abs - mr.map_offset), out.data(), size)) {
+            err = "could not read guest mirror for source buffer";
+            out.clear();
+            return false;
+        }
+        return true;
+    }
+    if (mr.host_mapped && mr.host_base) {
+        memcpy(out.data(), static_cast<const u8*>(mr.host_base) + abs, static_cast<size_t>(size));
+        return true;
+    }
+    void* ptr = nullptr;
+    i32 mres = g_state.vk.MapMemory(dev, mr.handle, 0, mr.size, 0, &ptr);
+    if (mres != VK_SUCCESS || !ptr) {
+        err = "temporary host vkMapMemory failed (" + res_name(mres) + ")";
+        out.clear();
+        return false;
+    }
+    memcpy(out.data(), static_cast<const u8*>(ptr) + abs, static_cast<size_t>(size));
+    g_state.vk.UnmapMemory(dev, mr.handle);
+    return true;
+}
+
+// Decode one ASTC-substituted vkCmdCopyBufferToImage region into RGBA8 staging
+// data laid out as full mip levels (one after another per array layer).
+static bool decode_astc_region(VkDevice dev, const ImageRecord& ir, VkBuffer src_buffer,
+                               const VkBufferImageCopy& reg,
+                               std::vector<u8>& staging, std::vector<VkBufferImageCopy>& host_regions,
+                               std::string& err) {
+    const int bw = ir.block_w, bh = ir.block_h;
+    if (bw <= 0 || bh <= 0 || !ir.astc) { err = "invalid ASTC image record"; return false; }
+    if (reg.imageSubresource.aspectMask != 1 /* VK_IMAGE_ASPECT_COLOR_BIT */) {
+        err = "unexpected aspectMask for ASTC image";
+        return false;
+    }
+    const u32 mip = reg.imageSubresource.mipLevel;
+    if (mip >= ir.mip_levels) { err = "mip level out of range"; return false; }
+    const u32 mip_w = std::max(1u, ir.extent.width >> mip);
+    const u32 mip_h = std::max(1u, ir.extent.height >> mip);
+    const u32 mip_d = std::max(1u, ir.extent.depth >> mip);
+    const u32 x0 = static_cast<u32>(std::max(0, reg.imageOffset.x));
+    const u32 y0 = static_cast<u32>(std::max(0, reg.imageOffset.y));
+    const u32 z0 = static_cast<u32>(std::max(0, reg.imageOffset.z));
+    const u32 rw = reg.imageExtent.width, rh = reg.imageExtent.height, rd = reg.imageExtent.depth ? reg.imageExtent.depth : 1;
+    if (rw == 0 || rh == 0 || rd == 0 || x0 + rw > mip_w || y0 + rh > mip_h || z0 + rd > mip_d) {
+        err = "copy region outside mip extent";
+        return false;
+    }
+    const u32 layers = std::max(1u, reg.imageSubresource.layerCount);
+    if (reg.imageSubresource.baseArrayLayer + layers > ir.array_layers) {
+        err = "copy region layer range outside image";
+        return false;
+    }
+    const u32 blocks_x = (rw + static_cast<u32>(bw) - 1) / static_cast<u32>(bw);
+    const u32 blocks_y = (rh + static_cast<u32>(bh) - 1) / static_cast<u32>(bh);
+    const u64 row_pitch = reg.bufferRowLength
+                              ? static_cast<u64>((reg.bufferRowLength + bw - 1) / bw) * 16ull
+                              : static_cast<u64>(blocks_x) * 16ull;
+    const u64 layer_stride = reg.bufferImageHeight
+                                 ? row_pitch * static_cast<u64>((reg.bufferImageHeight + bh - 1) / bh)
+                                 : row_pitch * static_cast<u64>(blocks_y);
+    const u64 needed = static_cast<u64>(blocks_y - 1) * row_pitch + static_cast<u64>(blocks_x) * 16ull;
+
+    const u64 level_bytes = static_cast<u64>(mip_w) * mip_h * 4ull;
+    const size_t base = staging.size();
+    const bool partial = (x0 != 0 || y0 != 0 || rw != mip_w || rh != mip_h || rd != 1 || z0 != 0);
+    if (partial) {
+        // The staging buffer only carries the decoded region at its final
+        // position; unsupplied texels are zero. Full-level copies (the normal
+        // path for asset uploads) are exact.
+        vkb_logf("VKBRIDGE", "WARNING ASTC partial-level copy (offset=%u,%u extent=%ux%u mip=%ux%u) is zero-padded",
+                 x0, y0, rw, rh, mip_w, mip_h);
+    }
+    staging.resize(base + static_cast<size_t>(level_bytes) * layers, 0);
+    u8 block_rgba[12 * 12 * 4];
+    for (u32 layer = 0; layer < layers; ++layer) {
+        std::vector<u8> src;
+        if (!read_guest_buffer_range(dev, src_buffer, reg.bufferOffset + layer_stride * layer, needed, src, err)) {
+            return false;
+        }
+        u8* level_dst = staging.data() + base + level_bytes * layer;
+        for (u32 by = 0; by < blocks_y; ++by) {
+            for (u32 bx = 0; bx < blocks_x; ++bx) {
+                const u8* src_block = src.data() + static_cast<size_t>(by * row_pitch + static_cast<u64>(bx) * 16ull);
+                const bool ok = basisu::astc::decompress(block_rgba, src_block, ir.srgb, bw, bh);
+                g_state.astc_blocks_decoded_total++;
+                if (!ok) {
+                    g_state.astc_decode_failures_total++;
+                    memset(block_rgba, 0, sizeof(block_rgba));
+                }
+                const u32 px = x0 + bx * static_cast<u32>(bw);
+                const u32 py = y0 + by * static_cast<u32>(bh);
+                const u32 copy_w = std::min<u32>(static_cast<u32>(bw), std::min(rw - bx * static_cast<u32>(bw), mip_w - px));
+                const u32 copy_h = std::min<u32>(static_cast<u32>(bh), std::min(rh - by * static_cast<u32>(bh), mip_h - py));
+                for (u32 row = 0; row < copy_h; ++row) {
+                    memcpy(level_dst + (static_cast<u64>(py + row) * mip_w + px) * 4ull,
+                           block_rgba + static_cast<size_t>(row * bw * 4), static_cast<size_t>(copy_w) * 4);
+                }
+            }
+        }
+        VkBufferImageCopy hr{};
+        hr.bufferOffset = base + level_bytes * layer;
+        hr.bufferRowLength = mip_w;
+        hr.bufferImageHeight = mip_h;
+        hr.imageSubresource.aspectMask = 1;
+        hr.imageSubresource.mipLevel = mip;
+        hr.imageSubresource.baseArrayLayer = reg.imageSubresource.baseArrayLayer + layer;
+        hr.imageSubresource.layerCount = 1;
+        hr.imageOffset = {0, 0, 0};
+        hr.imageExtent = {mip_w, mip_h, 1};
+        host_regions.push_back(hr);
+    }
+    g_state.astc_copies_decoded_total++;
+    return true;
 }
 
 // Translate a guest pNext chain to host memory. Only structs whose layout is
@@ -2931,7 +3298,9 @@ static u64 h_vk_get_physical_device_format_properties(const std::string& name, c
         return 0;
     }
     VkFormatProperties props{};
-    g_state.vk.GetPhysicalDeviceFormatProperties(phys, format, &props);
+    AstcFormatInfo af{};
+    const bool subst = astc_substitution_active(format, &af);
+    g_state.vk.GetPhysicalDeviceFormatProperties(phys, subst ? af.host_format : format, &props);
     if (!g_write_bytes(pprops, &props, sizeof(props))) {
         log_call(name.c_str(), a, lr, "-> void [unwritable pFormatProperties]");
         return 0;
@@ -2942,6 +3311,7 @@ static u64 h_vk_get_physical_device_format_properties(const std::string& name, c
              " linearTilingFeatures=0x" + fmt_hex(props.linearTilingFeatures).substr(2) +
              " optimalTilingFeatures=0x" + fmt_hex(props.optimalTilingFeatures).substr(2) +
              " bufferFeatures=0x" + fmt_hex(props.bufferFeatures).substr(2) +
+             (subst ? " [ASTC->RGBA8 substitute]" : "") +
              " (copied 12 bytes) [bridge]");
     return 0;
 }
@@ -3808,6 +4178,7 @@ static u64 h_vk_begin_command_buffer(const std::string& name, const u64* a, u64 
     hi.flags = gi.flags;
     hi.pInheritanceInfo = hinh_ptr;
     i32 res = g_state.vk.BeginCommandBuffer(cmd, &hi);
+    if (res == VK_SUCCESS) release_cmd_staging(cmd);
     log_call(name.c_str(), a, lr,
              "-> " + res_name(res) + "; cmd=" + fmt_hex(cmd) + " flags=0x" +
              fmt_hex(hi.flags).substr(2) + (hinh_ptr ? " (inheritance info)" : "") + " [bridge]", 60);
@@ -3833,6 +4204,7 @@ static u64 h_vk_reset_command_buffer(const std::string& name, const u64* a, u64 
         return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
     }
     i32 res = g_state.vk.ResetCommandBuffer(cmd, flags);
+    if (res == VK_SUCCESS) release_cmd_staging(cmd);
     log_call(name.c_str(), a, lr,
              "-> " + res_name(res) + "; cmd=" + fmt_hex(cmd) + " flags=0x" +
              fmt_hex(flags).substr(2) + " [bridge]", 40);
@@ -3934,6 +4306,13 @@ static u64 h_vk_wait_for_fences(const std::string& name, const u64* a, u64 lr) {
     }
     i32 res = g_state.vk.WaitForFences(dev, count, fences.empty() ? nullptr : fences.data(),
                                        wait_all, timeout);
+    if (wait_all && res == VK_SUCCESS) {
+        for (VkFence f : fences) release_fence_staging(f);
+    } else if (!wait_all) {
+        for (VkFence f : fences) {
+            if (g_state.vk.GetFenceStatus(dev, f) == VK_SUCCESS) release_fence_staging(f);
+        }
+    }
     log_call(name.c_str(), a, lr,
              "-> " + res_name(res) + "; fences=" + std::to_string(count) + " waitAll=" +
              std::to_string(wait_all) + " timeout=" + std::to_string(timeout) + " [bridge]", 30);
@@ -3969,6 +4348,7 @@ static u64 h_vk_get_fence_status(const std::string& name, const u64* a, u64 lr) 
         return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
     }
     i32 res = g_state.vk.GetFenceStatus(dev, fence);
+    if (res == VK_SUCCESS) release_fence_staging(fence);
     log_call(name.c_str(), a, lr,
              "-> " + res_name(res) + "; fence=" + fmt_hex(fence) + " [bridge]", 30);
     return ret_i32(res);
@@ -3981,6 +4361,11 @@ static u64 h_vk_device_wait_idle(const std::string& name, const u64* a, u64 lr) 
         return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
     }
     i32 res = g_state.vk.DeviceWaitIdle(dev);
+    if (res == VK_SUCCESS) {
+        for (auto& kv : g_state.fence_staging) free_staging_list(kv.second);
+        g_state.fence_staging.clear();
+        free_staging_list(g_state.pending_staging);
+    }
     log_call(name.c_str(), a, lr, "-> " + res_name(res) + "; device=" + fmt_hex(dev) + " [bridge]", 20);
     return ret_i32(res);
 }
@@ -4144,6 +4529,17 @@ static u64 h_vk_queue_submit(const std::string& name, const u64* a, u64 lr) {
     }
     desc += "]";
     i32 res = g_state.vk.QueueSubmit(queue, count, count ? host.data() : nullptr, fence);
+    if (res == VK_SUCCESS) {
+        std::vector<StagingAlloc>& dst = fence ? g_state.fence_staging[fence] : g_state.pending_staging;
+        for (const SubmitHold& h : holds) {
+            for (VkCommandBuffer c : h.cmds) {
+                auto it = g_state.cmd_staging.find(c);
+                if (it == g_state.cmd_staging.end()) continue;
+                dst.insert(dst.end(), it->second.begin(), it->second.end());
+                g_state.cmd_staging.erase(it);
+            }
+        }
+    }
     log_call(name.c_str(), a, lr,
              "-> " + res_name(res) + "; queue=" + fmt_hex(queue) + " submits=" + desc +
              " fence=" + fmt_hex(fence) + " [bridge]", 25);
@@ -4856,12 +5252,14 @@ static u64 h_vk_create_image(const std::string& name, const u64* a, u64 lr) {
                  "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pQueueFamilyIndices]");
         return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
     }
+    AstcFormatInfo af{};
+    const bool astc_subst = astc_substitution_active(gi.format, &af);
     VkImageCreateInfo hi{};
     hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     hi.pNext = nullptr;
     hi.flags = gi.flags;
     hi.imageType = gi.imageType;
-    hi.format = gi.format;
+    hi.format = astc_subst ? af.host_format : gi.format;
     hi.extent = gi.extent;
     hi.mipLevels = gi.mipLevels;
     hi.arrayLayers = gi.arrayLayers;
@@ -4880,10 +5278,26 @@ static u64 h_vk_create_image(const std::string& name, const u64* a, u64 lr) {
             log_call(name.c_str(), a, lr, "-> VK_SUCCESS but could not write pImage");
             return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
         }
+        ImageRecord rec;
+        rec.device = dev;
+        rec.guest_format = gi.format;
+        rec.host_format = hi.format;
+        rec.extent = gi.extent;
+        rec.mip_levels = std::max(1u, gi.mipLevels);
+        rec.array_layers = std::max(1u, gi.arrayLayers);
+        rec.samples = std::max(1u, gi.samples);
+        rec.astc = astc_subst;
+        rec.block_w = af.block_w;
+        rec.block_h = af.block_h;
+        rec.srgb = af.srgb;
+        g_state.images[img] = rec;
+        if (astc_subst) g_state.astc_images_substituted_total++;
     }
     const std::string tail =
         "-> " + res_name(res) + "; VkImage=" + fmt_hex(img) + " type=" +
-        std::to_string(hi.imageType) + " format=" + fmt_format(hi.format) + " extent=" +
+        std::to_string(hi.imageType) + " format=" + fmt_format(gi.format) +
+        (astc_subst ? " -> host " + fmt_format(hi.format) + " (ASTC substituted; blocks decoded on upload)" : "") +
+        " extent=" +
         std::to_string(hi.extent.width) + "x" + std::to_string(hi.extent.height) + "x" +
         std::to_string(hi.extent.depth) + " mips=" + std::to_string(hi.mipLevels) +
         " layers=" + std::to_string(hi.arrayLayers) + " samples=" + std::to_string(hi.samples) +
@@ -4891,6 +5305,7 @@ static u64 h_vk_create_image(const std::string& name, const u64* a, u64 lr) {
         (exc_code ? " [host exception 0x" + fmt_hex(exc_code).substr(2) + "]" : "") +
         " [bridge]";
     if (exc_code || res != VK_SUCCESS) log_call(name.c_str(), a, lr, tail);
+    else if (astc_subst) log_call(name.c_str(), a, lr, tail, 24);
     else log_call(name.c_str(), a, lr, tail, 120);
     return ret_i32(res);
 }
@@ -4915,13 +5330,15 @@ static u64 h_vk_create_image_view(const std::string& name, const u64* a, u64 lr)
     }
     log_pnext_dropped("vkCreateImageView", gi.pNext);
     log_palloc_ignored("vkCreateImageView", palloc);
+    auto iit = g_state.images.find(gi.image);
+    const bool astc_view = iit != g_state.images.end() && iit->second.astc;
     VkImageViewCreateInfo hi{};
     hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
     hi.pNext = nullptr;
     hi.flags = gi.flags;
     hi.image = gi.image;
     hi.viewType = gi.viewType;
-    hi.format = gi.format;
+    hi.format = astc_view ? iit->second.host_format : gi.format;
     hi.components.r = gi.componentR;
     hi.components.g = gi.componentG;
     hi.components.b = gi.componentB;
@@ -4938,11 +5355,14 @@ static u64 h_vk_create_image_view(const std::string& name, const u64* a, u64 lr)
             log_call(name.c_str(), a, lr, "-> VK_SUCCESS but could not write pImageView");
             return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
         }
+        if (astc_view) g_state.astc_views_substituted_total++;
     }
     log_call(name.c_str(), a, lr,
              "-> " + res_name(res) + "; VkImageView=" + fmt_hex(view) + " image=" +
              fmt_hex(hi.image) + " type=" + std::to_string(hi.viewType) + " format=" +
-             fmt_format(hi.format) + " range={aspect=0x" + fmt_hex(hi.subresourceRange.aspectMask).substr(2) +
+             fmt_format(gi.format) +
+             (astc_view ? " -> host " + fmt_format(hi.format) + " (ASTC substituted)" : "") +
+             " range={aspect=0x" + fmt_hex(hi.subresourceRange.aspectMask).substr(2) +
              ", baseMip=" + std::to_string(hi.subresourceRange.baseMipLevel) +
              ", levels=" + std::to_string(hi.subresourceRange.levelCount) +
              ", baseLayer=" + std::to_string(hi.subresourceRange.baseArrayLayer) +
@@ -5033,6 +5453,11 @@ static u64 h_vk_create_buffer(const std::string& name, const u64* a, u64 lr) {
             log_call(name.c_str(), a, lr, "-> VK_SUCCESS but could not write pBuffer");
             return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
         }
+        BufferRecord rec;
+        rec.device = dev;
+        rec.size = hi.size;
+        rec.usage = hi.usage;
+        g_state.buffers[buf] = rec;
     }
     log_call(name.c_str(), a, lr,
              "-> " + res_name(res) + "; VkBuffer=" + fmt_hex(buf) + " size=" +
@@ -5102,6 +5527,13 @@ static u64 h_vk_bind_buffer_memory(const std::string& name, const u64* a, u64 lr
         return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
     }
     i32 res = g_state.vk.BindBufferMemory(dev, buf, mem, offset);
+    if (res == VK_SUCCESS) {
+        auto it = g_state.buffers.find(buf);
+        if (it != g_state.buffers.end()) {
+            it->second.memory = mem;
+            it->second.memory_offset = offset;
+        }
+    }
     log_call(name.c_str(), a, lr,
              "-> " + res_name(res) + "; buffer=" + fmt_hex(buf) + " memory=" + fmt_hex(mem) +
              " offset=" + std::to_string(offset) + " [bridge]", 80);
@@ -5134,6 +5566,7 @@ static u64 h_vk_destroy_buffer(const std::string& name, const u64* a, u64 lr) {
         return 0;
     }
     g_state.vk.DestroyBuffer(dev, buf, nullptr);
+    g_state.buffers.erase(buf);
     log_call(name.c_str(), a, lr, "-> void; destroyed VkBuffer=" + fmt_hex(buf) + " [bridge]", 60);
     return 0;
 }
@@ -5148,6 +5581,7 @@ static u64 h_vk_destroy_image(const std::string& name, const u64* a, u64 lr) {
         return 0;
     }
     g_state.vk.DestroyImage(dev, img, nullptr);
+    g_state.images.erase(img);
     log_call(name.c_str(), a, lr, "-> void; destroyed VkImage=" + fmt_hex(img) + " [bridge]", 60);
     return 0;
 }
@@ -5743,6 +6177,37 @@ static u64 h_vk_cmd_copy_buffer_to_image(const std::string& name, const u64* a, 
         log_call(name.c_str(), a, lr, "-> void [unreadable pRegions; host call skipped]");
         return 0;
     }
+    auto iit = g_state.images.find(dst);
+    if (iit != g_state.images.end() && iit->second.astc) {
+        const ImageRecord& ir = iit->second;
+        std::vector<u8> staging_data;
+        std::vector<VkBufferImageCopy> host_regions;
+        std::string err;
+        for (size_t ri = 0; ri < regions.size(); ++ri) {
+            if (!decode_astc_region(ir.device, ir, src, regions[ri], staging_data, host_regions, err)) {
+                log_call(name.c_str(), a, lr,
+                         "-> void [ASTC decode failed for region " + std::to_string(ri) + ": " + err +
+                         "; host copy skipped]");
+                return 0;
+            }
+        }
+        StagingAlloc sa;
+        if (!create_filled_staging(ir.device, staging_data, sa, err)) {
+            log_call(name.c_str(), a, lr,
+                     "-> void [ASTC staging upload failed: " + err + "; host copy skipped]");
+            return 0;
+        }
+        g_state.vk.CmdCopyBufferToImage(cmd, sa.buffer, dst, dst_layout,
+                                        static_cast<u32>(host_regions.size()), host_regions.data());
+        g_state.cmd_staging[cmd].push_back(sa);
+        log_call(name.c_str(), a, lr,
+                 "-> void; cmd=" + fmt_hex(cmd) + " srcBuffer=" + fmt_hex(src) + " dstImage=" +
+                 fmt_hex(dst) + " dstLayout=" + std::to_string(dst_layout) + " regions=" +
+                 std::to_string(count) + " [ASTC->RGBA8 decoded " +
+                 std::to_string(host_regions.size()) + " layer(s), staging " +
+                 std::to_string(staging_data.size()) + " bytes, host copy recorded] [bridge]", 20);
+        return 0;
+    }
     g_state.vk.CmdCopyBufferToImage(cmd, src, dst, dst_layout, count,
                                     regions.empty() ? nullptr : regions.data());
     log_call(name.c_str(), a, lr,
@@ -6119,6 +6584,9 @@ static bool translate_dynamic_state(u64 gptr, DynamicStateHold& hold, std::strin
 
 struct GraphicsPipeHold {
     std::vector<StageHold> stages;
+    // Host expects a contiguous VkShaderStageCreateInfo[]; StageHold is larger
+    // than the ABI struct, so the ABI views are kept in their own array.
+    std::vector<VkShaderStageCreateInfo> stage_infos;
     VertexInputHold vertex_input;
     bool has_vertex_input = false;
     VkPipelineInputAssemblyStateCreateInfo input_assembly{};
@@ -6160,6 +6628,8 @@ static bool translate_graphics_pipeline(const GGraphicsPipelineCreateInfo& g, Gr
             return false;
         }
     }
+    hold.stage_infos.resize(hold.stages.size());
+    for (size_t i = 0; i < hold.stages.size(); ++i) hold.stage_infos[i] = hold.stages[i].h;
     if (g.pVertexInputState) {
         if (!translate_vertex_input(g.pVertexInputState, hold.vertex_input, err)) return false;
         hold.has_vertex_input = true;
@@ -6236,8 +6706,8 @@ static bool translate_graphics_pipeline(const GGraphicsPipelineCreateInfo& g, Gr
     h.sType = g.sType ? g.sType : VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
     h.pNext = nullptr;
     h.flags = g.flags;
-    h.stageCount = static_cast<u32>(hold.stages.size());
-    h.pStages = hold.stages.empty() ? nullptr : &hold.stages[0].h;
+    h.stageCount = static_cast<u32>(hold.stage_infos.size());
+    h.pStages = hold.stage_infos.empty() ? nullptr : hold.stage_infos.data();
     h.pVertexInputState = hold.has_vertex_input ? &hold.vertex_input.h : nullptr;
     h.pInputAssemblyState = hold.has_input_assembly ? &hold.input_assembly : nullptr;
     h.pTessellationState = hold.has_tessellation ? &hold.tessellation : nullptr;
@@ -6253,6 +6723,18 @@ static bool translate_graphics_pipeline(const GGraphicsPipelineCreateInfo& g, Gr
     h.basePipelineHandle = g.basePipelineHandle;
     h.basePipelineIndex = g.basePipelineIndex;
     return true;
+}
+
+static i32 host_create_graphics_pipelines_guarded(VkDevice dev, VkPipelineCache cache, u32 count,
+                                                  const VkGraphicsPipelineCreateInfo* infos,
+                                                  VkPipeline* out, u32* exc_code) {
+    *exc_code = 0;
+    __try {
+        return g_state.vk.CreateGraphicsPipelines(dev, cache, count, infos, nullptr, out);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        *exc_code = static_cast<u32>(GetExceptionCode());
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
 }
 
 static u64 h_vk_create_graphics_pipelines(const std::string& name, const u64* a, u64 lr) {
@@ -6282,6 +6764,26 @@ static u64 h_vk_create_graphics_pipelines(const std::string& name, const u64* a,
                  "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pCreateInfos]");
         return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
     }
+    if (g_state.call_counts[name] <= 3) {
+        const GGraphicsPipelineCreateInfo& g0 = gcis[0];
+        vkb_logf("VKBRIDGE",
+                 "vkCreateGraphicsPipelines guest[0]: flags=0x%x stages=%u pStages=0x%llx vi=0x%llx ia=0x%llx "
+                 "tess=0x%llx vp=0x%llx raster=0x%llx ms=0x%llx ds=0x%llx cb=0x%llx dyn=0x%llx layout=0x%llx "
+                 "renderPass=0x%llx subpass=%u baseHandle=0x%llx baseIndex=%d",
+                 g0.flags, g0.stageCount, static_cast<unsigned long long>(g0.pStages),
+                 static_cast<unsigned long long>(g0.pVertexInputState),
+                 static_cast<unsigned long long>(g0.pInputAssemblyState),
+                 static_cast<unsigned long long>(g0.pTessellationState),
+                 static_cast<unsigned long long>(g0.pViewportState),
+                 static_cast<unsigned long long>(g0.pRasterizationState),
+                 static_cast<unsigned long long>(g0.pMultisampleState),
+                 static_cast<unsigned long long>(g0.pDepthStencilState),
+                 static_cast<unsigned long long>(g0.pColorBlendState),
+                 static_cast<unsigned long long>(g0.pDynamicState),
+                 static_cast<unsigned long long>(g0.layout),
+                 static_cast<unsigned long long>(g0.renderPass), g0.subpass,
+                 static_cast<unsigned long long>(g0.basePipelineHandle), g0.basePipelineIndex);
+    }
     std::vector<GraphicsPipeHold> holds(count);
     std::vector<VkGraphicsPipelineCreateInfo> host(count);
     for (u32 i = 0; i < count; ++i) {
@@ -6295,7 +6797,15 @@ static u64 h_vk_create_graphics_pipelines(const std::string& name, const u64* a,
         host[i] = holds[i].h;
     }
     std::vector<VkPipeline> out(count, 0);
-    i32 res = g_state.vk.CreateGraphicsPipelines(dev, cache, count, host.data(), nullptr, out.data());
+    u32 host_exc = 0;
+    i32 res = host_create_graphics_pipelines_guarded(dev, cache, count, host.data(), out.data(),
+                                                     &host_exc);
+    if (host_exc) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [host exception 0x" + fmt_hex(host_exc).substr(2) +
+                 " inside host vkCreateGraphicsPipelines]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
     if (res == VK_SUCCESS) {
         if (!g_write_bytes(ppipelines, out.data(), out.size() * sizeof(u64))) {
             log_call(name.c_str(), a, lr,
@@ -6594,6 +7104,69 @@ extern "C" __declspec(dllexport) void vkb_add_guest_region(u64 base, u64 size) {
     g_state.regions.push_back({base, size});
 }
 
+extern "C" __declspec(dllexport) void vkb_show_window(int show) {
+    if (!g_state.hwnd) return;
+    if (show) {
+        SetWindowTextW(g_state.hwnd, L"PaymeBack aarch64 runtime");
+        ShowWindow(g_state.hwnd, SW_SHOW);
+        UpdateWindow(g_state.hwnd);
+        SetForegroundWindow(g_state.hwnd);
+        g_state.window_closed = false;
+        vkb_logf("VKBRIDGE", "window shown: hwnd=0x%llx size=%ux%u",
+                 static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(g_state.hwnd)),
+                 g_state.win_width, g_state.win_height);
+    } else {
+        ShowWindow(g_state.hwnd, SW_HIDE);
+    }
+}
+
+extern "C" __declspec(dllexport) int vkb_pump_messages(void) {
+    if (!g_state.hwnd) return 1;
+    MSG msg;
+    int pumped = 0;
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        if (msg.message == WM_QUIT) {
+            g_state.window_closed = true;
+            break;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+        if (++pumped >= 256) break;
+    }
+    return g_state.window_closed ? 1 : 0;
+}
+
+// Drain queued window input events. Each event is 4 ints: type, x, y, extra.
+// type: 0 LMB down, 1 LMB up, 2 LMB drag move, 3 RMB down, 4 RMB up,
+//       5 wheel (extra=delta), 6 key down (extra=VK), 7 key up (extra=VK).
+extern "C" __declspec(dllexport) int vkb_poll_input(int* out, int max_events) {
+    if (!out || max_events <= 0) return 0;
+    int n = 0;
+    while (n < max_events && !g_state.input_queue.empty()) {
+        BridgeState::InputEvent e = g_state.input_queue.front();
+        g_state.input_queue.erase(g_state.input_queue.begin());
+        out[n * 4 + 0] = e.type;
+        out[n * 4 + 1] = e.x;
+        out[n * 4 + 2] = e.y;
+        out[n * 4 + 3] = e.extra;
+        ++n;
+    }
+    return n;
+}
+
+extern "C" __declspec(dllexport) void vkb_client_size(int* w, int* h) {
+    int cw = g_state.client_w, ch = g_state.client_h;
+    if (g_state.hwnd) {
+        RECT rc{};
+        if (GetClientRect(g_state.hwnd, &rc)) {
+            cw = rc.right - rc.left;
+            ch = rc.bottom - rc.top;
+        }
+    }
+    if (w) *w = cw ? cw : static_cast<int>(g_state.win_width);
+    if (h) *h = ch ? ch : static_cast<int>(g_state.win_height);
+}
+
 extern "C" __declspec(dllexport) void vkb_shutdown(void);
 
 extern "C" __declspec(dllexport) int vkb_init(u32 width, u32 height) {
@@ -6655,6 +7228,7 @@ extern "C" __declspec(dllexport) void vkb_shutdown(void) {
     }
     std::string tramp_str = fmt_str_vec(g_state.fake_proc_order);
 
+    release_all_staging();
     if (g_state.vk.DestroySwapchainKHR) {
         for (const SwapchainRecord& sw : g_state.swapchains) {
             try { g_state.vk.DestroySwapchainKHR(sw.device, sw.handle, nullptr); } catch (...) {}
@@ -6722,6 +7296,18 @@ extern "C" __declspec(dllexport) void vkb_shutdown(void) {
              static_cast<unsigned long long>(g_state.invalidations_total),
              static_cast<unsigned long long>(g_state.invalidated_bytes_total),
              static_cast<unsigned long long>(g_state.fault_info_calls_total), mirrors_pooled);
+    if (g_state.astc_images_substituted_total || g_state.astc_views_substituted_total ||
+        g_state.astc_copies_decoded_total) {
+        vkb_logf("VKBRIDGE",
+                 "SUMMARY: ASTC->RGBA8 images substituted=%llu; views substituted=%llu; copies decoded=%llu; "
+                 "blocks decoded=%llu; decode failures=%llu; staging bytes=%llu",
+                 static_cast<unsigned long long>(g_state.astc_images_substituted_total),
+                 static_cast<unsigned long long>(g_state.astc_views_substituted_total),
+                 static_cast<unsigned long long>(g_state.astc_copies_decoded_total),
+                 static_cast<unsigned long long>(g_state.astc_blocks_decoded_total),
+                 static_cast<unsigned long long>(g_state.astc_decode_failures_total),
+                 static_cast<unsigned long long>(g_state.astc_staging_bytes_total));
+    }
 
     g_state.instance = 0;
     g_state.physical_devices.clear();
@@ -6729,7 +7315,16 @@ extern "C" __declspec(dllexport) void vkb_shutdown(void) {
     g_state.devices.clear();
     g_state.swapchains.clear();
     g_state.allocations.clear();
+    g_state.images.clear();
+    g_state.buffers.clear();
     g_state.mirror_pool.clear();
+    g_state.host_astc_ldr = false;
+    g_state.astc_images_substituted_total = 0;
+    g_state.astc_views_substituted_total = 0;
+    g_state.astc_copies_decoded_total = 0;
+    g_state.astc_blocks_decoded_total = 0;
+    g_state.astc_decode_failures_total = 0;
+    g_state.astc_staging_bytes_total = 0;
     g_state.format_queries_total = 0;
     g_state.memory_props_queries_total = 0;
     g_state.swapchains_created_total = 0;

@@ -11,8 +11,10 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import bisect
 import ctypes
 import math
+import os
 import struct
 import sys
 import time
@@ -23,7 +25,7 @@ sys.path.insert(0, str(ROOT / "tools" / "pylib"))
 
 from unicorn import (  # noqa: E402
     Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_HOOK_CODE, UC_HOOK_MEM_INVALID,
-    UC_HOOK_INTR, UC_HOOK_INSN_INVALID, UC_PROT_ALL, UC_MEM_READ_UNMAPPED,
+    UC_HOOK_MEM_WRITE, UC_HOOK_INTR, UC_HOOK_INSN_INVALID, UC_PROT_ALL, UC_MEM_READ_UNMAPPED,
     UC_MEM_WRITE_UNMAPPED, UC_MEM_FETCH_UNMAPPED, UC_MEM_FETCH_PROT,
     UC_MEM_READ_PROT, UC_MEM_WRITE_PROT, UcError,
 )
@@ -44,16 +46,16 @@ UC_D = [UC_ARM64_REG_D0 + i for i in range(8)]
 STUB_BASE = 0x1000_0000
 STUB_SIZE = 0x20_0000          # 131072 thunks x 16 bytes
 TLS_BASE = 0x2000_0000
-TLS_SIZE = 0x10_0000             # 1 MB: thread pointer blocks (4 KB per thread, 4 KB errno)
+TLS_SIZE = 0x40_0000             # 4 MB: thread pointer blocks (16 KB per thread, up to 255 threads)
 FAKE_BASE = 0x3000_0000        # JVM / JNIEnv tables, tokens, data objects
 FAKE_SIZE = 0x10_0000
 IMAGE_BASE = 0x4000_0000
 HEAP_BASE = 0x5000_0000
-HEAP_SIZE = 0x1000_0000        # 256 MB
-STACK_BASE = 0x6000_0000
-STACK_SIZE = 0x800_0000        # 128 MB shared region, 2 MB per thread
+HEAP_SIZE = 0x2000_0000        # 512 MB guest heap (lazily committed by the host)
+STACK_BASE = 0x7000_0000
+STACK_SIZE = 0x2000_0000        # 512 MB shared region, 2 MB per thread (up to 255 threads)
 THREAD_STACK = 0x20_0000
-SENTINEL = 0x7000_0000
+SENTINEL = 0x9000_0000
 MASK64 = 0xFFFFFFFFFFFFFFFF
 
 RET_A64 = struct.pack("<I", 0xD65F03C0)
@@ -336,6 +338,10 @@ class Runtime:
         self.trace = False
         self.trace_buf = []
         self.uc = uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+        self._watch_lo = self._watch_hi = 0
+        self._watch_count = 0
+        self._yield_enabled = False
+        self._yield_tick = 0
         uc.mem_map(STUB_BASE, STUB_SIZE, UC_PROT_ALL)
         uc.mem_write(STUB_BASE, b"\x00" * 0x100)
         uc.mem_map(TLS_BASE, TLS_SIZE, UC_PROT_ALL)
@@ -346,6 +352,17 @@ class Runtime:
         uc.mem_write(SENTINEL, NOP_A64)
         self.heap_ptr = HEAP_BASE + 0x1000
         self.alloc_sizes: dict[int, int] = {}
+        # Free-list heap: blocks are tracked by start address; freed blocks are
+        # reused best-fit and coalesced with free neighbours so long sessions do
+        # not exhaust the bump frontier.
+        self._blk_addrs: list[int] = []          # sorted block start addresses
+        self._blk_sizes: dict[int, int] = {}     # start -> usable (16-byte rounded) size
+        self._free_set: set[int] = set()         # starts of free blocks
+        self._free_sorted: list[tuple[int, int]] = []  # (size, addr) sorted for best-fit
+        self.heap_alloc_count = 0
+        self.heap_free_count = 0
+        self.heap_live = 0
+        self.heap_max_live = 0
         self.fake_ptr = FAKE_BASE + 0x2000
         self.data_imports: dict[str, int] = {}
         self.thunks: list[tuple[str, str]] = []  # (kind, name)
@@ -360,9 +377,21 @@ class Runtime:
         self.jni_method_info: dict[int, tuple[str, str, str]] = {}
         self.import_counts: dict[str, int] = {}
         self.unimpl: set[str] = set()
+        self._rand_state = 1
         self.class_tokens: dict[str, int] = {}
         self.vk_bridge = None  # opt-in runtime/vk_bridge.py (--enable-vk-bridge)
         self.java_natives: dict[int, dict[str, tuple[str, int]]] = {}
+        # Minimal Java object model: tokens handed to the guest for MotionEvent /
+        # KeyEvent objects and the method IDs returned by GetMethodID (stable per
+        # class+name+signature so cached IDs stay valid).
+        self.java_objects: dict[int, dict] = {}
+        self.java_obj_class: dict[int, int] = {}
+        self.jni_method_ids: dict[tuple[int, str, str, str], int] = {}
+        self.jni_method_cls: dict[int, int] = {}
+        self.ga_handle = 0
+        self.input_log_count = 0
+        self.input_event_count = 0
+        self.key_events: list[dict] = []
         # cooperative scheduler state
         self.threads: dict[int, Thread] = {}
         self.cur: Thread | None = None
@@ -370,7 +399,12 @@ class Runtime:
         self.last_tid = None
         self.yielded = False
         self.mutex_owner: dict[int, int] = {}
+        self.mutex_count: dict[int, int] = {}
         self.mutex_waiters: dict[int, list[Thread]] = {}
+        self.rwlock_owner: dict[int, int] = {}
+        self.rwlock_waiters: dict[int, list[Thread]] = {}
+        self.barrier_limit: dict[int, int] = {}
+        self.barrier_waiters: dict[int, list[Thread]] = {}
         self.cond_waiters: dict[int, list[Thread]] = {}
         self.join_waiters: dict[int, list[Thread]] = {}
         self.once_waiters: dict[int, list[Thread]] = {}
@@ -388,6 +422,16 @@ class Runtime:
         uc.hook_add(UC_HOOK_MEM_INVALID, self._hook_mem_invalid)
         uc.hook_add(UC_HOOK_INTR, self._hook_intr)
         uc.hook_add(UC_HOOK_INSN_INVALID, self._hook_insn_invalid)
+        watch = os.environ.get("PB_WATCH_ADDR")
+        self._watch_lo = self._watch_hi = 0
+        if watch:
+            wa = int(watch, 16)
+            wl = int(os.environ.get("PB_WATCH_LEN", "8"), 0)
+            self._watch_count = 0
+            self._watch_lo, self._watch_hi = wa, wa + wl
+            # Widen the hook window: Unicorn reports the start address of wide
+            # (16-byte stp) accesses, so watch a margin around the target bytes.
+            uc.hook_add(UC_HOOK_MEM_WRITE, self._hook_watch, begin=max(wa - 0x40, 0), end=wa + wl + 0x40)
         self.setup_regs()
         self.stopped = False
 
@@ -490,7 +534,20 @@ class Runtime:
                 self._h_jvm(name)
             else:
                 self.import_counts[name] = self.import_counts.get(name, 0) + 1
-                self._h_import(name)
+                if name == "expf":
+                    self._fast_expf()
+                elif name == "rand":
+                    s = (self._rand_state * 1103515245 + 12345) & 0x7FFFFFFF
+                    self._rand_state = s
+                    uc.reg_write(UC_X[0], s)
+                else:
+                    self._h_import(name)
+                if self._yield_enabled and not self.yielded and not self.stopped:
+                    self._yield_tick += 1
+                    if (self._yield_tick & 0x1FF) == 0:
+                        # Cooperative time-slicing at a safe point (stub return):
+                        # keeps one CPU-bound worker from starving the other threads.
+                        self.yield_current(self.x(0))
         except StopExecution:
             self.stopped = True
             uc.emu_stop()
@@ -498,20 +555,44 @@ class Runtime:
             self.log.log("ERROR", f"handler for {kind}:{name} raised {exc!r}")
             raise
 
+    def _fast_expf(self) -> None:
+        """Hot-path float expf: single D0 read/write avoids generic dispatch overhead."""
+        uc = self.uc
+        cur = uc.reg_read(UC_D[0])
+        v = struct.unpack("<f", struct.pack("<I", cur & 0xFFFFFFFF))[0]
+        try:
+            bits = struct.unpack("<I", struct.pack("<f", math.exp(v)))[0]
+        except (OverflowError, ValueError):
+            bits = 0x7F800000 if v > 0 else 0
+        uc.reg_write(UC_D[0], (cur & 0xFFFFFFFF00000000) | bits)
+
     # -------------------------------------------------------------- memory
     def rd(self, addr: int, n: int) -> bytes:
         if n <= 0 or addr == 0:
             return b""
         return bytes(self.uc.mem_read(addr, n))
 
+    def _check_py_watch(self, addr: int, n: int, value: int) -> None:
+        if self._watch_hi and addr < self._watch_hi and addr + n > self._watch_lo:
+            self._watch_count += 1
+            if self._watch_count <= 60:
+                import traceback as _tb
+                stack = " | ".join(f"{f.name}:{f.lineno}" for f in _tb.extract_stack()[-6:-1])
+                self.log.log("WATCH", f"PY-WRITE addr=0x{addr:x} n={n} value=0x{value:x} via {stack}")
+
     def wr(self, addr: int, data: bytes) -> None:
         if data:
+            if self._watch_hi and addr < self._watch_hi and addr + len(data) > self._watch_lo:
+                val = int.from_bytes(data[:8], "little") if len(data) >= 8 else int.from_bytes(data, "little")
+                self._check_py_watch(addr, len(data), val)
             self.uc.mem_write(addr, data)
 
     def wr64(self, addr: int, val: int) -> None:
+        self._check_py_watch(addr, 8, val)
         self.uc.mem_write(addr, struct.pack("<Q", val & 0xFFFFFFFFFFFFFFFF))
 
     def wr32(self, addr: int, val: int) -> None:
+        self._check_py_watch(addr, 4, val)
         self.uc.mem_write(addr, struct.pack("<I", val & 0xFFFFFFFF))
 
     def rd64(self, addr: int) -> int:
@@ -559,14 +640,106 @@ class Runtime:
     def ret_double(self, val: float) -> None:
         self.uc.reg_write(UC_D[0], struct.unpack("<Q", struct.pack("<d", val))[0])
 
+    def _heap_block_insert(self, addr: int, size: int) -> None:
+        i = bisect.bisect_left(self._blk_addrs, addr)
+        self._blk_addrs.insert(i, addr)
+        self._blk_sizes[addr] = size
+
+    def _free_list_add(self, addr: int) -> None:
+        self._free_set.add(addr)
+        bisect.insort(self._free_sorted, (self._blk_sizes[addr], addr))
+
+    def _free_list_remove(self, addr: int) -> None:
+        self._free_set.discard(addr)
+        item = (self._blk_sizes[addr], addr)
+        i = bisect.bisect_left(self._free_sorted, item)
+        if i < len(self._free_sorted) and self._free_sorted[i] == item:
+            self._free_sorted.pop(i)
+        else:
+            try:
+                self._free_sorted.remove(item)
+            except ValueError:
+                pass
+
+    def heap_live_bytes(self) -> int:
+        return self.heap_live
+
+    def free_block(self, addr: int) -> bool:
+        """Release a guest allocation back to the free list, coalescing neighbours."""
+        size = self._blk_sizes.get(addr)
+        if size is None or addr in self._free_set:
+            return False
+        self.alloc_sizes.pop(addr, None)
+        self.heap_live -= size
+        self.heap_free_count += 1
+        i = bisect.bisect_left(self._blk_addrs, addr)
+        # Coalesce with the following block while it is free and adjacent.
+        while i + 1 < len(self._blk_addrs):
+            naddr = self._blk_addrs[i + 1]
+            nsize = self._blk_sizes[naddr]
+            if naddr != addr + size or naddr not in self._free_set:
+                break
+            self._free_list_remove(naddr)
+            self._blk_sizes[addr] = size + nsize
+            self._blk_sizes.pop(naddr, None)
+            self._blk_addrs.pop(i + 1)
+            size += nsize
+        # Coalesce with the preceding block if it is free and adjacent.
+        if i > 0:
+            paddr = self._blk_addrs[i - 1]
+            psize = self._blk_sizes[paddr]
+            if paddr + psize == addr and paddr in self._free_set:
+                self._free_list_remove(paddr)
+                self._blk_sizes[paddr] = psize + size
+                self._blk_sizes.pop(addr, None)
+                self._blk_addrs.pop(i)
+                self._free_list_add(paddr)
+                return True
+        self._free_list_add(addr)
+        return True
+
     def alloc(self, size: int, align: int = 16) -> int:
         size = max(size, 1)
-        self.heap_ptr = (self.heap_ptr + align - 1) & ~(align - 1)
-        if self.heap_ptr + size > HEAP_BASE + HEAP_SIZE:
+        if align < 16:
+            align = 16
+        rounded = (size + 15) & ~15
+        # Best-fit reuse of a freed block (all blocks are 16-byte aligned).
+        if align <= 16:
+            i = bisect.bisect_left(self._free_sorted, (rounded, 0))
+            if i < len(self._free_sorted):
+                bsize, baddr = self._free_sorted[i]
+                self._free_list_remove(baddr)
+                rem = bsize - rounded
+                if rem >= 64:
+                    # Split: keep the remainder as a free block right after.
+                    self._blk_sizes[baddr] = rounded
+                    raddr = baddr + rounded
+                    self._heap_block_insert(raddr, rem)
+                    self._free_list_add(raddr)
+                    taken = rounded
+                else:
+                    taken = bsize
+                self.alloc_sizes[baddr] = size
+                self.heap_alloc_count += 1
+                self.heap_live += taken
+                if self.heap_live > self.heap_max_live:
+                    self.heap_max_live = self.heap_live
+                return baddr
+        # Bump-allocate a fresh block from the top of the heap.
+        addr = (self.heap_ptr + align - 1) & ~(align - 1)
+        if addr + rounded > HEAP_BASE + HEAP_SIZE:
+            self.log.log("HEAP", f"heap exhausted: need {rounded} bytes (align {align}), "
+                                 f"bump used {(self.heap_ptr - HEAP_BASE) >> 20} MB, "
+                                 f"live {self.heap_live_bytes()} bytes, blocks {len(self._blk_addrs)}, "
+                                 f"free blocks {len(self._free_sorted)}")
             raise StopExecution("heap exhausted")
-        addr = self.heap_ptr
-        self.heap_ptr += size + 8
+        self.heap_ptr = addr + rounded
+        self._heap_block_insert(addr, rounded)
         self.alloc_sizes[addr] = size
+        self.heap_alloc_count += 1
+        self.heap_live += rounded
+        if self.heap_live > self.heap_max_live:
+            self.heap_max_live = self.heap_live
         return addr
 
     def write_cstr(self, data: bytes) -> int:
@@ -593,6 +766,17 @@ class Runtime:
             self.log.log("FAULT", f"(failed to dump state: {exc!r})")
         self.stopped = True
         return False
+
+    def _hook_watch(self, uc, access, address, size, value, user_data):
+        if address + size <= self._watch_lo or address >= self._watch_hi:
+            return
+        self._watch_count += 1
+        if self._watch_count > 60:
+            return
+        pc = uc.reg_read(UC_ARM64_REG_PC)
+        lr = uc.reg_read(UC_ARM64_REG_LR)
+        self.log.log("WATCH", f"write addr=0x{address:x} size={size} value=0x{value:x} "
+                              f"pc=0x{pc:x} ({self.describe(pc)}) lr=0x{lr:x} ({self.describe(lr)})")
 
     def _hook_intr(self, uc, intno, user_data):
         pc = uc.reg_read(UC_ARM64_REG_PC)
@@ -725,11 +909,12 @@ class Runtime:
     def _make_runnable(self, t: Thread, ret: int = 0) -> None:
         t.wake_time = None
         if t.wait_mutex is not None:
-            # A cond-wait (or mutex wait) only completes once the mutex is owned again.
+            # A cond-wait only completes once the mutex is owned again.
             m = t.wait_mutex
             t.wait_mutex = None
             if self.mutex_owner.get(m) in (None, t.handle):
                 self.mutex_owner[m] = t.handle
+                self.mutex_count[m] = 1
                 t.regs[0] = ret & MASK64
                 t.wait_kind = None
                 t.wait_obj = None
@@ -824,6 +1009,7 @@ class Runtime:
             w = waiters.pop(0)
             if w.state == "blocked" and w.wait_kind == "mutex":
                 self.mutex_owner[m] = w.handle
+                self.mutex_count[m] = 1
                 w.wait_kind = None
                 w.wait_obj = None
                 w.regs[0] = w.pending_ret & MASK64
@@ -845,7 +1031,9 @@ class Runtime:
                 woken += 1
         return woken
 
-    def make_main_context(self, addr: int, args: list[int]) -> None:
+    def make_main_context(self, addr: int, args: list[int],
+                          stack_args: list[int] | None = None,
+                          float_args: list[float] | None = None) -> None:
         main = self.threads[0]
         main.regs = [0] * 31
         for i, a in enumerate(args[:8]):
@@ -858,6 +1046,12 @@ class Runtime:
         main.tls = TLS_BASE + 0x1000
         main.nzcv = 0
         main.q = [0] * 32
+        if stack_args:
+            for i, v in enumerate(stack_args):
+                self.wr64(main.sp + 8 * i, int(v) & MASK64)
+        if float_args:
+            for i, fv in enumerate(float_args[:8]):
+                main.q[i] = struct.unpack("<I", struct.pack("<f", float(fv)))[0]
         self.cur = main
 
     def setup_jni(self) -> None:
@@ -926,11 +1120,16 @@ class Runtime:
             return
         if name in ("GetMethodID", "GetStaticMethodID", "GetFieldID", "GetStaticFieldID"):
             cls, nm, sig = args[0], self.rd_cstr(args[1]).decode("utf-8", "replace"), self.rd_cstr(args[2]).decode("utf-8", "replace")
-            self.next_token += 8
-            tok = self.next_token
-            self.jni_method_info[tok] = (nm, sig, name)
-            if show:
-                self.log.log("JNI", f"{name}(cls=0x{cls:x}, '{nm}', '{sig}') -> fake id 0x{tok:x}")
+            key = (cls, nm, sig, name)
+            tok = self.jni_method_ids.get(key)
+            if tok is None:
+                self.next_token += 8
+                tok = self.next_token
+                self.jni_method_ids[key] = tok
+                self.jni_method_info[tok] = (nm, sig, name)
+                self.jni_method_cls[tok] = cls
+                if show:
+                    self.log.log("JNI", f"{name}(cls=0x{cls:x}, '{nm}', '{sig}') -> fake id 0x{tok:x}")
             self.set_x0(tok)
             return
         if name in ("NewGlobalRef", "NewLocalRef", "NewWeakGlobalRef"):
@@ -950,6 +1149,10 @@ class Runtime:
             self.set_x0(0)
             return
         if name == "GetObjectClass":
+            known = self.java_obj_class.get(args[0])
+            if known is not None:
+                self.set_x0(known)
+                return
             self.next_token += 8
             self.set_x0(self.next_token)
             return
@@ -1011,6 +1214,22 @@ class Runtime:
                 info = self.jni_method_info.get(args[1])
                 mi = f"{info[0]}{info[1]}" if info else "?"
                 self.log.log("JNI", f"{name}(obj/cls=0x{args[0]:x}, method=0x{args[1]:x} {mi}, ...)")
+            obj = self.java_objects.get(args[0])
+            info = self.jni_method_info.get(args[1])
+            if obj is not None and info is not None:
+                ret = self._jni_call_ret(name)
+                va = args[2] if len(args) > 2 else 0
+                if name.endswith("MethodA"):
+                    val = self._java_event_method(obj, info[0], info[1], va, array=True)
+                elif name.endswith("MethodV"):
+                    val = self._java_event_method(obj, info[0], info[1], va)
+                else:
+                    val = self._java_event_method(obj, info[0], info[1], 0)
+                self._set_jni_call_ret(ret, val)
+                if self.input_log_count < 300:
+                    self.input_log_count += 1
+                    self.log.log("INPUT", f"{obj.get('kind', 'obj')}.{info[0]}{info[1]} -> {val!r}")
+                return
             if name.endswith("FloatMethod") or name.endswith("FloatMethodV") or name.endswith("FloatMethodA"):
                 self.ret_float(0.0)
             elif name.endswith("DoubleMethod") or name.endswith("DoubleMethodV") or name.endswith("DoubleMethodA"):
@@ -1139,7 +1358,9 @@ class Runtime:
                 if n == "__android_log_assert":
                     details = f"cond='{self.rd_cstr(x(0))}', tag='{self.rd_cstr(x(1))}', fmt='{self.rd_cstr(x(2))}'"
                 elif n == "__assert2":
-                    details = f"cond='{self.rd_cstr(x(0))}', file='{self.rd_cstr(x(1))}', line={x(2)}"
+                    details = (f"file='{self.rd_cstr(x(0)).decode('utf-8', 'replace')}', line={x(1)}, "
+                               f"func='{self.rd_cstr(x(2)).decode('utf-8', 'replace')}', "
+                               f"expr='{self.rd_cstr(x(3)).decode('utf-8', 'replace')}'")
                 elif n == "android_set_abort_message":
                     details = f"msg='{self.rd_cstr(x(0)).decode('utf-8', 'replace')}'"
                 elif n in ("_exit", "exit"):
@@ -1164,13 +1385,25 @@ class Runtime:
             if old == 0:
                 self.set_x0(self.alloc(size))
                 return
-            new = self.alloc(size)
+            if size == 0:
+                self.free_block(old)
+                self.set_x0(0)
+                return
             oldsz = self.alloc_sizes.get(old, 0)
+            blk = self._blk_sizes.get(old, 0)
+            if old in self.alloc_sizes and blk >= ((size + 15) & ~15):
+                # Existing block already large enough: shrink in place.
+                self.alloc_sizes[old] = size
+                self.set_x0(old)
+                return
+            new = self.alloc(size)
             if oldsz:
                 self.wr(new, self.rd(old, min(oldsz, size)))
+            self.free_block(old)
             self.set_x0(new)
             return
         if n == "free":
+            self.free_block(x(0))
             return
         if n == "malloc_usable_size":
             self.set_x0(self.alloc_sizes.get(x(0), 0))
@@ -1297,6 +1530,23 @@ class Runtime:
             return
         if n == "strdup":
             self.set_x0(self.write_cstr(self.rd_cstr(x(0))))
+            return
+        if n == "remove":
+            path = self.rd_cstr(x(0)).decode("utf-8", "replace")
+            try:
+                p = Path(path)
+                if not p.is_absolute():
+                    p = self.files_dir / path
+                p = p.resolve()
+                if str(p).startswith(str(self.files_dir.resolve()) + os.sep) and p.is_file():
+                    p.unlink()
+                    self.log.log("SYS", f"remove('{path}') -> 0 (deleted)")
+                    self.set_x0(0)
+                    return
+            except Exception:  # noqa: BLE001
+                pass
+            self.log.log("SYS", f"remove('{path}') -> -1")
+            self.set_x0(-1)
             return
         if n == "strndup":
             self.set_x0(self.write_cstr(self.rd_cstr(x(0), x(1))))
@@ -1557,7 +1807,12 @@ class Runtime:
                     self.cur.pending_ret = 0
                     self.block_current("mutex", m)
                     return
-                self.mutex_owner[m] = self.cur.handle
+                if owner == self.cur.handle:
+                    # Recursive lock by the owner: count nesting depth.
+                    self.mutex_count[m] = self.mutex_count.get(m, 1) + 1
+                else:
+                    self.mutex_owner[m] = self.cur.handle
+                    self.mutex_count[m] = 1
             self.set_x0(0)
             return
         if n == "pthread_mutex_trylock":
@@ -1567,20 +1822,30 @@ class Runtime:
                 if owner is not None and owner != self.cur.handle:
                     self.set_x0(16)  # EBUSY
                     return
-                self.mutex_owner[m] = self.cur.handle
+                if owner == self.cur.handle:
+                    self.mutex_count[m] = self.mutex_count.get(m, 1) + 1
+                else:
+                    self.mutex_owner[m] = self.cur.handle
+                    self.mutex_count[m] = 1
             self.set_x0(0)
             return
         if n == "pthread_mutex_unlock":
             m = x(0)
             if m and self.mutex_owner.get(m) == self.cur.handle:
-                self.mutex_owner.pop(m, None)
-                self._mutex_handoff(m)
+                cnt = self.mutex_count.get(m, 1) - 1
+                if cnt > 0:
+                    self.mutex_count[m] = cnt
+                else:
+                    self.mutex_owner.pop(m, None)
+                    self.mutex_count.pop(m, None)
+                    self._mutex_handoff(m)
             self.set_x0(0)
             return
         if n == "pthread_mutex_init":
             m = x(0)
             if m:
                 self.mutex_owner.pop(m, None)
+                self.mutex_count.pop(m, None)
             self.set_x0(0)
             return
         if n in ("pthread_mutex_destroy", "pthread_mutexattr_init", "pthread_mutexattr_destroy",
@@ -1592,13 +1857,14 @@ class Runtime:
                  "pthread_getschedparam", "pthread_setschedparam", "pthread_setname_np", "pthread_sigmask",
                  "pthread_atfork", "pthread_cond_init", "pthread_cond_destroy", "pthread_rwlock_init",
                  "pthread_rwlock_destroy", "pthread_spin_init", "pthread_spin_destroy",
-                 "pthread_barrier_init", "pthread_barrier_destroy"):
+                 "pthread_barrier_destroy"):
             self.set_x0(0)
             return
         if n in ("pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_timedwait_monotonic_np"):
             cv, m = x(0), x(1)
             if m and self.mutex_owner.get(m) == self.cur.handle:
                 self.mutex_owner.pop(m, None)
+                self.mutex_count.pop(m, None)
                 self._mutex_handoff(m)
             self.cond_waiters.setdefault(cv, []).append(self.cur)
             kind = "cond" if n == "pthread_cond_wait" else "cond_timed"
@@ -1620,10 +1886,71 @@ class Runtime:
                 self.log.log("PTHREAD", f"{n}(cv=0x{cv:x}) woke {woken} thread(s)", 20)
             self.set_x0(0)
             return
-        if n in ("pthread_rwlock_rdlock", "pthread_rwlock_wrlock", "pthread_rwlock_unlock",
-                 "pthread_rwlock_tryrdlock", "pthread_rwlock_trywrlock", "pthread_spin_lock",
-                 "pthread_spin_unlock", "pthread_barrier_wait"):
+        if n in ("pthread_rwlock_rdlock", "pthread_rwlock_wrlock", "pthread_spin_lock"):
+            lk = x(0)
+            if lk:
+                owner = self.rwlock_owner.get(lk)
+                if owner is not None and owner != self.cur.handle:
+                    self.rwlock_waiters.setdefault(lk, []).append(self.cur)
+                    self.cur.pending_ret = 0
+                    self.block_current("rwlock", lk)
+                    return
+                self.rwlock_owner[lk] = self.cur.handle
             self.set_x0(0)
+            return
+        if n in ("pthread_rwlock_tryrdlock", "pthread_rwlock_trywrlock", "pthread_spin_trylock"):
+            lk = x(0)
+            if lk:
+                owner = self.rwlock_owner.get(lk)
+                if owner is not None and owner != self.cur.handle:
+                    self.set_x0(16)  # EBUSY
+                    return
+                self.rwlock_owner[lk] = self.cur.handle
+            self.set_x0(0)
+            return
+        if n in ("pthread_rwlock_unlock", "pthread_spin_unlock"):
+            lk = x(0)
+            if lk and self.rwlock_owner.get(lk) == self.cur.handle:
+                self.rwlock_owner.pop(lk, None)
+                waiters = self.rwlock_waiters.get(lk, [])
+                while waiters:
+                    w = waiters.pop(0)
+                    if w.state == "blocked" and w.wait_kind == "rwlock":
+                        self.rwlock_owner[lk] = w.handle
+                        w.wait_kind = None
+                        w.wait_obj = None
+                        w.regs[0] = w.pending_ret & MASK64
+                        w.state = "runnable"
+                        break
+            self.set_x0(0)
+            return
+        if n == "pthread_barrier_init":
+            bar = x(0)
+            if bar:
+                self.barrier_limit[bar] = x(2)
+                self.barrier_waiters[bar] = []
+            self.set_x0(0)
+            return
+        if n == "pthread_barrier_wait":
+            bar = x(0)
+            limit = self.barrier_limit.get(bar, 0)
+            if limit <= 1 or not bar:
+                self.set_x0(0)
+                return
+            waiters = self.barrier_waiters.setdefault(bar, [])
+            waiters.append(self.cur)
+            if len(waiters) >= limit:
+                for w in waiters:
+                    if w is self.cur:
+                        continue
+                    w.wait_kind = None
+                    w.wait_obj = None
+                    w.regs[0] = 0
+                    w.state = "runnable"
+                waiters.clear()
+                self.set_x0(1)  # PTHREAD_BARRIER_SERIAL_THREAD
+                return
+            self.block_current("barrier", bar)
             return
         if n == "pthread_detach":
             t = self.thread_by_handle(x(0))
@@ -1700,12 +2027,28 @@ class Runtime:
             return
         if n == "pthread_create":
             start, arg = x(2), x(3)
-            t = self.new_thread(start, arg)
+            on_exit = None
+            if os.environ.get("PB_DUMP_PACK") and start == 0x40181B28:
+                def _dump_pack(t, a=arg):
+                    try:
+                        out = self.rd64(a + 0x18)
+                        sz = self.rd64(a + 0x20)
+                        self.log.log("DEBUG", f"shader pack worker done: out=0x{out:x} size={sz}")
+                        if out and 0 < sz < 64 * 1024 * 1024:
+                            Path(".tmp/shaders_unpacked.bin").write_bytes(self.rd(out, sz))
+                    except Exception as exc:  # noqa: BLE001
+                        self.log.log("DEBUG", f"shader pack dump failed: {exc!r}")
+                on_exit = _dump_pack
+            t = self.new_thread(start, arg, on_exit=on_exit)
             if x(0):
                 self.wr64(x(0), t.handle)
             self.log.log("PTHREAD", f"pthread_create(thread_out=0x{x(0):x}, start=0x{start:x} {self.describe(start)}, "
                                     f"arg=0x{arg:x}) -> handle=0x{t.handle:x} ({t.name}, runnable)", 50, key=n)
             self.set_x0(0)
+            # Real pthread_create lets the new thread start immediately; yield so
+            # cooperative worker threads (asset/shader loaders) get CPU time.
+            if os.environ.get("PB_YIELD_ON_CREATE", "1") == "1":
+                self.yield_current(0)
             return
         if n == "pthread_getname_np":
             name = self.cur.name.encode()
@@ -1784,7 +2127,11 @@ class Runtime:
             self.log.log("MMAP", f"mmap(len=0x{length:x}, prot={x(2)}, flags=0x{x(3):x}, fd={x(4)}) -> 0x{addr:x}", 20, key=n)
             self.set_x0(addr)
             return
-        if n in ("munmap", "mprotect", "madvise", "msync"):
+        if n == "munmap":
+            self.free_block(x(0))
+            self.set_x0(0)
+            return
+        if n in ("mprotect", "madvise", "msync"):
             self.set_x0(0)
             return
         if n in ("dlopen", "dlsym", "dlclose", "dlerror", "dladdr", "dl_iterate_phdr", "android_dlopen_ext"):
@@ -1814,8 +2161,12 @@ class Runtime:
             self.log.log("DL", f"{n}(...) -> 0")
             self.set_x0(0)
             return
-        if n in ("arc4random", "rand", "random"):
+        if n in ("arc4random", "random"):
             self.set_x0(0x12345678)
+            return
+        if n == "srand":
+            self._rand_state = x(0) & 0x7FFFFFFF
+            self.set_x0(0)
             return
         if n in ("arc4random_buf",):
             import os as _os
@@ -1826,6 +2177,34 @@ class Runtime:
             return
 
         # ---- math ----------------------------------------------------
+        if n == "sincosf":
+            v = self.f(0)
+            # AAPCS64: the float argument uses s0; the two pointers use x0/x1.
+            psin, pcos = x(0), x(1)
+            if psin:
+                self.wr(psin, struct.pack("<f", math.sin(v)))
+            if pcos:
+                self.wr(pcos, struct.pack("<f", math.cos(v)))
+            self.set_x0(0)
+            return
+        if n == "sincos":
+            v = self.d(0)
+            # AAPCS64: the double argument uses d0; the two pointers use x0/x1.
+            psin, pcos = x(0), x(1)
+            if psin:
+                self.wr(psin, struct.pack("<d", math.sin(v)))
+            if pcos:
+                self.wr(pcos, struct.pack("<d", math.cos(v)))
+            self.set_x0(0)
+            return
+        if n == "mallopt":
+            self.set_x0(1)
+            return
+        if n.startswith("APerformanceHint_"):
+            # Optional API-33 performance hint library (dlsym'd by the engine):
+            # report no hint manager / session so the engine keeps its own pacing.
+            self.set_x0(0)
+            return
         if n in ("sinf", "cosf", "tanf", "asinf", "acosf", "atanf", "sinhf", "coshf", "tanhf", "asinhf",
                  "acoshf", "atanhf", "expf", "exp2f", "expm1f", "logf", "log2f", "log10f", "log1pf",
                  "sqrtf", "cbrtf", "fabsf", "floorf", "ceilf", "roundf", "truncf", "fmodf", "rintf",
@@ -1966,11 +2345,17 @@ class Runtime:
                 data = cand.read_bytes()
             else:
                 data = None
+            if data is None:
+                # Real AAssetManager_open returns NULL for missing assets; the
+                # engine relies on that to fall back (e.g. GlyphNoClip_vert.spv).
+                self.log.log("ASSET", f"AAssetManager_open('{fn}', mode={x(2)}) -> NULL (NOT FOUND)")
+                self.set_x0(0)
+                return
             handle = self.alloc(48)
             fd = {"name": fn, "data": data, "pos": 0}
             self.files[handle] = fd
             self.log.log("ASSET", f"AAssetManager_open('{fn}', mode={x(2)}) -> 0x{handle:x} "
-                                  f"({'FOUND ' + str(len(fd['data'])) + ' bytes' if data is not None else 'NOT FOUND'})")
+                                  f"(FOUND {len(fd['data'])} bytes)")
             self.set_x0(handle)
             return
         if n == "AAsset_read":
@@ -2340,9 +2725,14 @@ class Runtime:
             if ent is None or size == 0:
                 self.set_x0(0)
                 return
+            pos_before = ent.get("pos")
             data = self._fh_read(ent, size * nmemb)
             if data:
                 self.wr(ptr, data)
+            if os.environ.get("PB_TRACE_STDIO"):
+                bk = ent.get("bk")
+                nm = bk.get("name") if isinstance(bk, dict) else ("host" if ent.get("host") else "?")
+                self.log.log("STDIO", f"TRACE fread(h=0x{h:x} [{nm}], size={size}, nmemb={nmemb}, pos={pos_before}) -> {len(data)} bytes")
             self.set_x0(len(data) // size)
             return
         if n == "fwrite":
@@ -2369,6 +2759,10 @@ class Runtime:
             if ent is None:
                 self.set_x0(-1)
                 return
+            if os.environ.get("PB_TRACE_STDIO"):
+                bk = ent.get("bk")
+                nm = bk.get("name") if isinstance(bk, dict) else ("host" if ent.get("host") else "?")
+                self.log.log("STDIO", f"TRACE fseek(h=0x{h:x} [{nm}], off={off}, whence={whence}, pos={ent.get('pos')})")
             self.set_x0(self._fh_seek(ent, off, whence))
             return
         if n in ("ftell", "ftello"):
@@ -2602,9 +2996,301 @@ class Runtime:
         self.log.log("SYS", f"{n}(x0=0x{x(0):x}, x1=0x{x(1):x}) -> -1/-ENOSYS stub", 5, key=n)
         self.set_x0(-1)
 
+    # ------------------------------------------------------- java object model
+    @staticmethod
+    def _jni_call_ret(name: str) -> str:
+        rest = name
+        for prefix in ("CallStatic", "CallNonvirtual", "Call"):
+            if rest.startswith(prefix):
+                rest = rest[len(prefix):]
+                break
+        for key, r in (("Boolean", "int"), ("Byte", "int"), ("Char", "int"), ("Short", "int"),
+                       ("Int", "int"), ("Long", "long"), ("Float", "float"), ("Double", "double"),
+                       ("Object", "obj"), ("Void", "void")):
+            if rest.startswith(key + "Method"):
+                return r
+        return "int"
+
+    def _set_jni_call_ret(self, ret: str, val) -> None:
+        if ret == "int":
+            self.set_x0(int(val or 0) & 0xFFFFFFFF)
+        elif ret == "long":
+            self.set_x0(int(val or 0) & MASK64)
+        elif ret == "float":
+            self.ret_float(float(val or 0.0))
+        elif ret == "double":
+            self.ret_double(float(val or 0.0))
+        elif ret == "obj":
+            self.set_x0(int(val or 0))
+        else:
+            self.set_x0(0)
+
+    def _new_token(self) -> int:
+        self.next_token += 8
+        return self.next_token
+
+    def make_pointer(self, x: float, y: float, pid: int = 0, tool_type: int = 1,
+                     pressure: float = 1.0, size: float = 0.0, **extra) -> dict:
+        """Build one pointer of a fake MotionEvent (axes keyed by Android AXIS_* index)."""
+        axes = {0: float(x), 1: float(y), 2: float(pressure), 3: float(size),
+                4: float(extra.get("touchMajor", 0.0)), 5: float(extra.get("touchMinor", 0.0)),
+                6: float(extra.get("toolMajor", 0.0)), 7: float(extra.get("toolMinor", 0.0)),
+                8: float(extra.get("orientation", 0.0)), 9: float(extra.get("vscroll", 0.0)),
+                10: float(extra.get("hscroll", 0.0)), 24: float(extra.get("distance", 0.0)),
+                27: float(extra.get("relX", 0.0)), 28: float(extra.get("relY", 0.0))}
+        for k, v in extra.get("axes", {}).items():
+            axes[int(k)] = float(v)
+        return {"id": int(pid), "toolType": int(tool_type), "axes": axes,
+                "rawX": float(extra.get("rawX", x)), "rawY": float(extra.get("rawY", y))}
+
+    def make_motion_event(self, action: int, pointers: list[dict], event_time_ms: int | None = None,
+                          down_time_ms: int | None = None, device_id: int = 0, source: int = 0x1002,
+                          flags: int = 0, meta_state: int = 0, action_button: int = 0,
+                          button_state: int = 0, classification: int = 0, edge_flags: int = 0,
+                          x_precision: float = 1.0, y_precision: float = 1.0,
+                          history: list[dict] | None = None) -> int:
+        """Create a fake MotionEvent object token (returned to the guest as a jobject)."""
+        tok = self._new_token()
+        now = int(time.time() * 1000)
+        ev_time = now if event_time_ms is None else int(event_time_ms)
+        obj = {"kind": "motion", "action": int(action), "pointers": list(pointers),
+               "eventTime": ev_time, "downTime": ev_time if down_time_ms is None else int(down_time_ms),
+               "deviceId": int(device_id), "source": int(source), "flags": int(flags),
+               "metaState": int(meta_state), "actionButton": int(action_button),
+               "buttonState": int(button_state), "classification": int(classification),
+               "edgeFlags": int(edge_flags), "xPrecision": float(x_precision),
+               "yPrecision": float(y_precision), "history": list(history or [])}
+        self.java_objects[tok] = obj
+        return tok
+
+    def make_key_event(self, action: int, key_code: int, event_time_ms: int | None = None,
+                       down_time_ms: int | None = None, meta_state: int = 0, device_id: int = 0,
+                       source: int = 0x101, flags: int = 0, repeat_count: int = 0) -> int:
+        """Create a fake KeyEvent object token (action 0 = DOWN, 1 = UP)."""
+        tok = self._new_token()
+        now = int(time.time() * 1000)
+        ev_time = now if event_time_ms is None else int(event_time_ms)
+        self.java_objects[tok] = {"kind": "key", "action": int(action), "keyCode": int(key_code),
+                                  "eventTime": ev_time,
+                                  "downTime": ev_time if down_time_ms is None else int(down_time_ms),
+                                  "metaState": int(meta_state), "deviceId": int(device_id),
+                                  "source": int(source), "flags": int(flags),
+                                  "repeatCount": int(repeat_count)}
+        return tok
+
+    def _va_read_args(self, va_ptr: int, sig: str, array: bool = False) -> list:
+        """Read variadic Java-call arguments from an AAPCS64 va_list (or a jvalue array)."""
+        if not va_ptr or "(" not in sig:
+            return []
+        params = sig[sig.find("(") + 1: sig.rfind(")")]
+        types = []
+        i = 0
+        while i < len(params):
+            ch = params[i]
+            i += 1
+            if ch == "[":
+                while i < len(params) and params[i] == "[":
+                    i += 1
+                if i < len(params) and params[i] == "L":
+                    while i < len(params) and params[i] != ";":
+                        i += 1
+                    i += 1
+                else:
+                    i += 1
+                types.append("L")
+                continue
+            if ch == "L":
+                while i < len(params) and params[i] != ";":
+                    i += 1
+                i += 1
+                types.append("L")
+                continue
+            types.append(ch)
+        out = []
+        if array:
+            off = va_ptr
+            for ch in types:
+                if ch == "J":
+                    out.append(self.rd64(off))
+                    off += 8
+                elif ch == "D":
+                    out.append(struct.unpack("<d", self.rd(off, 8))[0])
+                    off += 8
+                elif ch == "F":
+                    out.append(struct.unpack("<f", self.rd(off, 4))[0])
+                    off += 8
+                elif ch in "ZBCSI":
+                    v = self.rd32(off)
+                    out.append(v - 0x100000000 if v >= 0x80000000 else v)
+                    off += 8
+                else:
+                    out.append(self.rd64(off))
+                    off += 8
+            return out
+        stack = self.rd64(va_ptr)
+        gr_top = self.rd64(va_ptr + 8)
+        vr_top = self.rd64(va_ptr + 16)
+        gr_offs = struct.unpack("<i", self.rd(va_ptr + 24, 4))[0]
+        vr_offs = struct.unpack("<i", self.rd(va_ptr + 28, 4))[0]
+        for ch in types:
+            if ch in "ZBCSIJ":
+                if gr_offs < 0:
+                    addr = gr_top + gr_offs
+                    gr_offs += 8
+                else:
+                    addr = stack
+                    stack += 8
+                v = self.rd64(addr)
+                if ch == "J":
+                    out.append(v)
+                else:
+                    v &= 0xFFFFFFFF
+                    out.append(v - 0x100000000 if v >= 0x80000000 else v)
+            elif ch in "FD":
+                if vr_offs < 0:
+                    addr = vr_top + vr_offs
+                    vr_offs += 16
+                else:
+                    addr = stack
+                    stack += 8
+                bits = self.rd64(addr)
+                if ch == "F":
+                    out.append(struct.unpack("<f", struct.pack("<I", bits & 0xFFFFFFFF))[0])
+                else:
+                    out.append(struct.unpack("<d", struct.pack("<Q", bits))[0])
+            else:
+                out.append(0)
+        return out
+
+    def _java_event_method(self, obj: dict, mname: str, sig: str, va_ptr: int,
+                           array: bool = False):
+        """Answer a Java method call on a fake MotionEvent / KeyEvent object."""
+        args = self._va_read_args(va_ptr, sig, array=array) if va_ptr else []
+
+        def ai(i: int, default: int = 0) -> int:
+            return int(args[i]) if i < len(args) else default
+
+        if obj.get("kind") == "key":
+            if mname in ("getAction", "getActionMasked"):
+                return obj["action"]
+            if mname == "getKeyCode":
+                return obj["keyCode"]
+            if mname == "getMetaState":
+                return obj["metaState"]
+            if mname == "getEventTime":
+                return obj["eventTime"]
+            if mname == "getDownTime":
+                return obj["downTime"]
+            if mname == "getDeviceId":
+                return obj["deviceId"]
+            if mname == "getSource":
+                return obj["source"]
+            if mname == "getFlags":
+                return obj["flags"]
+            if mname == "getRepeatCount":
+                return obj["repeatCount"]
+            if mname in ("getScanCode", "getUnicodeChar", "getNumber"):
+                return 0
+            if mname.startswith("is") and mname.endswith("Pressed"):
+                return 0
+            return 0
+
+        pointers = obj.get("pointers", [])
+        hist = obj.get("history", [])
+
+        def ptr(idx: int) -> dict:
+            if 0 <= idx < len(pointers):
+                return pointers[idx]
+            return self.make_pointer(0.0, 0.0, pid=-1, tool_type=0, pressure=0.0)
+
+        def axis(idx: int, axis_id: int) -> float:
+            return float(ptr(idx)["axes"].get(axis_id, 0.0))
+
+        if mname == "getAction":
+            return obj["action"]
+        if mname == "getActionMasked":
+            return obj["action"] & 0xFF
+        if mname == "getActionIndex":
+            return (obj["action"] >> 8) & 0xFF
+        if mname == "getPointerCount":
+            return len(pointers)
+        if mname == "getHistorySize":
+            return len(hist)
+        if mname == "getEventTime":
+            return obj["eventTime"]
+        if mname == "getDownTime":
+            return obj["downTime"]
+        if mname == "getMetaState":
+            return obj["metaState"]
+        if mname == "getSource":
+            return obj["source"]
+        if mname == "getDeviceId":
+            return obj["deviceId"]
+        if mname == "getFlags":
+            return obj["flags"]
+        if mname == "getEdgeFlags":
+            return obj["edgeFlags"]
+        if mname == "getActionButton":
+            return obj["actionButton"]
+        if mname == "getButtonState":
+            return obj["buttonState"]
+        if mname == "getClassification":
+            return obj["classification"]
+        if mname == "getXPrecision":
+            return obj["xPrecision"]
+        if mname == "getYPrecision":
+            return obj["yPrecision"]
+        if mname == "getPointerId":
+            return int(ptr(ai(0))["id"])
+        if mname == "getToolType":
+            return int(ptr(ai(0))["toolType"])
+        if mname in ("getX", "getY", "getRawX", "getRawY"):
+            p = ptr(ai(0))
+            if mname in ("getX", "getRawX"):
+                return p["axes"][0] if mname == "getX" else p["rawX"]
+            return p["axes"][1] if mname == "getY" else p["rawY"]
+        if mname == "getAxisValue":
+            return axis(ai(1), ai(0))
+        if mname in ("getPressure", "getSize", "getTouchMajor", "getTouchMinor",
+                     "getToolMajor", "getToolMinor", "getOrientation"):
+            axis_id = {"getPressure": 2, "getSize": 3, "getTouchMajor": 4, "getTouchMinor": 5,
+                       "getToolMajor": 6, "getToolMinor": 7, "getOrientation": 8}[mname]
+            return axis(ai(0), axis_id)
+        if mname == "getHistoricalEventTime":
+            h = ai(0)
+            return int(hist[h]["eventTime"]) if 0 <= h < len(hist) else obj["eventTime"]
+        if mname in ("getHistoricalX", "getHistoricalY", "getHistoricalPressure", "getHistoricalSize",
+                     "getHistoricalTouchMajor", "getHistoricalTouchMinor", "getHistoricalToolMajor",
+                     "getHistoricalToolMinor", "getHistoricalOrientation"):
+            h = ai(1)
+            if not (0 <= h < len(hist)):
+                return 0.0
+            hp = hist[h]["pointers"]
+            p = hp[ai(0)] if 0 <= ai(0) < len(hp) else self.make_pointer(0.0, 0.0)
+            axis_id = {"getHistoricalX": 0, "getHistoricalY": 1, "getHistoricalPressure": 2,
+                       "getHistoricalSize": 3, "getHistoricalTouchMajor": 4,
+                       "getHistoricalTouchMinor": 5, "getHistoricalToolMajor": 6,
+                       "getHistoricalToolMinor": 7, "getHistoricalOrientation": 8}[mname]
+            return float(p["axes"].get(axis_id, 0.0))
+        if mname == "getHistoricalAxisValue":
+            h = ai(2)
+            if not (0 <= h < len(hist)):
+                return 0.0
+            hp = hist[h]["pointers"]
+            p = hp[ai(1)] if 0 <= ai(1) < len(hp) else self.make_pointer(0.0, 0.0)
+            return float(p["axes"].get(ai(0), 0.0))
+        if mname in ("getPointerCoords", "getHistoricalRawPointerCoords", "getRawPointerCoords"):
+            return 0
+        if mname == "isTouchEvent":
+            return 1
+        if mname == "isButtonPressed":
+            return 0
+        return 0
+
     # ------------------------------------------------------------ call
     def java_call(self, cls_name: str, method: str, *args: int,
-                  obj: int = 0x1002, timeout_s: float = 20.0, yield_after: bool = False) -> int:
+                  obj: int = 0x1002, timeout_s: float = 20.0, yield_after: bool = False,
+                  stack_args: list[int] | None = None, float_args: list[float] | None = None) -> int:
         """Emulate the Java side invoking a native method registered via RegisterNatives."""
         cls_tok = self.class_tokens.get(cls_name)
         entry = self.java_natives.get(cls_tok, {}).get(method) if cls_tok is not None else None
@@ -2613,12 +3299,127 @@ class Runtime:
             return 0
         sig, fn = entry
         self.log.log("JAVA", f"Java calls native {cls_name}.{method}{sig} -> 0x{fn:x}")
-        return self.call(fn, args=[self.env_addr, obj, *args], timeout_s=timeout_s)
+        return self.call(fn, args=[self.env_addr, obj, *args], timeout_s=timeout_s,
+                         stack_args=stack_args, float_args=float_args)
 
-    def call(self, addr: int, argc: int = 0, args: list[int] | None = None, timeout_s: float = 20.0) -> int:
+    def send_touch(self, action: int, pointers: list[dict], timeout_s: float = 15.0, **kw) -> int:
+        """Deliver a touch MotionEvent to the guest (GameActivity.onTouchEventNative).
+
+        `action` uses Android MotionEvent constants (0 down, 1 up, 2 move,
+        0x105 pointer down, 0x106 pointer up, 3 cancel); `pointers` are dicts
+        from `make_pointer`.
+        """
+        ga = "com/google/androidgamesdk/GameActivity"
+        event_tok = self.make_motion_event(action, pointers, **kw)
+        obj = self.java_objects[event_tok]
+        self.java_obj_class[event_tok] = self.class_tokens.get("android/view/MotionEvent", 0)
+        stack = [obj["action"], obj["eventTime"], obj["downTime"], obj["flags"], obj["metaState"],
+                 obj["actionButton"], obj["buttonState"], obj["classification"], obj["edgeFlags"]]
+        floats = [obj["xPrecision"], obj["yPrecision"]]
+        self.input_event_count += 1
+        self.log.log("INPUT", f"Java -> onTouchEventNative action=0x{action:x} "
+                              f"pointers={[(p['id'], round(p['axes'][0], 1), round(p['axes'][1], 1)) for p in pointers]}")
+        try:
+            rc = self.java_call(ga, "onTouchEventNative", self.ga_handle, event_tok, len(pointers),
+                                len(obj["history"]), obj["deviceId"], obj["source"],
+                                timeout_s=timeout_s, stack_args=stack, float_args=floats)
+        finally:
+            self.java_objects.pop(event_tok, None)
+            self.java_obj_class.pop(event_tok, None)
+        return rc
+
+    def send_key(self, action: int, key_code: int, timeout_s: float = 15.0) -> int:
+        """Deliver a key event (action 0 = down, 1 = up) to the guest."""
+        ga = "com/google/androidgamesdk/GameActivity"
+        key_tok = self.make_key_event(action, key_code)
+        self.java_obj_class[key_tok] = self.class_tokens.get("android/view/KeyEvent", 0)
+        method = "onKeyDownNative" if action == 0 else "onKeyUpNative"
+        self.input_event_count += 1
+        self.log.log("INPUT", f"Java -> {method} keyCode={key_code}")
+        try:
+            rc = self.java_call(ga, method, self.ga_handle, key_tok, timeout_s=timeout_s)
+        finally:
+            self.java_objects.pop(key_tok, None)
+            self.java_obj_class.pop(key_tok, None)
+        return rc
+
+    def pump(self, duration_s: float | None = None, on_tick=None) -> None:
+        """Keep the guest scheduler running cooperatively.
+
+        Threads are only switched when they block or yield inside a stub (never
+        preempted at arbitrary instructions, which can leave inconsistent saved
+        state). `on_tick` is called between thread switches and returns False to
+        stop; `duration_s` (when > 0) is a wall-clock limit in seconds. The main
+        thread (tid 0) is parked when it returns to its sentinel; worker threads
+        keep running.
+        """
+        uc = self.uc
+        end = time.time() + duration_s if duration_s and duration_s > 0 else None
+        self.stopped = False
+        self.yielded = False
+        self._yield_enabled = True
+        try:
+            self._pump_loop(end, on_tick)
+        finally:
+            self._yield_enabled = False
+
+    def _pump_loop(self, end: float | None, on_tick) -> None:
+        uc = self.uc
+        while True:
+            if self.stopped:
+                break
+            if on_tick is not None and not on_tick():
+                break
+            now = time.time()
+            if end is not None and now >= end:
+                break
+            t = self._pick_thread()
+            if t is None:
+                if self._timeout_timedwaits(now):
+                    continue
+                nxt = self._next_deadline()
+                if nxt is not None:
+                    time.sleep(max(0.0, min(nxt - now, 0.01)))
+                    continue
+                break  # all threads blocked and nothing pending
+            self.restore_context(t)
+            self.last_tid = t.tid
+            self.yielded = False
+            until = SENTINEL if t.tid == 0 else t.exit_sentinel
+            try:
+                # timeout=0: run until the thread blocks/yields or exits.
+                uc.emu_start(t.pc, until, timeout=0)
+            except UcError as exc:
+                pc = uc.reg_read(UC_ARM64_REG_PC)
+                self.log.log("UCERR", f"{exc} at pc=0x{pc:x} ({self.describe(pc)}) in {t.name}")
+                self.stopped = True
+                break
+            pc = uc.reg_read(UC_ARM64_REG_PC)
+            if self.stopped:
+                self.save_context(t, pc=pc)
+                break
+            if self.yielded:
+                continue
+            if pc == until:
+                self.save_context(t, pc=pc)
+                if t.tid == 0:
+                    # Main thread returned: park it so worker threads keep the floor.
+                    t.state = "blocked"
+                    t.wait_kind = "idle"
+                    t.wait_obj = None
+                    t.wake_time = None
+                    continue
+                t.state = "done"
+                self.log.log("PTHREAD", f"{t.name} exited (retval=0x{t.regs[0]:x})")
+                self._on_thread_exit(t)
+                continue
+            self.save_context(t, pc=pc)
+
+    def call(self, addr: int, argc: int = 0, args: list[int] | None = None, timeout_s: float = 20.0,
+             stack_args: list[int] | None = None, float_args: list[float] | None = None) -> int:
         uc = self.uc
         args = args or []
-        self.make_main_context(addr, args)
+        self.make_main_context(addr, args, stack_args=stack_args, float_args=float_args)
         self.stopped = False
         self.yielded = False
         t0 = time.time()
@@ -2712,6 +3513,17 @@ def main() -> int:
     ap.add_argument("--no-lifecycle", action="store_true", help="stop after initializeNativeCode")
     ap.add_argument("--enable-vk-bridge", action="store_true",
                     help="opt-in prototype: translate initial vk* calls to host vulkan-1.dll (default: disabled)")
+    ap.add_argument("--show-window", action="store_true",
+                    help="show the Vulkan bridge's Win32 window so rendered frames are visible on screen")
+    ap.add_argument("--hold", type=float, default=None, metavar="SECONDS",
+                    help="after the lifecycle steps keep running the engine threads for SECONDS "
+                         "(0 or negative: until the window is closed or Ctrl+C)")
+    ap.add_argument("--autotouch", action="store_true",
+                    help="with --hold: inject a synthetic tap every 5 seconds (tests the input path "
+                         "without a human at the window)")
+    ap.add_argument("--surface-size", default=None, metavar="WxH",
+                    help="surface size reported to onSurfaceChanged (default: bridge window client size, "
+                         "or 2400x1080 without a bridge window)")
     args = ap.parse_args()
 
     log_path = ROOT / "analysis" / "native_runtime.log"
@@ -2725,6 +3537,8 @@ def main() -> int:
         if args.enable_vk_bridge:
             from vk_bridge import VulkanBridge
             rt.vk_bridge = VulkanBridge(rt, log)
+            if args.show_window and not rt.vk_bridge.show_window(True):
+                log.log("LIFECYCLE", "WARNING: --show-window requested but the native bridge window is unavailable")
         lib = rt.lib
         base = rt.base
         if args.call in ("all", "init_array"):
@@ -2761,15 +3575,28 @@ def main() -> int:
                             f"paths='{data_dir / 'files'}'")
             handle = rt.call(fn, args=[rt.env_addr, 0x1002, js_files, js_obb, js_ext,
                                        asset_mgr, 0, config_obj], timeout_s=args.timeout)
+            rt.ga_handle = handle
             if handle and not rt.stopped and not args.no_lifecycle:
                 ga = "com/google/androidgamesdk/GameActivity"
                 surface = 0x100A
+                surf_w, surf_h = 2400, 1080
+                if rt.vk_bridge is not None:
+                    cw, ch = rt.vk_bridge.client_size()
+                    if cw > 0 and ch > 0:
+                        surf_w, surf_h = cw, ch
+                if args.surface_size:
+                    try:
+                        sw, sh = args.surface_size.lower().split("x")
+                        surf_w, surf_h = int(sw), int(sh)
+                    except ValueError:
+                        log.log("LIFECYCLE", f"WARNING: bad --surface-size {args.surface_size!r}; using {surf_w}x{surf_h}")
+                log.log("LIFECYCLE", f"surface size: {surf_w}x{surf_h}")
                 steps = [
                     ("setInputConnectionNative", handle, 0),
                     ("onStartNative", handle),
                     ("onResumeNative", handle),
                     ("onSurfaceCreatedNative", handle, surface),
-                    ("onSurfaceChangedNative", handle, surface, 1, 2400, 1080),
+                    ("onSurfaceChangedNative", handle, surface, 1, surf_w, surf_h),
                     ("onWindowFocusChangedNative", handle, 1),
                     ("onWindowInsetsChangedNative", handle),
                 ]
@@ -2779,6 +3606,107 @@ def main() -> int:
                     if rt.stopped:
                         log.log("LIFECYCLE", f"stopped during {m}")
                         break
+                if args.hold is not None and not rt.stopped:
+                    hold_s = args.hold
+                    label = f"{hold_s:.0f}s" if hold_s > 0 else "until window close / Ctrl+C"
+                    log.log("LIFECYCLE", f"hold: keeping guest threads running ({label})")
+                    start = time.time()
+                    state = {"last_report": start, "down": False, "x": surf_w / 2.0, "y": surf_h / 2.0,
+                             "next_auto": start + 4.0, "last_touch": 0.0, "events": 0}
+
+                    def _map_xy(wx: int, wy: int) -> tuple[float, float]:
+                        cw, ch = (rt.vk_bridge.client_size() if rt.vk_bridge is not None else (0, 0))
+                        if cw <= 0 or ch <= 0:
+                            cw, ch = 1280, 720
+                        sx = max(0.0, min(float(surf_w), wx * surf_w / cw))
+                        sy = max(0.0, min(float(surf_h), wy * surf_h / ch))
+                        return sx, sy
+
+                    def _touch(action: int, sx: float, sy: float) -> None:
+                        try:
+                            rt.send_touch(action, [rt.make_pointer(sx, sy, pid=0)])
+                        except Exception as exc:  # noqa: BLE001
+                            log.log("INPUT", f"send_touch(0x{action:x}) failed: {exc!r}")
+
+                    def _key(down: bool, android_code: int) -> None:
+                        try:
+                            rt.send_key(0 if down else 1, android_code)
+                        except Exception as exc:  # noqa: BLE001
+                            log.log("INPUT", f"send_key({android_code}) failed: {exc!r}")
+
+                    vk_to_android = {0x1B: 4, 0x0D: 66, 0x20: 62, 0x26: 19, 0x28: 20, 0x25: 21, 0x27: 22,
+                                     0x08: 67, 0x09: 61}
+                    for c in range(0x41, 0x5B):
+                        vk_to_android[c] = 29 + (c - 0x41)
+                    for c in range(0x30, 0x3A):
+                        vk_to_android[c] = 7 + (c - 0x30)
+
+                    def _pump_input() -> None:
+                        bridge = rt.vk_bridge
+                        if bridge is None or not hasattr(bridge, "poll_input"):
+                            return
+                        events = bridge.poll_input()
+                        for etype, ex, ey, extra in events[:24]:
+                            if state["events"] >= 400:
+                                break
+                            if etype == 0:
+                                sx, sy = _map_xy(ex, ey)
+                                state["down"], state["x"], state["y"] = True, sx, sy
+                                state["events"] += 1
+                                _touch(0, sx, sy)
+                            elif etype == 2 and state["down"]:
+                                sx, sy = _map_xy(ex, ey)
+                                state["x"], state["y"] = sx, sy
+                                state["events"] += 1
+                                _touch(2, sx, sy)
+                            elif etype == 1 and state["down"]:
+                                sx, sy = _map_xy(ex, ey)
+                                state["down"] = False
+                                state["events"] += 1
+                                _touch(1, sx, sy)
+                            elif etype == 3:
+                                state["events"] += 1
+                                _key(True, 4)   # BACK
+                            elif etype == 4:
+                                state["events"] += 1
+                                _key(False, 4)
+                            elif etype in (6, 7):
+                                code = vk_to_android.get(extra & 0xFFFF)
+                                if code is not None:
+                                    state["events"] += 1
+                                    _key(etype == 6, code)
+                            elif etype == 5:
+                                pass  # wheel: no touch equivalent yet
+
+                    def _hold_tick() -> bool:
+                        now = time.time()
+                        if hold_s > 0 and now - start >= hold_s:
+                            return False
+                        if rt.vk_bridge is not None and rt.vk_bridge.pump_messages():
+                            log.log("LIFECYCLE", "hold: bridge window closed by user")
+                            return False
+                        if rt.vk_bridge is not None:
+                            _pump_input()
+                        if args.autotouch and now >= state["next_auto"]:
+                            state["next_auto"] = now + 5.0
+                            cx, cy = surf_w / 2.0, surf_h / 2.0
+                            log.log("INPUT", f"autotouch tap at ({cx:.0f},{cy:.0f})")
+                            _touch(0, cx, cy)
+                            _touch(1, cx, cy)
+                        if now - state["last_report"] >= 10.0:
+                            state["last_report"] = now
+                            runnable = sum(1 for th in rt.threads.values() if th.state == "runnable")
+                            vk_calls = sum(rt.vk_bridge.call_names.values()) if rt.vk_bridge else 0
+                            log.log("HOLD", f"t={now - start:.0f}s runnable_threads={runnable} "
+                                            f"vk_calls={vk_calls} heap_live_mb={rt.heap_live / 1048576:.1f} "
+                                            f"input_events={rt.input_event_count}")
+                        return True
+
+                    try:
+                        rt.pump(0.0, on_tick=_hold_tick)
+                    except KeyboardInterrupt:
+                        log.log("LIFECYCLE", "hold: interrupted (Ctrl+C)")
+                    log.log("LIFECYCLE", f"hold: finished after {time.time() - start:.1f}s")
         if args.call == "GameActivity_onCreate":
             fn = base + lib.export["GameActivity_onCreate"][0]
             log.log("INIT", f"calling GameActivity_onCreate at 0x{fn:x} with zeroed fake android_app")
@@ -2793,6 +3721,10 @@ def main() -> int:
                            + ", ".join(f"{k} x{v}" for k, v in jni_sorted[:20]))
         log.log("SUMMARY", f"imports that fell through to the default neutral-0 path ({len(rt.unimpl)}): "
                            + ", ".join(sorted(rt.unimpl)[:80]))
+        log.log("SUMMARY", f"heap: bump used {(rt.heap_ptr - HEAP_BASE) / 1048576:.1f} MB of "
+                           f"{HEAP_SIZE / 1048576:.0f} MB, live {rt.heap_live / 1048576:.1f} MB, "
+                           f"peak live {rt.heap_max_live / 1048576:.1f} MB, blocks {len(rt._blk_addrs)}, "
+                           f"free blocks {len(rt._free_sorted)}, allocs {rt.heap_alloc_count}, frees {rt.heap_free_count}")
         return 0
     finally:
         if rt is not None and rt.vk_bridge is not None:

@@ -119,16 +119,26 @@ realistic and is not the path taken.
 - Online features (Photon multiplayer, cloud save, Play Games, ads/IAP) depend on Google Play services and a
   network/account; offline play of the core game is the realistic target.
 
-## Native user-mode runtime prototype (no emulator): what runs and where it stops
+## Native user-mode runtime prototype (no emulator): what runs today
 
 A second approach was prototyped after the emulator path was blocked: drive the title's real aarch64
 `libpayback3.so` directly on the PC CPU with a project-local user-mode runtime (`runtime/a64runtime.py`,
-Unicorn Engine 2.1.4). It does execute the engine and the Google GameActivity lifecycle, but it hits a hard
-wall at **Vulkan**: the engine is Vulkan-only, `vkCreateInstance` fails (no Vulkan implementation in the
-prototype), and the engine calls `ANDROID_ShowUnsupportedDevice(I)V` and parks in `while (1) sleep(1);`.
-The prototype therefore does not make the title playable; it documents exactly which platform services a
-no-emulator port would require (a full Vulkan translation layer first, then OpenSLES audio, input, Java
-callbacks). Full details, evidence and reproduction command: `analysis/native-runtime.md`.
+Unicorn Engine 2.1.4). Without the Vulkan bridge it executes the engine and the Google GameActivity
+lifecycle but stops at **Vulkan** (`vkCreateInstance` fails, the engine calls
+`ANDROID_ShowUnsupportedDevice(I)V` and parks in `while (1) sleep(1);`).
+
+With the opt-in native Vulkan bridge (`--enable-vk-bridge`, `runtime/vk_bridge/vk_bridge.dll`, 98 handlers
+= 100% of the 93 imported `vk*` symbols, ASTC→RGBA8 texture substitution) the same runtime now completes
+the engine's whole graphics initialisation on the host GPU, creates and presents swapchain images, shows a
+real Win32 window (`--show-window`, launcher `play_native.cmd`) and keeps the guest threads running
+(`--hold`); mouse/keyboard window input is injected as Android touch/key events (`onTouchEventNative`
+returns handled). A 75 s hold with synthetic taps ran clean (no fault, 0 unimplemented imports, 938
+graphics + 34 compute pipelines, 2 presents).
+
+It is still not a complete playable session: the engine has not issued `vkCmdDraw*` during the observed
+hold (still streaming world assets), audio is degraded (OpenSLES unsupported) and most Java gameplay
+services return neutral values. Full details, evidence and reproduction commands:
+`analysis/native-runtime.md`, `analysis/vk-bridge.md`.
 
 ## Artefacts written in this pass
 

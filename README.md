@@ -6,12 +6,12 @@ source-only: it contains no game files, archives, extracted libraries or
 assets. Supply your own legitimate local copy of the title under `extracted/`
 (see `AGENTS.md`). Discord: https://discord.gg/ndUCe5fRTj
 
-## Status: three paths, only one plays today
+## Status: three paths
 
 | Path | What it is | Reality check |
 |---|---|---|
-| `scripts/play_on_pc.ps1` (+ `play_on_pc.cmd`) | Android emulator (x86_64 AVD with ARM translation) install/launch pipeline | **The only path that can actually play the title today.** Requires emulator hardware acceleration (Windows Hypervisor Platform or AEHD, Administrator step) — see `PLAY_ON_PC.md`. Not yet verified end-to-end on a booted emulator. |
-| `runtime/a64runtime.py` + `runtime/vk_bridge/` | User-mode aarch64 runtime (Unicorn) that executes the game's real native code directly on the PC CPU, plus an opt-in Vulkan bridge (`vk_bridge.py` / native `vk_bridge.cpp`) | Analysis prototype, **not playable**. It boots the engine (`.init_array`, `JNI_OnLoad`, GameActivity lifecycle, asset loading) and stops at the Vulkan wall: the native bridge translates 29 entry points (24 of the 93 imported by the game); swapchain *submission/presentation*, pipelines, descriptors and all `vkCmd*` recording are not implemented, so no frame is ever drawn. Details: `analysis/native-runtime.md`, `analysis/vk-bridge.md`. |
+| `scripts/play_on_pc.ps1` (+ `play_on_pc.cmd`) | Android emulator (x86_64 AVD with ARM translation) install/launch pipeline | **The full-play route**: real Android framework, real Vulkan (gfxstream), audio and input. Requires emulator hardware acceleration (Windows Hypervisor Platform or AEHD, Administrator step) — see `PLAY_ON_PC.md`. Not yet verified end-to-end on a booted emulator on this PC. |
+| `runtime/a64runtime.py` + `runtime/vk_bridge/` (+ `play_native.cmd`) | User-mode aarch64 runtime (Unicorn) that executes the game's real native code directly on the PC CPU, plus the opt-in native Vulkan bridge (`vk_bridge.py` / `vk_bridge.dll`) | **Working interactive prototype.** Boots the engine (`.init_array`, `JNI_OnLoad`, GameActivity lifecycle, asset streaming), completes its whole Vulkan initialisation on the host GPU (98 handlers = 100% of the 93 imported `vk*` symbols, 938 graphics + 34 compute pipelines, ASTC→RGBA8 texture substitution, swapchain acquire/present), shows a real Win32 window (`--show-window`) that stays alive (`--hold 0`) and accepts mouse/keyboard input mapped to Android touch/key events. A 90 s hold runs clean (no fault, 0 unimplemented imports). Still missing for a full session: no `vkCmdDraw*` recorded yet by the engine, audio degraded (OpenSLES unsupported), Java gameplay services return neutral values. Details: `analysis/native-runtime.md`, `analysis/vk-bridge.md`. |
 | `loader/` + `shims/` (C, CMake) | Symbol-inventory / diagnostic harness: loads `analysis/deps.txt`, registers implemented shims and 435 `[UNIMPL]` trampolines, validates config/VFS | **Cannot run game code.** Its only translation backend is `unavailable` (`loader/backend.c`); it executes zero ARM64 instructions. Useful for symbol accounting and smoke tests, not a port. Don't measure progress by shim count here. |
 
 Evidence for every claim above is in `analysis/playability.md` (why a native
@@ -46,15 +46,29 @@ cmake -B build -S . && cmake --build build --config Release && ctest --test-dir 
 
 ## Run
 
-Play via emulator (the real way to play today): double-click `play_on_pc.cmd`.
+Play via emulator (full Android path): double-click `play_on_pc.cmd`.
 Full instructions and the one-time Administrator step: `PLAY_ON_PC.md`.
 
-Run the aarch64 analysis prototype against your local `extracted/` copy
-(without the flag, Vulkan returns `VK_ERROR_INCOMPATIBLE_DRIVER`):
+Run the native user-mode runtime with the Vulkan bridge and its window
+(needs `runtime\vk_bridge\vk_bridge.dll`, built by `runtime\vk_bridge\build.bat`):
+
+```
+play_native.cmd                       window visible until you close it (or Ctrl+C)
+play_native.cmd --hold 60             run 60 seconds then exit
+play_native.cmd --autotouch           also inject a synthetic tap every 5 seconds
+```
+
+or directly (Python 3.11+, e.g. `py -3`):
+
+```
+python runtime\a64runtime.py --call all --timeout 900 --enable-vk-bridge --show-window --hold 0
+```
+
+Without `--enable-vk-bridge`, Vulkan returns `VK_ERROR_INCOMPATIBLE_DRIVER` and the
+engine stops at its graphics initialisation:
 
 ```
 python runtime\a64runtime.py --call all --timeout 25
-python runtime\a64runtime.py --call all --timeout 25 --enable-vk-bridge
 ```
 
 Contributing rules (one change per branch, evidence requirements, validation

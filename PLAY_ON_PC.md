@@ -32,10 +32,34 @@ Options: `-Avd <name>`, `-Headless`, `-NoStart`, `-BootTimeoutSec 600`, `-ShowLo
 
 If the script exits with code 2, hardware acceleration is still missing: it prints the exact commands above.
 
-## Alternative: native user-mode prototype (experimental, not playable)
+## Alternative: native user-mode runtime + Vulkan bridge (interactive prototype)
 
 `runtime/a64runtime.py` runs the title's real aarch64 engine code directly on the PC CPU with Unicorn 2.1.4
-(no emulator, no VM). It executes `.init_array`, `JNI_OnLoad`, `initializeNativeCode`, the GameActivity
-lifecycle and the engine's start-up (asset phrases, audio attempt) but stops at Vulkan: there is no Vulkan
-implementation, the engine reports `ANDROID_ShowUnsupportedDevice` and parks in `sleep(1)`. It is an analysis
-tool, not a way to play. Details: [`analysis/native-runtime.md`](analysis/native-runtime.md).
+(no emulator, no VM) and, with `--enable-vk-bridge`, translates its Vulkan calls to the host GPU through
+`runtime/vk_bridge/vk_bridge.dll` (98 handlers = 100% of the 93 imported `vk*` symbols, ASTC textures
+decoded to RGBA8 on the CPU). It executes `.init_array`, `JNI_OnLoad`, `initializeNativeCode`, the
+GameActivity lifecycle, the engine's complete graphics initialisation (938 graphics + 34 compute
+pipelines, swapchain acquire/present) and then keeps the guest threads running in a real Win32 window.
+
+```
+play_native.cmd                 window visible until you close it (or Ctrl+C)
+play_native.cmd --hold 60       run 60 seconds then exit
+play_native.cmd --autotouch     also inject a synthetic tap every 5 seconds
+```
+
+or directly:
+
+```
+py -3 runtime\a64runtime.py --call all --timeout 900 --enable-vk-bridge --show-window --hold 0
+```
+
+(`python` in a PowerShell prompt on this PC is a 0-byte Windows Store stub; use `py -3`, `play_native.cmd`
+or an explicit interpreter path.) Needs `runtime\vk_bridge\vk_bridge.dll` (built by
+`runtime\vk_bridge\build.bat`) and the local `extracted/` copy. Start-up takes about 2.5 minutes under
+emulation before the hold begins; the window then accepts mouse (touch) and keyboard input.
+
+What it does not do yet: audio (OpenSLES unsupported), the engine has not issued `vkCmdDraw*` during the
+observed hold (still streaming world assets), and most Java gameplay services (cloud save, Play Games,
+billing, ads) return neutral values. So it is a working interactive prototype of the engine on the PC,
+not a complete playable session. Details and the remaining gaps:
+[`analysis/native-runtime.md`](analysis/native-runtime.md), [`analysis/vk-bridge.md`](analysis/vk-bridge.md).
