@@ -34,13 +34,14 @@ Evidence: `analysis/native_runtime.log` (last `--call all --enable-vk-bridge --s
   host image of the matching size, reports the substitute format's real properties for ASTC format
   queries (logged with `[ASTC->RGBA8 substitute]`), and decodes the guest's ASTC blocks on the CPU with
   the vendored `astc_dec` decoder when the engine copies data into the image. Latest full run:
-  `images substituted=45; views substituted=45; copies decoded=54; blocks decoded=3675072; decode
-  failures=0; staging bytes=776779092`.
+  `images substituted=49; views substituted=49; copies decoded=74; blocks decoded=4578016; decode
+  failures=0; staging bytes=978771964`.
 - **Graphics pipelines**: the guest passes `VkPipelineShaderStageCreateInfo` records whose layout differs
   from the host ABI (`stage_infos` fix-up); the bridge copies them into host-shaped records before
   calling host `vkCreateGraphicsPipelines`. The latest run created **938 graphics pipelines** and
-  **34 compute pipelines**, 2,384 descriptor-set allocations, 2 swapchains, and presented twice
-  without any validation or bridge error.
+  **34 compute pipelines**, 2,393 descriptor-set allocations and 2 swapchains, recorded 9 render
+  passes with `vkCmdDrawIndexed`/`vkCmdDraw` and presented 9 frames to the visible window without any
+  validation or bridge error.
 - **Window**: a 1280x720 Win32 window (`A64VkBridgeTestWnd`, client area 1264x681) is created hidden at
   `vkb_init`; the engine's `vkCreateAndroidSurfaceKHR` maps the fake `ANativeWindow` to a host
   `VK_KHR_win32_surface` on that window, and `vkGetPhysicalDeviceSurfaceCapabilitiesKHR` returns its
@@ -48,10 +49,9 @@ Evidence: `analysis/native_runtime.log` (last `--call all --enable-vk-bridge --s
   shows the window titled "PaymeBack aarch64 runtime", `vkb_pump_messages()` pumps its queue and returns
   1 after WM_CLOSE/WM_DESTROY, `vkb_poll_input()` drains queued mouse/keyboard events and
   `vkb_client_size()` reports the client area. `--show-window` and `--hold` in the runtime drive these.
-- **Current limits**: no `vkCmdDraw*` has been recorded by the engine yet (it is still streaming assets
-  during the observed hold; the bridge implements the draw entry points but they are not yet exercised
-  by the guest); the window is fixed-size with no resize handling (a resize would recreate the
-  swapchain); presentation uses FIFO_RELAXED as requested by the engine; no debug labels, no
+- **Current limits**: rendering advances at ≈0.1 fps under Unicorn emulation (one frame per 10–20 s);
+  the window is fixed-size with no resize handling (a resize would recreate the swapchain);
+  presentation uses FIFO_RELAXED as requested by the engine; no debug labels, no
   `VK_EXT_validation_features` unless the host exposes the validation layer.
 - **Failure handling**: any unknown `vk*` call logs the exact name, `x0..x7` and `lr` (first 20 calls per
   name unthrottled) and returns `VK_ERROR_EXTENSION_NOT_PRESENT (-7)` for `VkResult`-returning functions
@@ -118,23 +118,34 @@ its count, followed by the ASTC substitution counters.
 
 ## Run evidence (latest full run, `analysis/native_runtime.log`)
 
-- `--call all --timeout 900 --enable-vk-bridge --show-window --hold 75 --autotouch`, exit 0, no `[STOP]`, `[FAULT]`,
-  `[UCERR]` or `[UNIMPL]` line.
-- 10,878 `vk*` calls over 74 distinct functions, backend `native vk_bridge.dll`; top entries:
-  `vkAllocateDescriptorSets x2384`, `vkCreateGraphicsPipelines x938`, `vkGetPhysicalDeviceFormatProperties
-  x726`, `vkGetPhysicalDeviceMemoryProperties x615`, `vkCreateImageView x586`, `vkCmdPipelineBarrier
-  x580`, `vkDestroyShaderModule x375`, `vkCreateShaderModule x363`, `vkAllocateMemory x313`,
-  `vkCreateImage x298`, `vkCreateBuffer x246`, `vkCreateRenderPass x215`, `vkCreateDescriptorSetLayout
-  x207`, `vkCreatePipelineLayout x195`, `vkCmdClearColorImage x175`, `vkUpdateDescriptorSets x109`,
-  `vkQueueSubmit x58`, `vkCreateComputePipelines x34`, `vkCmdCopyBufferToImage x49`, `vkCreateSwapchainKHR
-  x2`, `vkAcquireNextImageKHR x2`, `vkQueuePresentKHR x2`, `vkCreateDevice x1`, `vkCreateInstance x1`.
+- `play_native.cmd --hold 240 --autotouch` (i.e. `--call all --timeout 900 --enable-vk-bridge
+  --show-window --hold 240 --autotouch`), exit 0, no `[STOP]`, `[FAULT]`, `[UCERR]` or `[UNIMPL]` line.
+- **13,122 `vk*` calls over 84 distinct functions**, backend `native vk_bridge.dll`, 0 unknown `vk*`
+  functions. Top entries: `vkAllocateDescriptorSets x2393`, `vkCmdPipelineBarrier x1107`,
+  `vkCreateGraphicsPipelines x938`, `vkGetPhysicalDeviceFormatProperties x727`,
+  `vkGetPhysicalDeviceMemoryProperties x624`, `vkCreateImageView x587`, `vkCmdBindPipeline x375`,
+  `vkDestroyShaderModule x375`, `vkCreateShaderModule x363`, `vkAllocateMemory x316`,
+  `vkBindImageMemory x299`, `vkCreateImage x299`, `vkCmdPushConstants x290`, `vkCreateBuffer x254`,
+  `vkCmdBindDescriptorSets x242`, `vkCreateSampler x229`, `vkCreateFramebuffer x219`,
+  `vkCreateRenderPass x215`, `vkCmdDispatch x208`, `vkCreateDescriptorSetLayout x207`,
+  `vkCreateDescriptorPool x197`, `vkCreatePipelineLayout x195`, `vkCmdClearColorImage x176`,
+  `vkUpdateDescriptorSets x118`, `vkCmdFillBuffer x114`, `vkCmdCopyBufferToImage x109`,
+  `vkCreateCommandPool x80`, `vkQueueSubmit x73`, `vkCmdBindVertexBuffers x48`, `vkCmdDraw x34`,
+  `vkCreateComputePipelines x34`, `vkCreateFence x19`, `vkCmdBindIndexBuffer x14`, `vkMapMemory x12`,
+  `vkCmdResetQueryPool x10`, `vkAcquireNextImageKHR x9`, `vkCmdBeginRenderPass x9`,
+  `vkCmdEndRenderPass x9`, `vkCmdSetViewport x9`, `vkCmdSetScissor x9`, `vkQueuePresentKHR x9`,
+  `vkCmdDrawIndexed x7`, `vkCreateDevice x1`, `vkCreateInstance x1`.
 - 2 swapchains created (first on the 2400x1080 fake surface, second after `onSurfaceChanged` at
-  1264x681 with `VK_PRESENT_MODE_FIFO_RELAXED_KHR`), 2 presents, 938 graphics + 34 compute pipelines,
-  45 ASTC images substituted (54 copies, 3,675,072 blocks, 0 decode failures), 309 memory allocations,
-  11 mappings, 47 flushes, 0 unknown `vk*` functions.
+  1264x681 with `VK_PRESENT_MODE_FIFO_RELAXED_KHR`, 6 images returned), 316 memory allocations
+  (5 freed, 311 live at shutdown), 12 mappings, 86 flushes, 49 ASTC images substituted (74 copies,
+  4,578,016 blocks, 0 decode failures), 0 unknown `vk*` functions.
+- Rendering: the engine enters its render loop ~150 s into the hold and records 9 render passes with
+  `vkCmdBindPipeline`, `vkCmdBindDescriptorSets`, `vkCmdBindVertexBuffers`/`vkCmdBindIndexBuffer`,
+  `vkCmdDrawIndexed` (2,304 indices) and `vkCmdDraw` (6 or 8,010 vertices), then presents (9
+  `vkQueuePresentKHR`) to the visible window — about one frame per 10–20 s under Unicorn emulation.
 - History: the bridge started with 29 handlers (24/93 covered) and stopped at the engine's device/format
-  validation; later increments added buffer/image/pipeline/descriptor/command recording and ASTC
-  substitution until the engine completed its whole graphics initialisation and reached swapchain
-  acquire/present.
+  validation; later increments added buffer/image/pipeline/descriptor/command recording, ASTC
+  substitution and the window/input exports until the engine completed its whole graphics
+  initialisation, presented frames and rendered its first draw calls.
 
 AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · extended the native Vulkan bridge to full imported-symbol coverage (98 handlers), added ASTC→RGBA8 substitution, the pipeline stage fix-up, window show/pump/input exports and refreshed this document

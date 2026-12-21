@@ -135,10 +135,13 @@ real Win32 window (`--show-window`, launcher `play_native.cmd`) and keeps the gu
 returns handled). A 75 s hold with synthetic taps ran clean (no fault, 0 unimplemented imports, 938
 graphics + 34 compute pipelines, 2 presents).
 
-It is still not a complete playable session: the engine has not issued `vkCmdDraw*` during the observed
-hold (still streaming world assets), audio is degraded (OpenSLES unsupported) and most Java gameplay
-services return neutral values. Full details, evidence and reproduction commands:
-`analysis/native-runtime.md`, `analysis/vk-bridge.md`.
+After ~150 s of asset streaming the engine enters its render loop and draws real frames into the window
+(9 render passes / 9 presents with `vkCmdDraw`/`vkCmdDrawIndexed` in a clean 240 s hold with 40
+synthetic taps), at about one frame every 10-20 s of wall-clock time.
+
+It is still not a complete playable session: rendering advances at ~0.1 fps under emulation, audio is
+degraded (OpenSLES unsupported) and most Java gameplay services return neutral values. Full details,
+evidence and reproduction commands: `analysis/native-runtime.md`, `analysis/vk-bridge.md`.
 
 ## Artefacts written in this pass
 

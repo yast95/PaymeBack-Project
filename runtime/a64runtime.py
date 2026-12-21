@@ -3645,9 +3645,19 @@ def main() -> int:
                         bridge = rt.vk_bridge
                         if bridge is None or not hasattr(bridge, "poll_input"):
                             return
-                        events = bridge.poll_input()
-                        for etype, ex, ey, extra in events[:24]:
-                            if state["events"] >= 400:
+                        raw = bridge.poll_input()
+                        if not raw:
+                            return
+                        # Coalesce consecutive drag moves to the latest position so a fast
+                        # mouse drag does not queue one guest call per pixel.
+                        events = []
+                        for ev in raw:
+                            if ev[0] == 2 and events and events[-1][0] == 2:
+                                events[-1] = ev
+                            else:
+                                events.append(ev)
+                        for etype, ex, ey, extra in events[:8]:
+                            if state["events"] >= 100000:
                                 break
                             if etype == 0:
                                 sx, sy = _map_xy(ex, ey)

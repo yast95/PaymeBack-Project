@@ -82,10 +82,13 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
   initialisation through the Vulkan bridge (98 handlers, 100% of imported `vk*`
   symbols; 938 graphics + 34 compute pipelines; ASTC→RGBA8 texture
   substitution; swapchain acquire/present), shows a real Win32 window and runs
-  a clean 90 s hold with input injection working (`onTouchEventNative` returns
-  handled). Not a full game session yet: no `vkCmdDraw*` recorded by the engine
-  so far, OpenSLES audio still unsupported, most Java gameplay services return
-  neutral values. Long-session stability and the earlier stale-`VkDevice`
-  assert after swapchain recreation are not proven fixed.
+  a clean 240 s hold with input injection working (`onTouchEventNative` returns
+  handled); after ~150 s of asset streaming the engine enters its render loop
+  and draws real frames (9 render passes / 9 presents with
+  `vkCmdDraw`/`vkCmdDrawIndexed` in the latest run). Not a full playable session
+  yet: ~0.1 fps under emulation, OpenSLES audio still unsupported, most Java
+  gameplay services return neutral values. Long-session stability and the
+  earlier stale-`VkDevice` assert after swapchain recreation are not proven
+  fixed.
 - Emulator path (`play_on_pc.cmd`) remains the full-play route; it still needs
   the one-time Administrator hypervisor step (`PLAY_ON_PC.md`).

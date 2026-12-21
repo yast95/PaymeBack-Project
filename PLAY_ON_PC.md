@@ -58,8 +58,11 @@ or an explicit interpreter path.) Needs `runtime\vk_bridge\vk_bridge.dll` (built
 `runtime\vk_bridge\build.bat`) and the local `extracted/` copy. Start-up takes about 2.5 minutes under
 emulation before the hold begins; the window then accepts mouse (touch) and keyboard input.
 
-What it does not do yet: audio (OpenSLES unsupported), the engine has not issued `vkCmdDraw*` during the
-observed hold (still streaming world assets), and most Java gameplay services (cloud save, Play Games,
-billing, ads) return neutral values. So it is a working interactive prototype of the engine on the PC,
-not a complete playable session. Details and the remaining gaps:
+After ~150 s of streaming assets the engine enters its render loop and draws real frames into the
+window (9 render passes / 9 presents with `vkCmdDraw`/`vkCmdDrawIndexed` in a 240 s hold), at roughly
+one frame every 10-20 s of wall-clock time because every guest instruction is interpreted.
+
+What it does not do yet: audio (OpenSLES unsupported), and most Java gameplay services (cloud save,
+Play Games, billing, ads) return neutral values. So it is a working interactive prototype that renders
+the engine's own frames and accepts input, not a complete playable session. Details and the remaining gaps:
 [`analysis/native-runtime.md`](analysis/native-runtime.md), [`analysis/vk-bridge.md`](analysis/vk-bridge.md).

@@ -13,28 +13,31 @@ The prototype executes the title's real aarch64 engine code in user mode on the 
 relocation, `.init_array`, `JNI_OnLoad` (24 GameActivity natives), `initializeNativeCode`, the full
 GameActivity lifecycle, the engine's own start-up and — through the opt-in native Vulkan bridge
 (`runtime/vk_bridge/vk_bridge.dll`) — its complete graphics initialisation on the host GPU: host
-`VkInstance`/`VkDevice`, a real Win32 window, **938 graphics pipelines, 34 compute pipelines, 2,384
-descriptor-set allocations, ASTC texture decoding (45 images / 54 copies / 3.68 M blocks in the latest
-run, 0 failures), swapchain creation, acquire/present and clear passes**.
+`VkInstance`/`VkDevice`, a real Win32 window, **938 graphics pipelines, 34 compute pipelines, 2,393
+descriptor-set allocations, ASTC texture decoding (49 images / 74 copies / 4.58 M blocks in the latest
+run, 0 failures), swapchain creation, and real rendered frames** — the engine records
+`vkCmdBeginRenderPass` + `vkCmdBindPipeline` + `vkCmdBindVertexBuffers`/`vkCmdBindIndexBuffer` +
+`vkCmdDraw`/`vkCmdDrawIndexed` and presents to the window.
 
 With `--show-window --hold` the bridge window stays visible and the guest threads keep running
-indefinitely: a 75 s hold completes cleanly (exit 0, no fault, no `[STOP]`, 0 unimplemented imports,
-15–16 runnable worker threads, ~382 MB live heap). During the hold the engine keeps streaming
-and decoding textures in its worker threads. Window mouse/keyboard input is translated into Android
-touch/key events (`onTouchEventNative`, `onKeyDownNative`, `onKeyUpNative` with a fake
-`MotionEvent`/`KeyEvent` Java object model), and `--autotouch` injects a synthetic tap every 5 s to
-exercise that path without a human at the window: in the latest run 11 taps (22 `onTouchEventNative`
+indefinitely: a 240 s hold completes cleanly (exit 0, no fault, no `[STOP]`, 0 unimplemented imports).
+The engine spends roughly the first 150 s of the hold streaming/decoding world assets, then enters its
+render loop: in the latest run 9 render passes / 9 presents were recorded between t≈150 s and t≈235 s
+(7 `vkCmdDrawIndexed` + 34 `vkCmdDraw` calls, including a 2,304-index mesh and full-screen quads),
+about one frame every 10–20 s of wall-clock time under Unicorn emulation. Window mouse/keyboard input is
+translated into Android touch/key events (`onTouchEventNative`, `onKeyDownNative`, `onKeyUpNative` with a
+fake `MotionEvent`/`KeyEvent` Java object model), and `--autotouch` injects a synthetic tap every 5 s to
+exercise that path without a human at the window: in the latest run 40 taps (80 `onTouchEventNative`
 calls) were delivered end-to-end — the engine's `GameActivityMotionEvent_fromJava` queried
 `getPointerId`, `getToolType`, `getRawX`, `getRawY`, `getAxisValue(X)`, `getAxisValue(Y)` through the
 JNI shim, got the injected coordinates back, and `onTouchEventNative` returned `1` (handled).
 
-What it is **not yet**: a complete game session. No `vkCmdDraw*` call has been recorded by the engine
-so far (it is still in its asset-streaming/start-up phase during the hold; the bridge records clears,
-copies, compute dispatches and descriptor/pipeline setup), audio is still degraded (OpenSLES returns
-`SL_RESULT_CONTENT_UNSUPPORTED`), and most Java-side gameplay services (cloud save, Play Games,
+What it is **not yet**: a complete, playable game session at usable speed. Rendering advances at a
+fraction of a frame per second under instruction-level emulation; audio is still degraded (OpenSLES
+returns `SL_RESULT_CONTENT_UNSUPPORTED`), and most Java-side gameplay services (cloud save, Play Games,
 billing, ads, share) are neutral 0-returning callbacks. For a full play session on this PC the
 emulator route (`play_on_pc.cmd`, see `PLAY_ON_PC.md`) remains the reference path; the native runtime
-is now a working, interactive prototype of the engine itself.
+is now a working prototype that renders the engine's own frames in a real window and accepts input.
 
 ## How to run
 
@@ -66,6 +69,8 @@ Notes:
   the launcher `play_native.cmd`, or an explicit interpreter path (e.g. `scripts\verify.ps1 -Python <path>`).
 - The run needs the local `extracted/` copy, `tools/pylib` (Unicorn/Capstone) and
   `runtime/vk_bridge/vk_bridge.dll` (built by `runtime/vk_bridge/build.bat`).
+- Start-up takes ~2.5 minutes under emulation; a hold needs roughly 150 s more before the engine
+  enters its render loop and frames appear in the window.
 - Run outputs go to `analysis/native_runtime.log`; the run creates only `.runtime-data/files` and
   `.runtime-data/obb` inside the project (ignored by git). Disassembly helper:
   `python runtime\disasm.py <runtime_va_hex> [count] [before]`.
@@ -132,7 +137,7 @@ Notes:
   `VkPipelineShaderStageCreateInfo` fix-up), command pools/buffers, all `vkCmd*` recording calls
   (including clears, copies, barriers, push constants, bind/dispatch) and query pools. Textures whose
   guest format is ASTC are substituted with RGBA8 images on the host and their blocks decoded on the
-  CPU (45 images / 54 copies / 3.68 M blocks in the latest run, 0 failures). A synthetic-trampoline mechanism serves
+  CPU (49 images / 74 copies / 4.58 M blocks in the latest run, 0 failures). A synthetic-trampoline mechanism serves
   `vkGetDeviceProcAddr`/`vkGetInstanceProcAddr`, and unknown `vk*` calls are logged with the exact name
   and arguments before returning a neutral error. Details: `analysis/vk-bridge.md`.
 - **Bridge window**: a 1280x720 Win32 window (`A64VkBridgeTestWnd`, client area 1264x681) created hidden
@@ -155,7 +160,7 @@ Notes:
 | `onSurfaceCreatedNative` | worker receives `NativeWindowCreated` + `APP_CMD_INIT_WINDOW`; engine start-up begins; returns |
 | `onSurfaceChangedNative` | reports surface `1264x681` (bridge window client size); engine completes start-up (see below); returns after ~130 s of emulated work |
 | `onWindowFocusChangedNative` / `onWindowInsetsChangedNative` | return; worker processes `WindowFocusChanged` / `WindowInsetsChanged` |
-| Hold (75 s + `--autotouch`) | clean: no `[STOP]`, `[FAULT]`, `[UCERR]` or `[UNIMPL]`; 15–16 runnable threads; 10,878 `vk*` calls over 74 distinct functions; 2 swapchains created (second at `1264x681`, 6 images), 2 `vkQueuePresentKHR`, 938 graphics + 34 compute pipelines, 2,384 descriptor allocations, ASTC substitution active (45 images, 0 failures); heap live 382.3 MB of 512 MB, peak 390.7 MB, 2,246 blocks, 70 free blocks, 8,790 allocs, 6,614 frees; 194 distinct import symbols, 8,297,366 calls, 0 on the unimplemented fallback; 22 `onTouchEventNative` calls (11 synthetic taps) handled, `CallFloatMethodV` x90 / `CallIntMethodV` x47 from the event getters; total wall 83.3 s |
+| Hold (240 s + `--autotouch`, launcher `play_native.cmd`) | clean: no `[STOP]`, `[FAULT]`, `[UCERR]` or `[UNIMPL]`; 9–16 runnable threads; **13,122 `vk*` calls over 84 distinct functions**, 0 unknown; 938 graphics + 34 compute pipelines, 2,393 descriptor-set allocations, 208 compute dispatches; **9 render passes / 9 presents with 7 `vkCmdDrawIndexed` + 34 `vkCmdDraw`** (rendering starts at t≈150 s, about one frame per 10–20 s); 2 swapchains (second at `1264x681`, 6 images); ASTC 49 images / 74 copies / 4,578,016 blocks / 0 failures; 316 memory allocations, 12 mappings, 86 flushes; heap live 386.7 MB of 512 MB, peak 399.9 MB, 2,246 blocks, 133 free blocks, 13,521 allocs, 11,408 frees; 209 distinct import symbols, 9,309,505 calls, 0 on the unimplemented fallback; 80 `onTouchEventNative` calls (40 synthetic taps) handled; hold finished after 240.3 s |
 
 ### What the engine does during start-up
 
@@ -171,14 +176,20 @@ Notes:
    `vkCreateDevice` → format/memory queries → shader modules and **938 graphics pipelines / 34 compute
    pipelines** → descriptor pools/sets → command buffers; loads ASTC textures (decoded to RGBA8 on the
    host via the bridge's substitution path) and streams more assets (`Data/Additional/*.amct`,
-   `MipHints_android.dat`, character/apparel texture groups) in worker threads during the hold;
-   creates the swapchain, acquires images, records clear passes and presents.
+   `MipHints_android.dat`, character/apparel texture groups) in worker threads; creates the swapchain,
+   acquires images, records clear passes and presents.
+6. Render loop (reached ~150 s into a hold): the asset workers wind down (runnable threads drop from
+   ~15 to ~9), then the engine repeatedly acquires a swapchain image, begins a render pass, binds
+   pipeline/descriptor sets/vertex and index buffers, issues `vkCmdDrawIndexed` (2,304 indices) and a
+   handful of full-screen `vkCmdDraw` calls (6 or 8,010 vertices), ends the pass and presents. In the
+   240 s hold 9 frames were presented (≈0.1 fps under Unicorn emulation).
 
 ## Limits and what is still missing
 
-- **No draw calls yet**: during the observed hold the engine records clears/copies/barriers/compute and
-  presents, but has not issued `vkCmdDraw*`; it is still loading/streaming world assets. How far a
-  longer hold (minutes) gets has not been measured yet.
+- **Speed**: frames render and present, but at ≈0.1 fps (one frame per 10–20 s of wall time) because
+  every guest instruction is interpreted by Unicorn; start-up to the hold takes ~2.5 minutes and the
+  engine's first ~150 s of hold are spent streaming assets. Whether the title is interactively
+  playable at that speed (menu navigation, gameplay) has not been evaluated.
 - **Audio**: OpenSLES still returns `SL_RESULT_CONTENT_UNSUPPORTED`; the engine runs silently.
 - **Java-side services** beyond the lifecycle and input events return neutral values (cloud save, Play
   Games, billing, ads, share, `getWindowInsets` details, etc.). The engine tolerates them so far.
@@ -187,12 +198,10 @@ Notes:
 - **Input coverage**: single-pointer touch (mouse) plus a small Windows-VK → Android-keycode map;
   multi-touch, gestures, text input (`onTextInputEventNative`) and gamepad axes are not wired. Synthetic
   events have no historical samples (`getHistorySize() == 0`).
-- **Performance**: everything is interpreted by Unicorn; start-up to the hold takes ~2.5 minutes of
-  wall-clock time and the hold advances slower than real time.
 - **Stability**: an earlier build hit an engine `__assert2` in `TBufferMem::_BufferMemAlloc` after the
   swapchain was destroyed/recreated during the hold (the engine re-read a stale `VkDevice` global);
   after the scheduler fixes that path has not reproduced in the clean holds (90 s without input, 75 s
-  with input injection), but it is not proven fixed for long sessions.
+  with input, 240 s with input and 9 rendered frames), but it is not proven fixed for long sessions.
 
 ## Artefacts
 

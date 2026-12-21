@@ -179,3 +179,19 @@ AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · implemented the swapchain
   `analysis/vk-bridge.md`, `analysis/playability.md`.
 
 AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · completed the Vulkan bridge coverage, heap and scheduler fixes, window/hold modes and input injection, and recorded the run evidence
+
+### Follow-up: 240 s hold reaches the engine's render loop
+
+- `play_native.cmd --hold 240 --autotouch` (launcher smoke-tested): exit 0, no
+  `[STOP]`/`[FAULT]`/`[UCERR]`/`[UNIMPL]`; 13,122 `vk*` calls over 84 distinct functions, 0 unknown;
+  9 render passes / 9 presents with 7 `vkCmdDrawIndexed` + 34 `vkCmdDraw` (rendering starts at
+  t≈150 s once asset streaming winds down), ~0.1 fps; 938 graphics + 34 compute pipelines, 2,393
+  descriptor-set allocations, 208 compute dispatches; ASTC 49 images / 74 copies / 4,578,016 blocks /
+  0 failures; 316 memory allocations, 12 mappings, 86 flushes; heap live 386.7 MB, peak 399.9 MB,
+  13,521 allocs / 11,408 frees; 209 import symbols / 9,309,505 calls / 0 on the fallback; 40 synthetic
+  taps = 80 `onTouchEventNative` calls handled; hold finished after 240.3 s.
+- Earlier 75 s hold with 11 taps: 10,878 `vk*` calls / 74 functions, 2 presents, 22 touch calls.
+- Code tweaks after the first input run: drag-move events are coalesced to the latest position per
+  tick (at most 8 input events processed per tick) and the old 400-event session cap was lifted.
+- `runtime/vk_bridge/build.bat` now requires an initialised MSVC environment (`INCLUDE` defined) before
+  taking `cl` from PATH; otherwise it falls through to vswhere/vcvars64.
