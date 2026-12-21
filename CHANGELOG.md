@@ -37,6 +37,12 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
 - Pure-Python Vulkan fallback in `runtime/vk_bridge.py` frozen as
   fallback-only (8 handlers); new `vk*` translations go in
   `runtime/vk_bridge/vk_bridge.cpp` only.
+- Native Vulkan bridge (`runtime/vk_bridge`): `vkMapMemory` now serves mapped device memory
+  through guest-heap mirrors (host pointer never exposed; sync on map/unmap/flush/invalidate,
+  mirror pool reuse), `vkb_shutdown` destroys tracked swapchains and unmaps/frees tracked
+  allocations, the shutdown summary reports format/memory/swapchain/mapping counters, and
+  `vkGetDeviceFaultInfoEXT` has a clean stub. Unknown `vk*` calls keep the first 20 calls per
+  name unthrottled; `VK_ERROR_INITIALIZATION_FAILED` is `-3`.
 
 ### Known state
 - Not playable on Windows through the native paths yet. Emulator path

@@ -19,6 +19,17 @@
 #include <string>
 #include <vector>
 
+// Vendored ASTC LDR decoder (Apache-2.0, see astc/NOTICE.md and astc/LICENSE).
+// Only used when the bridge substitutes an ASTC guest image with an RGBA8 host
+// image on GPUs without ASTC support.
+#ifdef _MSC_VER
+#pragma warning(push, 0)
+#endif
+#include "astc/astc_decomp.cpp"
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+
 using u8 = uint8_t;
 using u32 = uint32_t;
 using i32 = int32_t;
@@ -33,6 +44,7 @@ static_assert(sizeof(void*) == 8, "x64 build required");
 // Vulkan constants and ABI structures (no Vulkan SDK dependency)
 // ---------------------------------------------------------------------------
 static constexpr i32 VK_SUCCESS = 0;
+static constexpr i32 VK_NOT_READY = 1;
 static constexpr i32 VK_INCOMPLETE = 5;
 static constexpr i32 VK_ERROR_OUT_OF_HOST_MEMORY = -1;
 static constexpr i32 VK_ERROR_OUT_OF_DEVICE_MEMORY = -2;
@@ -40,6 +52,7 @@ static constexpr i32 VK_ERROR_INITIALIZATION_FAILED = -3;
 static constexpr i32 VK_ERROR_DEVICE_LOST = -4;
 static constexpr i32 VK_ERROR_MEMORY_MAP_FAILED = -5;
 static constexpr i32 VK_ERROR_EXTENSION_NOT_PRESENT = -7;
+static constexpr i32 VK_ERROR_FORMAT_NOT_SUPPORTED = -11;
 static constexpr u64 VK_WHOLE_SIZE = 0xFFFFFFFFFFFFFFFFull;
 
 static constexpr u32 VK_STRUCTURE_TYPE_APPLICATION_INFO = 0;
@@ -51,7 +64,46 @@ static constexpr u32 VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE = 6;
 static constexpr u32 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 = 1000059000;
 static constexpr u32 VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR = 1000008000;
 static constexpr u32 VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR = 1000001000;
+static constexpr u32 VK_STRUCTURE_TYPE_PRESENT_INFO_KHR = 1000001001;
 static constexpr u32 VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR = 1000009000;
+static constexpr u32 VK_STRUCTURE_TYPE_SUBMIT_INFO = 4;
+static constexpr u32 VK_STRUCTURE_TYPE_FENCE_CREATE_INFO = 8;
+static constexpr u32 VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO = 9;
+static constexpr u32 VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO = 11;
+static constexpr u32 VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO = 12;
+static constexpr u32 VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO = 14;
+static constexpr u32 VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO = 15;
+static constexpr u32 VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO = 16;
+static constexpr u32 VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO = 17;
+static constexpr u32 VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO = 18;
+static constexpr u32 VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO = 19;
+static constexpr u32 VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO = 20;
+static constexpr u32 VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO = 21;
+static constexpr u32 VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO = 22;
+static constexpr u32 VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO = 23;
+static constexpr u32 VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO = 24;
+static constexpr u32 VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO = 25;
+static constexpr u32 VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO = 26;
+static constexpr u32 VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO = 27;
+static constexpr u32 VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO = 28;
+static constexpr u32 VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO = 29;
+static constexpr u32 VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO = 30;
+static constexpr u32 VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO = 31;
+static constexpr u32 VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO = 32;
+static constexpr u32 VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO = 33;
+static constexpr u32 VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO = 34;
+static constexpr u32 VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET = 35;
+static constexpr u32 VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET = 36;
+static constexpr u32 VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO = 37;
+static constexpr u32 VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO = 38;
+static constexpr u32 VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO = 39;
+static constexpr u32 VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO = 40;
+static constexpr u32 VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO = 41;
+static constexpr u32 VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO = 42;
+static constexpr u32 VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO = 43;
+static constexpr u32 VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER = 44;
+static constexpr u32 VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER = 45;
+static constexpr u32 VK_STRUCTURE_TYPE_MEMORY_BARRIER = 46;
 
 static const char* const VALIDATION_LAYER = "VK_LAYER_KHRONOS_validation";
 
@@ -63,6 +115,24 @@ typedef u64 VkQueue;
 typedef u64 VkSwapchainKHR;
 typedef u64 VkDeviceMemory;
 typedef u64 VkImage;
+typedef u64 VkCommandPool;
+typedef u64 VkCommandBuffer;
+typedef u64 VkSemaphore;
+typedef u64 VkFence;
+typedef u64 VkShaderModule;
+typedef u64 VkDescriptorSetLayout;
+typedef u64 VkPipelineLayout;
+typedef u64 VkRenderPass;
+typedef u64 VkFramebuffer;
+typedef u64 VkImageView;
+typedef u64 VkSampler;
+typedef u64 VkBuffer;
+typedef u64 VkDescriptorPool;
+typedef u64 VkDescriptorSet;
+typedef u64 VkPipelineCache;
+typedef u64 VkPipeline;
+typedef u64 VkQueryPool;
+typedef u64 VkBufferView;
 
 struct VkExtent2D { u32 width, height; };
 struct VkExtent3D { u32 width, height, depth; };
@@ -292,6 +362,8 @@ static_assert(sizeof(VkSurfaceFormatKHR) == 8, "VkSurfaceFormatKHR ABI size");
 static_assert(sizeof(VkDeviceQueueCreateInfo) == 40, "VkDeviceQueueCreateInfo ABI size");
 static_assert(sizeof(VkDeviceCreateInfo) == 72, "VkDeviceCreateInfo ABI size");
 static_assert(sizeof(VkPhysicalDeviceFeatures) == 220, "VkPhysicalDeviceFeatures ABI size");
+static_assert(offsetof(VkPhysicalDeviceFeatures, textureCompressionASTC_LDR) == 0x54,
+              "textureCompressionASTC_LDR offset");
 static_assert(sizeof(VkPhysicalDeviceFeatures2) == 240, "VkPhysicalDeviceFeatures2 ABI size");
 static_assert(sizeof(VkPhysicalDeviceLimits) == 504, "VkPhysicalDeviceLimits ABI size");
 static_assert(sizeof(VkPhysicalDeviceSparseProperties) == 20, "VkPhysicalDeviceSparseProperties ABI size");
@@ -337,6 +409,474 @@ static_assert(offsetof(VkDeviceFaultInfoEXT, description) == 16, "VkDeviceFaultI
 static_assert(offsetof(VkDeviceFaultInfoEXT, pAddressInfos) == 272, "VkDeviceFaultInfoEXT address infos offset");
 
 // ---------------------------------------------------------------------------
+// Additional Vulkan ABI structures for the command/pipeline/descriptor layer.
+// Guest-memory views (G*) keep pointer fields as raw 64-bit guest addresses.
+// ---------------------------------------------------------------------------
+struct VkCommandPoolCreateInfo {
+    u32 sType; const void* pNext; u32 flags; u32 queueFamilyIndex;
+};
+struct VkCommandBufferAllocateInfo {
+    u32 sType; const void* pNext; VkCommandPool commandPool; i32 level; u32 commandBufferCount;
+};
+struct VkCommandBufferInheritanceInfo {
+    u32 sType; const void* pNext; VkRenderPass renderPass; u32 subpass;
+    VkFramebuffer framebuffer; BOOL32 occlusionQueryEnable; u32 queryFlags;
+    u32 pipelineStatistics;
+};
+struct GCommandBufferInheritanceInfo {
+    u32 sType; u32 pad0; u64 pNext; u64 renderPass; u32 subpass; u32 pad1;
+    u64 framebuffer; BOOL32 occlusionQueryEnable; u32 queryFlags;
+    u32 pipelineStatistics; u32 pad2;
+};
+struct VkCommandBufferBeginInfo {
+    u32 sType; const void* pNext; u32 flags; const VkCommandBufferInheritanceInfo* pInheritanceInfo;
+};
+struct GCommandBufferBeginInfo {
+    u32 sType; u32 pad0; u64 pNext; u32 flags; u32 pad1; u64 pInheritanceInfo;
+};
+struct VkSubmitInfo {
+    u32 sType; const void* pNext; u32 waitSemaphoreCount;
+    const VkSemaphore* pWaitSemaphores; const u32* pWaitDstStageMask;
+    u32 commandBufferCount; const VkCommandBuffer* pCommandBuffers;
+    u32 signalSemaphoreCount; const VkSemaphore* pSignalSemaphores;
+};
+struct GSubmitInfo {
+    u32 sType; u32 pad0; u64 pNext; u32 waitSemaphoreCount; u32 pad1;
+    u64 pWaitSemaphores; u64 pWaitDstStageMask; u32 commandBufferCount; u32 pad2;
+    u64 pCommandBuffers; u32 signalSemaphoreCount; u32 pad3; u64 pSignalSemaphores;
+};
+struct VkPresentInfoKHR {
+    u32 sType; const void* pNext; u32 waitSemaphoreCount;
+    const VkSemaphore* pWaitSemaphores; u32 swapchainCount;
+    const VkSwapchainKHR* pSwapchains; const u32* pImageIndices; i32* pResults;
+};
+struct GPresentInfoKHR {
+    u32 sType; u32 pad0; u64 pNext; u32 waitSemaphoreCount; u32 pad1;
+    u64 pWaitSemaphores; u32 swapchainCount; u32 pad2; u64 pSwapchains;
+    u64 pImageIndices; u64 pResults;
+};
+struct VkFenceCreateInfo { u32 sType; const void* pNext; u32 flags; };
+struct VkSemaphoreCreateInfo { u32 sType; const void* pNext; u32 flags; };
+struct VkShaderModuleCreateInfo {
+    u32 sType; const void* pNext; u32 flags; usz codeSize; const u32* pCode;
+};
+struct GShaderModuleCreateInfo {
+    u32 sType; u32 pad0; u64 pNext; u32 flags; u32 pad1; u64 codeSize; u64 pCode;
+};
+struct VkSpecializationMapEntry { u32 constantID; u32 offset; usz size; };
+struct VkSpecializationInfo {
+    u32 mapEntryCount; const VkSpecializationMapEntry* pMapEntries;
+    usz dataSize; const void* pData;
+};
+struct GSpecializationInfo {
+    u32 mapEntryCount; u32 pad0; u64 pMapEntries; usz dataSize; u64 pData;
+};
+struct VkDescriptorSetLayoutBinding {
+    u32 binding; u32 descriptorType; u32 descriptorCount; u32 stageFlags;
+    const VkSampler* pImmutableSamplers;
+};
+struct GDescriptorSetLayoutBinding {
+    u32 binding; u32 descriptorType; u32 descriptorCount; u32 stageFlags; u64 pImmutableSamplers;
+};
+struct VkDescriptorSetLayoutCreateInfo {
+    u32 sType; const void* pNext; u32 flags; u32 bindingCount;
+    const VkDescriptorSetLayoutBinding* pBindings;
+};
+struct GDescriptorSetLayoutCreateInfo {
+    u32 sType; u32 pad0; u64 pNext; u32 flags; u32 bindingCount; u64 pBindings;
+};
+struct VkPushConstantRange { u32 stageFlags; u32 offset; u32 size; };
+struct VkPipelineLayoutCreateInfo {
+    u32 sType; const void* pNext; u32 flags; u32 setLayoutCount;
+    const VkDescriptorSetLayout* pSetLayouts; u32 pushConstantRangeCount;
+    const VkPushConstantRange* pPushConstantRanges;
+};
+struct GPipelineLayoutCreateInfo {
+    u32 sType; u32 pad0; u64 pNext; u32 flags; u32 setLayoutCount; u64 pSetLayouts;
+    u32 pushConstantRangeCount; u32 pad1; u64 pPushConstantRanges;
+};
+struct VkAttachmentDescription {
+    u32 flags; i32 format; u32 samples; u32 loadOp; u32 storeOp;
+    u32 stencilLoadOp; u32 stencilStoreOp; u32 initialLayout; u32 finalLayout;
+};
+struct VkAttachmentReference { u32 attachment; u32 layout; };
+struct VkSubpassDescription {
+    u32 flags; u32 pipelineBindPoint; u32 inputAttachmentCount;
+    const VkAttachmentReference* pInputAttachments; u32 colorAttachmentCount;
+    const VkAttachmentReference* pColorAttachments;
+    const VkAttachmentReference* pResolveAttachments;
+    const VkAttachmentReference* pDepthStencilAttachment;
+    u32 preserveAttachmentCount; const u32* pPreserveAttachments;
+};
+struct GSubpassDescription {
+    u32 flags; u32 pipelineBindPoint; u32 inputAttachmentCount; u32 pad0;
+    u64 pInputAttachments; u32 colorAttachmentCount; u32 pad1; u64 pColorAttachments;
+    u64 pResolveAttachments; u64 pDepthStencilAttachment; u32 preserveAttachmentCount;
+    u32 pad2; u64 pPreserveAttachments;
+};
+struct VkSubpassDependency {
+    u32 srcSubpass, dstSubpass, srcStageMask, dstStageMask;
+    u32 srcAccessMask, dstAccessMask, dependencyFlags;
+};
+struct VkRenderPassCreateInfo {
+    u32 sType; const void* pNext; u32 flags; u32 attachmentCount;
+    const VkAttachmentDescription* pAttachments; u32 subpassCount;
+    const VkSubpassDescription* pSubpasses; u32 dependencyCount;
+    const VkSubpassDependency* pDependencies;
+};
+struct GRenderPassCreateInfo {
+    u32 sType; u32 pad0; u64 pNext; u32 flags; u32 attachmentCount; u64 pAttachments;
+    u32 subpassCount; u32 pad1; u64 pSubpasses; u32 dependencyCount; u32 pad2; u64 pDependencies;
+};
+struct VkFramebufferCreateInfo {
+    u32 sType; const void* pNext; u32 flags; VkRenderPass renderPass;
+    u32 attachmentCount; const VkImageView* pAttachments;
+    u32 width, height, layers;
+};
+struct GFramebufferCreateInfo {
+    u32 sType; u32 pad0; u64 pNext; u32 flags; u32 pad1; u64 renderPass;
+    u32 attachmentCount; u32 pad2; u64 pAttachments; u32 width; u32 height; u32 layers; u32 pad3;
+};
+struct VkImageCreateInfo {
+    u32 sType; const void* pNext; u32 flags; i32 imageType; i32 format;
+    VkExtent3D extent; u32 mipLevels, arrayLayers, samples; i32 tiling;
+    u32 usage; i32 sharingMode; u32 queueFamilyIndexCount;
+    const u32* pQueueFamilyIndices; i32 initialLayout;
+};
+struct GImageCreateInfo {
+    u32 sType; u32 pad0; u64 pNext; u32 flags; i32 imageType; i32 format;
+    VkExtent3D extent; u32 mipLevels; u32 arrayLayers; u32 samples; i32 tiling;
+    u32 usage; i32 sharingMode; u32 queueFamilyIndexCount; u32 pad1;
+    u64 pQueueFamilyIndices; i32 initialLayout; u32 pad2;
+};
+struct VkImageViewCreateInfo {
+    u32 sType; const void* pNext; u32 flags; VkImage image; i32 viewType; i32 format;
+    struct { i32 r, g, b, a; } components;
+    struct { u32 aspectMask, baseMipLevel, levelCount, baseArrayLayer, layerCount; } subresourceRange;
+};
+struct GImageViewCreateInfo {
+    u32 sType; u32 pad0; u64 pNext; u32 flags; u32 pad1; u64 image;
+    i32 viewType; i32 format; i32 componentR, componentG, componentB, componentA;
+    u32 aspectMask, baseMipLevel, levelCount, baseArrayLayer, layerCount;
+};
+struct VkSamplerCreateInfo {
+    u32 sType; const void* pNext; u32 flags; i32 magFilter, minFilter, mipmapMode;
+    i32 addressModeU, addressModeV, addressModeW; f32 mipLodBias; BOOL32 anisotropyEnable;
+    f32 maxAnisotropy; BOOL32 compareEnable; i32 compareOp; f32 minLod, maxLod;
+    i32 borderColor; BOOL32 unnormalizedCoordinates;
+};
+struct VkBufferCreateInfo {
+    u32 sType; const void* pNext; u32 flags; u64 size; u32 usage; i32 sharingMode;
+    u32 queueFamilyIndexCount; const u32* pQueueFamilyIndices;
+};
+struct GBufferCreateInfo {
+    u32 sType; u32 pad0; u64 pNext; u32 flags; u32 pad1; u64 size; u32 usage;
+    i32 sharingMode; u32 queueFamilyIndexCount; u32 pad2; u64 pQueueFamilyIndices;
+};
+struct VkMemoryRequirements { u64 size; u64 alignment; u32 memoryTypeBits; };
+struct VkDescriptorPoolSize { u32 type; u32 descriptorCount; };
+struct VkDescriptorPoolCreateInfo {
+    u32 sType; const void* pNext; u32 flags; u32 maxSets; u32 poolSizeCount;
+    const VkDescriptorPoolSize* pPoolSizes;
+};
+struct GDescriptorPoolCreateInfo {
+    u32 sType; u32 pad0; u64 pNext; u32 flags; u32 maxSets; u32 poolSizeCount; u32 pad1; u64 pPoolSizes;
+};
+struct VkDescriptorSetAllocateInfo {
+    u32 sType; const void* pNext; VkDescriptorPool descriptorPool;
+    u32 descriptorSetCount; const VkDescriptorSetLayout* pSetLayouts;
+};
+struct GDescriptorSetAllocateInfo {
+    u32 sType; u32 pad0; u64 pNext; u64 descriptorPool; u32 descriptorSetCount; u32 pad1; u64 pSetLayouts;
+};
+struct VkDescriptorImageInfo { VkSampler sampler; VkImageView imageView; i32 imageLayout; };
+struct VkDescriptorBufferInfo { VkBuffer buffer; u64 offset; u64 range; };
+struct VkWriteDescriptorSet {
+    u32 sType; const void* pNext; VkDescriptorSet dstSet; u32 dstBinding; u32 dstArrayElement;
+    u32 descriptorCount; u32 descriptorType; const VkDescriptorImageInfo* pImageInfo;
+    const VkDescriptorBufferInfo* pBufferInfo; const VkBufferView* pTexelBufferView;
+};
+struct GWriteDescriptorSet {
+    u32 sType; u32 pad0; u64 pNext; u64 dstSet; u32 dstBinding; u32 dstArrayElement;
+    u32 descriptorCount; u32 descriptorType; u64 pImageInfo; u64 pBufferInfo; u64 pTexelBufferView;
+};
+struct VkCopyDescriptorSet {
+    u32 sType; const void* pNext; VkDescriptorSet srcSet; u32 srcBinding; u32 srcArrayElement;
+    VkDescriptorSet dstSet; u32 dstBinding; u32 dstArrayElement; u32 descriptorCount;
+};
+struct GCopyDescriptorSet {
+    u32 sType; u32 pad0; u64 pNext; u64 srcSet; u32 srcBinding; u32 srcArrayElement;
+    u64 dstSet; u32 dstBinding; u32 dstArrayElement; u32 descriptorCount; u32 pad1;
+};
+struct VkPipelineCacheCreateInfo {
+    u32 sType; const void* pNext; u32 flags; usz initialDataSize; const void* pInitialData;
+};
+struct GPipelineCacheCreateInfo {
+    u32 sType; u32 pad0; u64 pNext; u32 flags; u32 pad1; usz initialDataSize; u64 pInitialData;
+};
+struct VkShaderStageCreateInfo {
+    u32 sType; const void* pNext; u32 flags; i32 stage; VkShaderModule module;
+    const char* pName; const VkSpecializationInfo* pSpecializationInfo;
+};
+struct GShaderStageCreateInfo {
+    u32 sType; u32 pad0; u64 pNext; u32 flags; u32 stage; u64 module; u64 pName; u64 pSpecializationInfo;
+};
+struct VkVertexInputBindingDescription { u32 binding; u32 stride; i32 inputRate; };
+struct VkVertexInputAttributeDescription { u32 location; u32 binding; i32 format; u32 offset; };
+struct VkPipelineVertexInputStateCreateInfo {
+    u32 sType; const void* pNext; u32 flags; u32 vertexBindingDescriptionCount;
+    const VkVertexInputBindingDescription* pVertexBindingDescriptions;
+    u32 vertexAttributeDescriptionCount;
+    const VkVertexInputAttributeDescription* pVertexAttributeDescriptions;
+};
+struct GVertexInputStateCreateInfo {
+    u32 sType; u32 pad0; u64 pNext; u32 flags; u32 vertexBindingDescriptionCount;
+    u64 pVertexBindingDescriptions; u32 vertexAttributeDescriptionCount; u32 pad1;
+    u64 pVertexAttributeDescriptions;
+};
+struct VkPipelineInputAssemblyStateCreateInfo {
+    u32 sType; const void* pNext; u32 flags; i32 topology; BOOL32 primitiveRestartEnable;
+};
+struct VkPipelineTessellationStateCreateInfo {
+    u32 sType; const void* pNext; u32 flags; u32 patchControlPoints;
+};
+struct VkViewport { f32 x, y, width, height, minDepth, maxDepth; };
+struct VkRect2D { struct { i32 x, y; } offset; VkExtent2D extent; };
+struct VkPipelineViewportStateCreateInfo {
+    u32 sType; const void* pNext; u32 flags; u32 viewportCount; const VkViewport* pViewports;
+    u32 scissorCount; const VkRect2D* pScissors;
+};
+struct GViewportStateCreateInfo {
+    u32 sType; u32 pad0; u64 pNext; u32 flags; u32 viewportCount; u64 pViewports;
+    u32 scissorCount; u32 pad1; u64 pScissors;
+};
+struct VkPipelineRasterizationStateCreateInfo {
+    u32 sType; const void* pNext; u32 flags; BOOL32 depthClampEnable; BOOL32 rasterizerDiscardEnable;
+    i32 polygonMode, cullMode, frontFace; BOOL32 depthBiasEnable;
+    f32 depthBiasConstantFactor, depthBiasClamp, depthBiasSlopeFactor, lineWidth;
+};
+struct VkPipelineMultisampleStateCreateInfo {
+    u32 sType; const void* pNext; u32 flags; u32 rasterizationSamples;
+    BOOL32 sampleShadingEnable; f32 minSampleShading; const u32* pSampleMask;
+    BOOL32 alphaToCoverageEnable; BOOL32 alphaToOneEnable;
+};
+struct GMultisampleStateCreateInfo {
+    u32 sType; u32 pad0; u64 pNext; u32 flags; u32 rasterizationSamples;
+    BOOL32 sampleShadingEnable; f32 minSampleShading; u64 pSampleMask;
+    BOOL32 alphaToCoverageEnable; BOOL32 alphaToOneEnable;
+};
+struct VkStencilOpState {
+    i32 failOp, passOp, depthFailOp, compareOp; u32 compareMask, writeMask, reference;
+};
+struct VkPipelineDepthStencilStateCreateInfo {
+    u32 sType; const void* pNext; u32 flags; BOOL32 depthTestEnable; BOOL32 depthWriteEnable;
+    i32 depthCompareOp; BOOL32 depthBoundsTestEnable; BOOL32 stencilTestEnable;
+    VkStencilOpState front, back; f32 minDepthBounds, maxDepthBounds;
+};
+struct VkPipelineColorBlendAttachmentState {
+    BOOL32 blendEnable; i32 srcColorBlendFactor, dstColorBlendFactor, colorBlendOp;
+    i32 srcAlphaBlendFactor, dstAlphaBlendFactor, alphaBlendOp; u32 colorWriteMask;
+};
+struct VkPipelineColorBlendStateCreateInfo {
+    u32 sType; const void* pNext; u32 flags; BOOL32 logicOpEnable; i32 logicOp;
+    u32 attachmentCount; const VkPipelineColorBlendAttachmentState* pAttachments;
+    f32 blendConstants[4];
+};
+struct GColorBlendStateCreateInfo {
+    u32 sType; u32 pad0; u64 pNext; u32 flags; BOOL32 logicOpEnable; i32 logicOp;
+    u32 attachmentCount; u64 pAttachments; f32 blendConstants[4];
+};
+struct VkPipelineDynamicStateCreateInfo {
+    u32 sType; const void* pNext; u32 flags; u32 dynamicStateCount; const i32* pDynamicStates;
+};
+struct GDynamicStateCreateInfo {
+    u32 sType; u32 pad0; u64 pNext; u32 flags; u32 dynamicStateCount; u64 pDynamicStates;
+};
+struct VkGraphicsPipelineCreateInfo {
+    u32 sType; const void* pNext; u32 flags; u32 stageCount;
+    const VkShaderStageCreateInfo* pStages;
+    const VkPipelineVertexInputStateCreateInfo* pVertexInputState;
+    const VkPipelineInputAssemblyStateCreateInfo* pInputAssemblyState;
+    const VkPipelineTessellationStateCreateInfo* pTessellationState;
+    const VkPipelineViewportStateCreateInfo* pViewportState;
+    const VkPipelineRasterizationStateCreateInfo* pRasterizationState;
+    const VkPipelineMultisampleStateCreateInfo* pMultisampleState;
+    const VkPipelineDepthStencilStateCreateInfo* pDepthStencilState;
+    const VkPipelineColorBlendStateCreateInfo* pColorBlendState;
+    const VkPipelineDynamicStateCreateInfo* pDynamicState;
+    VkPipelineLayout layout; VkRenderPass renderPass; u32 subpass;
+    VkPipeline basePipelineHandle; i32 basePipelineIndex;
+};
+struct GGraphicsPipelineCreateInfo {
+    u32 sType; u32 pad0; u64 pNext; u32 flags; u32 stageCount; u64 pStages;
+    u64 pVertexInputState; u64 pInputAssemblyState; u64 pTessellationState;
+    u64 pViewportState; u64 pRasterizationState; u64 pMultisampleState;
+    u64 pDepthStencilState; u64 pColorBlendState; u64 pDynamicState;
+    u64 layout; u64 renderPass; u32 subpass; u32 pad1;
+    u64 basePipelineHandle; i32 basePipelineIndex; u32 pad2;
+};
+struct VkComputePipelineCreateInfo {
+    u32 sType; const void* pNext; u32 flags; VkShaderStageCreateInfo stage;
+    VkPipelineLayout layout; VkPipeline basePipelineHandle; i32 basePipelineIndex;
+};
+struct GComputePipelineCreateInfo {
+    u32 sType; u32 pad0; u64 pNext; u32 flags; u32 pad1;
+    GShaderStageCreateInfo stage; u64 layout; u64 basePipelineHandle; i32 basePipelineIndex; u32 pad2;
+};
+struct VkRenderPassBeginInfo {
+    u32 sType; const void* pNext; VkRenderPass renderPass; VkFramebuffer framebuffer;
+    VkRect2D renderArea; u32 clearValueCount; const void* pClearValues;
+};
+struct GRenderPassBeginInfo {
+    u32 sType; u32 pad0; u64 pNext; u64 renderPass; u64 framebuffer;
+    VkRect2D renderArea; u32 clearValueCount; u32 pad1; u64 pClearValues;
+};
+struct VkImageSubresourceRange { u32 aspectMask, baseMipLevel, levelCount, baseArrayLayer, layerCount; };
+struct VkMemoryBarrier {
+    u32 sType; const void* pNext; u32 srcAccessMask; u32 dstAccessMask;
+};
+struct GMemoryBarrier {
+    u32 sType; u32 pad0; u64 pNext; u32 srcAccessMask; u32 dstAccessMask;
+};
+struct VkBufferMemoryBarrier {
+    u32 sType; const void* pNext; u32 srcAccessMask; u32 dstAccessMask;
+    u32 srcQueueFamilyIndex; u32 dstQueueFamilyIndex; VkBuffer buffer; u64 offset; u64 size;
+};
+struct GBufferMemoryBarrier {
+    u32 sType; u32 pad0; u64 pNext; u32 srcAccessMask; u32 dstAccessMask;
+    u32 srcQueueFamilyIndex; u32 dstQueueFamilyIndex; u64 buffer; u64 offset; u64 size;
+};
+struct VkImageMemoryBarrier {
+    u32 sType; const void* pNext; u32 srcAccessMask; u32 dstAccessMask;
+    i32 oldLayout; i32 newLayout; u32 srcQueueFamilyIndex; u32 dstQueueFamilyIndex;
+    VkImage image; VkImageSubresourceRange subresourceRange;
+};
+struct GImageMemoryBarrier {
+    u32 sType; u32 pad0; u64 pNext; u32 srcAccessMask; u32 dstAccessMask;
+    i32 oldLayout; i32 newLayout; u32 srcQueueFamilyIndex; u32 dstQueueFamilyIndex;
+    u64 image; VkImageSubresourceRange subresourceRange; u32 pad1;
+};
+struct VkImageSubresourceLayers { u32 aspectMask, mipLevel, baseArrayLayer, layerCount; };
+struct VkOffset3D { i32 x, y, z; };
+struct VkBufferImageCopy {
+    u64 bufferOffset; u32 bufferRowLength, bufferImageHeight;
+    VkImageSubresourceLayers imageSubresource; VkOffset3D imageOffset; VkExtent3D imageExtent;
+};
+struct VkImageCopy {
+    VkImageSubresourceLayers srcSubresource, dstSubresource;
+    VkOffset3D srcOffset, dstOffset; VkExtent3D extent;
+};
+struct VkImageBlit {
+    VkImageSubresourceLayers srcSubresource; VkOffset3D srcOffsets[2];
+    VkImageSubresourceLayers dstSubresource; VkOffset3D dstOffsets[2]; i32 filter;
+};
+struct VkBufferCopy { u64 srcOffset, dstOffset, size; };
+struct VkClearColorValue { union { f32 float32[4]; i32 int32[4]; u32 uint32[4]; }; };
+struct VkClearDepthStencilValue { f32 depth; u32 stencil; };
+struct VkQueryPoolCreateInfo {
+    u32 sType; const void* pNext; u32 flags; i32 queryType; u32 queryCount; u32 pipelineStatistics;
+};
+
+static_assert(sizeof(VkCommandPoolCreateInfo) == 24, "VkCommandPoolCreateInfo ABI size");
+static_assert(sizeof(VkCommandBufferAllocateInfo) == 32, "VkCommandBufferAllocateInfo ABI size");
+static_assert(sizeof(VkCommandBufferInheritanceInfo) == 56, "VkCommandBufferInheritanceInfo ABI size");
+static_assert(sizeof(GCommandBufferInheritanceInfo) == 56, "GCommandBufferInheritanceInfo ABI size");
+static_assert(sizeof(VkCommandBufferBeginInfo) == 32, "VkCommandBufferBeginInfo ABI size");
+static_assert(sizeof(GCommandBufferBeginInfo) == 32, "GCommandBufferBeginInfo ABI size");
+static_assert(sizeof(VkSubmitInfo) == 72, "VkSubmitInfo ABI size");
+static_assert(sizeof(GSubmitInfo) == 72, "GSubmitInfo ABI size");
+static_assert(sizeof(VkPresentInfoKHR) == 64, "VkPresentInfoKHR ABI size");
+static_assert(sizeof(GPresentInfoKHR) == 64, "GPresentInfoKHR ABI size");
+static_assert(sizeof(VkFenceCreateInfo) == 24, "VkFenceCreateInfo ABI size");
+static_assert(sizeof(VkSemaphoreCreateInfo) == 24, "VkSemaphoreCreateInfo ABI size");
+static_assert(sizeof(VkShaderModuleCreateInfo) == 40, "VkShaderModuleCreateInfo ABI size");
+static_assert(sizeof(GShaderModuleCreateInfo) == 40, "GShaderModuleCreateInfo ABI size");
+static_assert(sizeof(VkSpecializationMapEntry) == 16, "VkSpecializationMapEntry ABI size");
+static_assert(sizeof(VkSpecializationInfo) == 32, "VkSpecializationInfo ABI size");
+static_assert(sizeof(GSpecializationInfo) == 32, "GSpecializationInfo ABI size");
+static_assert(sizeof(VkDescriptorSetLayoutBinding) == 24, "VkDescriptorSetLayoutBinding ABI size");
+static_assert(sizeof(GDescriptorSetLayoutBinding) == 24, "GDescriptorSetLayoutBinding ABI size");
+static_assert(sizeof(VkDescriptorSetLayoutCreateInfo) == 32, "VkDescriptorSetLayoutCreateInfo ABI size");
+static_assert(sizeof(GDescriptorSetLayoutCreateInfo) == 32, "GDescriptorSetLayoutCreateInfo ABI size");
+static_assert(sizeof(VkPushConstantRange) == 12, "VkPushConstantRange ABI size");
+static_assert(sizeof(VkPipelineLayoutCreateInfo) == 48, "VkPipelineLayoutCreateInfo ABI size");
+static_assert(sizeof(GPipelineLayoutCreateInfo) == 48, "GPipelineLayoutCreateInfo ABI size");
+static_assert(sizeof(VkAttachmentDescription) == 36, "VkAttachmentDescription ABI size");
+static_assert(sizeof(VkAttachmentReference) == 8, "VkAttachmentReference ABI size");
+static_assert(sizeof(VkSubpassDescription) == 72, "VkSubpassDescription ABI size");
+static_assert(sizeof(GSubpassDescription) == 72, "GSubpassDescription ABI size");
+static_assert(sizeof(VkSubpassDependency) == 28, "VkSubpassDependency ABI size");
+static_assert(sizeof(VkRenderPassCreateInfo) == 64, "VkRenderPassCreateInfo ABI size");
+static_assert(sizeof(GRenderPassCreateInfo) == 64, "GRenderPassCreateInfo ABI size");
+static_assert(sizeof(VkFramebufferCreateInfo) == 64, "VkFramebufferCreateInfo ABI size");
+static_assert(sizeof(GFramebufferCreateInfo) == 64, "GFramebufferCreateInfo ABI size");
+static_assert(sizeof(VkImageCreateInfo) == 88, "VkImageCreateInfo ABI size");
+static_assert(sizeof(GImageCreateInfo) == 88, "GImageCreateInfo ABI size");
+static_assert(sizeof(VkImageViewCreateInfo) == 80, "VkImageViewCreateInfo ABI size");
+static_assert(sizeof(GImageViewCreateInfo) == 80, "GImageViewCreateInfo ABI size");
+static_assert(sizeof(VkSamplerCreateInfo) == 80, "VkSamplerCreateInfo ABI size");
+static_assert(sizeof(VkBufferCreateInfo) == 56, "VkBufferCreateInfo ABI size");
+static_assert(sizeof(GBufferCreateInfo) == 56, "GBufferCreateInfo ABI size");
+static_assert(sizeof(VkMemoryRequirements) == 24, "VkMemoryRequirements ABI size");
+static_assert(sizeof(VkDescriptorPoolSize) == 8, "VkDescriptorPoolSize ABI size");
+static_assert(sizeof(VkDescriptorPoolCreateInfo) == 40, "VkDescriptorPoolCreateInfo ABI size");
+static_assert(sizeof(GDescriptorPoolCreateInfo) == 40, "GDescriptorPoolCreateInfo ABI size");
+static_assert(sizeof(VkDescriptorSetAllocateInfo) == 40, "VkDescriptorSetAllocateInfo ABI size");
+static_assert(sizeof(GDescriptorSetAllocateInfo) == 40, "GDescriptorSetAllocateInfo ABI size");
+static_assert(sizeof(VkDescriptorImageInfo) == 24, "VkDescriptorImageInfo ABI size");
+static_assert(sizeof(VkDescriptorBufferInfo) == 24, "VkDescriptorBufferInfo ABI size");
+static_assert(sizeof(VkWriteDescriptorSet) == 64, "VkWriteDescriptorSet ABI size");
+static_assert(sizeof(GWriteDescriptorSet) == 64, "GWriteDescriptorSet ABI size");
+static_assert(sizeof(VkCopyDescriptorSet) == 56, "VkCopyDescriptorSet ABI size");
+static_assert(sizeof(GCopyDescriptorSet) == 56, "GCopyDescriptorSet ABI size");
+static_assert(sizeof(VkPipelineCacheCreateInfo) == 40, "VkPipelineCacheCreateInfo ABI size");
+static_assert(sizeof(GPipelineCacheCreateInfo) == 40, "GPipelineCacheCreateInfo ABI size");
+static_assert(sizeof(VkShaderStageCreateInfo) == 48, "VkShaderStageCreateInfo ABI size");
+static_assert(sizeof(GShaderStageCreateInfo) == 48, "GShaderStageCreateInfo ABI size");
+static_assert(sizeof(VkVertexInputBindingDescription) == 12, "VkVertexInputBindingDescription ABI size");
+static_assert(sizeof(VkVertexInputAttributeDescription) == 16, "VkVertexInputAttributeDescription ABI size");
+static_assert(sizeof(VkPipelineVertexInputStateCreateInfo) == 48, "VkPipelineVertexInputStateCreateInfo ABI size");
+static_assert(sizeof(GVertexInputStateCreateInfo) == 48, "GVertexInputStateCreateInfo ABI size");
+static_assert(sizeof(VkPipelineInputAssemblyStateCreateInfo) == 32, "VkPipelineInputAssemblyStateCreateInfo ABI size");
+static_assert(sizeof(VkPipelineTessellationStateCreateInfo) == 24, "VkPipelineTessellationStateCreateInfo ABI size");
+static_assert(sizeof(VkViewport) == 24, "VkViewport ABI size");
+static_assert(sizeof(VkRect2D) == 16, "VkRect2D ABI size");
+static_assert(sizeof(VkPipelineViewportStateCreateInfo) == 48, "VkPipelineViewportStateCreateInfo ABI size");
+static_assert(sizeof(GViewportStateCreateInfo) == 48, "GViewportStateCreateInfo ABI size");
+static_assert(sizeof(VkPipelineRasterizationStateCreateInfo) == 64, "VkPipelineRasterizationStateCreateInfo ABI size");
+static_assert(sizeof(VkPipelineMultisampleStateCreateInfo) == 48, "VkPipelineMultisampleStateCreateInfo ABI size");
+static_assert(sizeof(GMultisampleStateCreateInfo) == 48, "GMultisampleStateCreateInfo ABI size");
+static_assert(sizeof(VkStencilOpState) == 28, "VkStencilOpState ABI size");
+static_assert(sizeof(VkPipelineDepthStencilStateCreateInfo) == 104, "VkPipelineDepthStencilStateCreateInfo ABI size");
+static_assert(sizeof(VkPipelineColorBlendAttachmentState) == 32, "VkPipelineColorBlendAttachmentState ABI size");
+static_assert(sizeof(VkPipelineColorBlendStateCreateInfo) == 56, "VkPipelineColorBlendStateCreateInfo ABI size");
+static_assert(sizeof(GColorBlendStateCreateInfo) == 56, "GColorBlendStateCreateInfo ABI size");
+static_assert(sizeof(VkPipelineDynamicStateCreateInfo) == 32, "VkPipelineDynamicStateCreateInfo ABI size");
+static_assert(sizeof(GDynamicStateCreateInfo) == 32, "GDynamicStateCreateInfo ABI size");
+static_assert(sizeof(VkGraphicsPipelineCreateInfo) == 144, "VkGraphicsPipelineCreateInfo ABI size");
+static_assert(sizeof(GGraphicsPipelineCreateInfo) == 144, "GGraphicsPipelineCreateInfo ABI size");
+static_assert(sizeof(VkComputePipelineCreateInfo) == 96, "VkComputePipelineCreateInfo ABI size");
+static_assert(sizeof(GComputePipelineCreateInfo) == 96, "GComputePipelineCreateInfo ABI size");
+static_assert(sizeof(VkRenderPassBeginInfo) == 64, "VkRenderPassBeginInfo ABI size");
+static_assert(sizeof(GRenderPassBeginInfo) == 64, "GRenderPassBeginInfo ABI size");
+static_assert(sizeof(VkImageSubresourceRange) == 20, "VkImageSubresourceRange ABI size");
+static_assert(sizeof(VkMemoryBarrier) == 24, "VkMemoryBarrier ABI size");
+static_assert(sizeof(GMemoryBarrier) == 24, "GMemoryBarrier ABI size");
+static_assert(sizeof(VkBufferMemoryBarrier) == 56, "VkBufferMemoryBarrier ABI size");
+static_assert(sizeof(GBufferMemoryBarrier) == 56, "GBufferMemoryBarrier ABI size");
+static_assert(sizeof(VkImageMemoryBarrier) == 72, "VkImageMemoryBarrier ABI size");
+static_assert(sizeof(GImageMemoryBarrier) == 72, "GImageMemoryBarrier ABI size");
+static_assert(sizeof(VkImageSubresourceLayers) == 16, "VkImageSubresourceLayers ABI size");
+static_assert(sizeof(VkOffset3D) == 12, "VkOffset3D ABI size");
+static_assert(sizeof(VkBufferImageCopy) == 56, "VkBufferImageCopy ABI size");
+static_assert(sizeof(VkImageCopy) == 68, "VkImageCopy ABI size");
+static_assert(sizeof(VkImageBlit) == 84, "VkImageBlit ABI size");
+static_assert(sizeof(VkBufferCopy) == 24, "VkBufferCopy ABI size");
+static_assert(sizeof(VkClearColorValue) == 16, "VkClearColorValue ABI size");
+static_assert(sizeof(VkClearDepthStencilValue) == 8, "VkClearDepthStencilValue ABI size");
+static_assert(sizeof(VkQueryPoolCreateInfo) == 32, "VkQueryPoolCreateInfo ABI size");
+
+// ---------------------------------------------------------------------------
 // Host Vulkan entry points (resolved with LoadLibraryA / GetProcAddress)
 // ---------------------------------------------------------------------------
 typedef i32 (*PFN_vkEnumerateInstanceVersion)(u32*);
@@ -369,6 +909,74 @@ typedef i32 (*PFN_vkMapMemory)(VkDevice, VkDeviceMemory, u64, u64, u32, void**);
 typedef void (*PFN_vkUnmapMemory)(VkDevice, VkDeviceMemory);
 typedef i32 (*PFN_vkFlushMappedMemoryRanges)(VkDevice, u32, const VkMappedMemoryRange*);
 typedef i32 (*PFN_vkInvalidateMappedMemoryRanges)(VkDevice, u32, const VkMappedMemoryRange*);
+typedef i32 (*PFN_vkCreateCommandPool)(VkDevice, const VkCommandPoolCreateInfo*, const void*, VkCommandPool*);
+typedef i32 (*PFN_vkAllocateCommandBuffers)(VkDevice, const VkCommandBufferAllocateInfo*, VkCommandBuffer*);
+typedef i32 (*PFN_vkBeginCommandBuffer)(VkCommandBuffer, const VkCommandBufferBeginInfo*);
+typedef i32 (*PFN_vkEndCommandBuffer)(VkCommandBuffer);
+typedef i32 (*PFN_vkResetCommandBuffer)(VkCommandBuffer, u32);
+typedef i32 (*PFN_vkQueueSubmit)(VkQueue, u32, const VkSubmitInfo*, VkFence);
+typedef i32 (*PFN_vkQueuePresentKHR)(VkQueue, const VkPresentInfoKHR*);
+typedef i32 (*PFN_vkAcquireNextImageKHR)(VkDevice, VkSwapchainKHR, u64, VkSemaphore, VkFence, u32*);
+typedef i32 (*PFN_vkDeviceWaitIdle)(VkDevice);
+typedef i32 (*PFN_vkCreateFence)(VkDevice, const VkFenceCreateInfo*, const void*, VkFence*);
+typedef i32 (*PFN_vkCreateSemaphore)(VkDevice, const VkSemaphoreCreateInfo*, const void*, VkSemaphore*);
+typedef i32 (*PFN_vkWaitForFences)(VkDevice, u32, const VkFence*, u32, u64);
+typedef i32 (*PFN_vkResetFences)(VkDevice, u32, const VkFence*);
+typedef i32 (*PFN_vkGetFenceStatus)(VkDevice, VkFence);
+typedef i32 (*PFN_vkCreateShaderModule)(VkDevice, const VkShaderModuleCreateInfo*, const void*, VkShaderModule*);
+typedef void (*PFN_vkDestroyShaderModule)(VkDevice, VkShaderModule, const void*);
+typedef i32 (*PFN_vkCreateDescriptorSetLayout)(VkDevice, const VkDescriptorSetLayoutCreateInfo*, const void*, VkDescriptorSetLayout*);
+typedef i32 (*PFN_vkCreatePipelineLayout)(VkDevice, const VkPipelineLayoutCreateInfo*, const void*, VkPipelineLayout*);
+typedef i32 (*PFN_vkCreateRenderPass)(VkDevice, const VkRenderPassCreateInfo*, const void*, VkRenderPass*);
+typedef i32 (*PFN_vkCreateFramebuffer)(VkDevice, const VkFramebufferCreateInfo*, const void*, VkFramebuffer*);
+typedef i32 (*PFN_vkCreateImage)(VkDevice, const VkImageCreateInfo*, const void*, VkImage*);
+typedef i32 (*PFN_vkCreateImageView)(VkDevice, const VkImageViewCreateInfo*, const void*, VkImageView*);
+typedef void (*PFN_vkDestroyImage)(VkDevice, VkImage, const void*);
+typedef void (*PFN_vkDestroyImageView)(VkDevice, VkImageView, const void*);
+typedef void (*PFN_vkDestroyFramebuffer)(VkDevice, VkFramebuffer, const void*);
+typedef void (*PFN_vkDestroyRenderPass)(VkDevice, VkRenderPass, const void*);
+typedef void (*PFN_vkDestroySampler)(VkDevice, VkSampler, const void*);
+typedef i32 (*PFN_vkCreateSampler)(VkDevice, const VkSamplerCreateInfo*, const void*, VkSampler*);
+typedef i32 (*PFN_vkCreateBuffer)(VkDevice, const VkBufferCreateInfo*, const void*, VkBuffer*);
+typedef void (*PFN_vkGetBufferMemoryRequirements)(VkDevice, VkBuffer, VkMemoryRequirements*);
+typedef i32 (*PFN_vkBindBufferMemory)(VkDevice, VkBuffer, VkDeviceMemory, u64);
+typedef void (*PFN_vkDestroyBuffer)(VkDevice, VkBuffer, const void*);
+typedef void (*PFN_vkGetImageMemoryRequirements)(VkDevice, VkImage, VkMemoryRequirements*);
+typedef i32 (*PFN_vkBindImageMemory)(VkDevice, VkImage, VkDeviceMemory, u64);
+typedef i32 (*PFN_vkCreateDescriptorPool)(VkDevice, const VkDescriptorPoolCreateInfo*, const void*, VkDescriptorPool*);
+typedef i32 (*PFN_vkAllocateDescriptorSets)(VkDevice, const VkDescriptorSetAllocateInfo*, VkDescriptorSet*);
+typedef void (*PFN_vkUpdateDescriptorSets)(VkDevice, u32, const VkWriteDescriptorSet*, u32, const VkCopyDescriptorSet*);
+typedef i32 (*PFN_vkCreateGraphicsPipelines)(VkDevice, VkPipelineCache, u32, const VkGraphicsPipelineCreateInfo*, const void*, VkPipeline*);
+typedef i32 (*PFN_vkCreateComputePipelines)(VkDevice, VkPipelineCache, u32, const VkComputePipelineCreateInfo*, const void*, VkPipeline*);
+typedef i32 (*PFN_vkCreatePipelineCache)(VkDevice, const VkPipelineCacheCreateInfo*, const void*, VkPipelineCache*);
+typedef i32 (*PFN_vkGetPipelineCacheData)(VkDevice, VkPipelineCache, usz*, void*);
+typedef void (*PFN_vkCmdBeginRenderPass)(VkCommandBuffer, const VkRenderPassBeginInfo*, u32);
+typedef void (*PFN_vkCmdEndRenderPass)(VkCommandBuffer);
+typedef void (*PFN_vkCmdNextSubpass)(VkCommandBuffer, u32);
+typedef void (*PFN_vkCmdBindPipeline)(VkCommandBuffer, i32, VkPipeline);
+typedef void (*PFN_vkCmdBindDescriptorSets)(VkCommandBuffer, i32, VkPipelineLayout, u32, u32, const VkDescriptorSet*, u32, const u32*);
+typedef void (*PFN_vkCmdBindVertexBuffers)(VkCommandBuffer, u32, u32, const VkBuffer*, const u64*);
+typedef void (*PFN_vkCmdBindIndexBuffer)(VkCommandBuffer, VkBuffer, u64, i32);
+typedef void (*PFN_vkCmdSetViewport)(VkCommandBuffer, u32, u32, const VkViewport*);
+typedef void (*PFN_vkCmdSetScissor)(VkCommandBuffer, u32, u32, const VkRect2D*);
+typedef void (*PFN_vkCmdPushConstants)(VkCommandBuffer, VkPipelineLayout, u32, u32, u32, const void*);
+typedef void (*PFN_vkCmdDraw)(VkCommandBuffer, u32, u32, u32, u32);
+typedef void (*PFN_vkCmdDrawIndexed)(VkCommandBuffer, u32, u32, u32, i32, u32);
+typedef void (*PFN_vkCmdDrawIndexedIndirect)(VkCommandBuffer, VkBuffer, u64, u32, u32);
+typedef void (*PFN_vkCmdDispatch)(VkCommandBuffer, u32, u32, u32);
+typedef void (*PFN_vkCmdPipelineBarrier)(VkCommandBuffer, u32, u32, u32, u32, const VkMemoryBarrier*, u32, const VkBufferMemoryBarrier*, u32, const VkImageMemoryBarrier*);
+typedef void (*PFN_vkCmdCopyBuffer)(VkCommandBuffer, VkBuffer, VkBuffer, u32, const VkBufferCopy*);
+typedef void (*PFN_vkCmdCopyBufferToImage)(VkCommandBuffer, VkBuffer, VkImage, i32, u32, const VkBufferImageCopy*);
+typedef void (*PFN_vkCmdCopyImage)(VkCommandBuffer, VkImage, i32, VkImage, i32, u32, const VkImageCopy*);
+typedef void (*PFN_vkCmdCopyImageToBuffer)(VkCommandBuffer, VkImage, i32, VkBuffer, u32, const VkBufferImageCopy*);
+typedef void (*PFN_vkCmdBlitImage)(VkCommandBuffer, VkImage, i32, VkImage, i32, u32, const VkImageBlit*, i32);
+typedef void (*PFN_vkCmdClearColorImage)(VkCommandBuffer, VkImage, i32, const VkClearColorValue*, u32, const VkImageSubresourceRange*);
+typedef void (*PFN_vkCmdClearDepthStencilImage)(VkCommandBuffer, VkImage, i32, const VkClearDepthStencilValue*, u32, const VkImageSubresourceRange*);
+typedef void (*PFN_vkCmdFillBuffer)(VkCommandBuffer, VkBuffer, u64, u64, u32);
+typedef void (*PFN_vkCmdResetQueryPool)(VkCommandBuffer, VkQueryPool, u32, u32);
+typedef void (*PFN_vkCmdWriteTimestamp)(VkCommandBuffer, u32, VkQueryPool, u32);
+typedef i32 (*PFN_vkCreateQueryPool)(VkDevice, const VkQueryPoolCreateInfo*, const void*, VkQueryPool*);
+typedef i32 (*PFN_vkGetQueryPoolResults)(VkDevice, VkQueryPool, u32, u32, usz, void*, u64, u32);
 
 struct HostVk {
     HMODULE mod = nullptr;
@@ -402,6 +1010,74 @@ struct HostVk {
     PFN_vkUnmapMemory UnmapMemory = nullptr;
     PFN_vkFlushMappedMemoryRanges FlushMappedMemoryRanges = nullptr;
     PFN_vkInvalidateMappedMemoryRanges InvalidateMappedMemoryRanges = nullptr;
+    PFN_vkCreateCommandPool CreateCommandPool = nullptr;
+    PFN_vkAllocateCommandBuffers AllocateCommandBuffers = nullptr;
+    PFN_vkBeginCommandBuffer BeginCommandBuffer = nullptr;
+    PFN_vkEndCommandBuffer EndCommandBuffer = nullptr;
+    PFN_vkResetCommandBuffer ResetCommandBuffer = nullptr;
+    PFN_vkQueueSubmit QueueSubmit = nullptr;
+    PFN_vkQueuePresentKHR QueuePresentKHR = nullptr;
+    PFN_vkAcquireNextImageKHR AcquireNextImageKHR = nullptr;
+    PFN_vkDeviceWaitIdle DeviceWaitIdle = nullptr;
+    PFN_vkCreateFence CreateFence = nullptr;
+    PFN_vkCreateSemaphore CreateSemaphore = nullptr;
+    PFN_vkWaitForFences WaitForFences = nullptr;
+    PFN_vkResetFences ResetFences = nullptr;
+    PFN_vkGetFenceStatus GetFenceStatus = nullptr;
+    PFN_vkCreateShaderModule CreateShaderModule = nullptr;
+    PFN_vkDestroyShaderModule DestroyShaderModule = nullptr;
+    PFN_vkCreateDescriptorSetLayout CreateDescriptorSetLayout = nullptr;
+    PFN_vkCreatePipelineLayout CreatePipelineLayout = nullptr;
+    PFN_vkCreateRenderPass CreateRenderPass = nullptr;
+    PFN_vkCreateFramebuffer CreateFramebuffer = nullptr;
+    PFN_vkCreateImage CreateImage = nullptr;
+    PFN_vkCreateImageView CreateImageView = nullptr;
+    PFN_vkDestroyImage DestroyImage = nullptr;
+    PFN_vkDestroyImageView DestroyImageView = nullptr;
+    PFN_vkDestroyFramebuffer DestroyFramebuffer = nullptr;
+    PFN_vkDestroyRenderPass DestroyRenderPass = nullptr;
+    PFN_vkDestroySampler DestroySampler = nullptr;
+    PFN_vkCreateSampler CreateSampler = nullptr;
+    PFN_vkCreateBuffer CreateBuffer = nullptr;
+    PFN_vkGetBufferMemoryRequirements GetBufferMemoryRequirements = nullptr;
+    PFN_vkBindBufferMemory BindBufferMemory = nullptr;
+    PFN_vkDestroyBuffer DestroyBuffer = nullptr;
+    PFN_vkGetImageMemoryRequirements GetImageMemoryRequirements = nullptr;
+    PFN_vkBindImageMemory BindImageMemory = nullptr;
+    PFN_vkCreateDescriptorPool CreateDescriptorPool = nullptr;
+    PFN_vkAllocateDescriptorSets AllocateDescriptorSets = nullptr;
+    PFN_vkUpdateDescriptorSets UpdateDescriptorSets = nullptr;
+    PFN_vkCreateGraphicsPipelines CreateGraphicsPipelines = nullptr;
+    PFN_vkCreateComputePipelines CreateComputePipelines = nullptr;
+    PFN_vkCreatePipelineCache CreatePipelineCache = nullptr;
+    PFN_vkGetPipelineCacheData GetPipelineCacheData = nullptr;
+    PFN_vkCmdBeginRenderPass CmdBeginRenderPass = nullptr;
+    PFN_vkCmdEndRenderPass CmdEndRenderPass = nullptr;
+    PFN_vkCmdNextSubpass CmdNextSubpass = nullptr;
+    PFN_vkCmdBindPipeline CmdBindPipeline = nullptr;
+    PFN_vkCmdBindDescriptorSets CmdBindDescriptorSets = nullptr;
+    PFN_vkCmdBindVertexBuffers CmdBindVertexBuffers = nullptr;
+    PFN_vkCmdBindIndexBuffer CmdBindIndexBuffer = nullptr;
+    PFN_vkCmdSetViewport CmdSetViewport = nullptr;
+    PFN_vkCmdSetScissor CmdSetScissor = nullptr;
+    PFN_vkCmdPushConstants CmdPushConstants = nullptr;
+    PFN_vkCmdDraw CmdDraw = nullptr;
+    PFN_vkCmdDrawIndexed CmdDrawIndexed = nullptr;
+    PFN_vkCmdDrawIndexedIndirect CmdDrawIndexedIndirect = nullptr;
+    PFN_vkCmdDispatch CmdDispatch = nullptr;
+    PFN_vkCmdPipelineBarrier CmdPipelineBarrier = nullptr;
+    PFN_vkCmdCopyBuffer CmdCopyBuffer = nullptr;
+    PFN_vkCmdCopyBufferToImage CmdCopyBufferToImage = nullptr;
+    PFN_vkCmdCopyImage CmdCopyImage = nullptr;
+    PFN_vkCmdCopyImageToBuffer CmdCopyImageToBuffer = nullptr;
+    PFN_vkCmdBlitImage CmdBlitImage = nullptr;
+    PFN_vkCmdClearColorImage CmdClearColorImage = nullptr;
+    PFN_vkCmdClearDepthStencilImage CmdClearDepthStencilImage = nullptr;
+    PFN_vkCmdFillBuffer CmdFillBuffer = nullptr;
+    PFN_vkCmdResetQueryPool CmdResetQueryPool = nullptr;
+    PFN_vkCmdWriteTimestamp CmdWriteTimestamp = nullptr;
+    PFN_vkCreateQueryPool CreateQueryPool = nullptr;
+    PFN_vkGetQueryPoolResults GetQueryPoolResults = nullptr;
 };
 
 // ---------------------------------------------------------------------------
@@ -463,6 +1139,35 @@ struct MemoryRecord {
 
 struct MirrorBlock { u64 addr, size; };
 
+struct ImageRecord {
+    VkDevice device = 0;
+    i32 guest_format = 0;
+    i32 host_format = 0;
+    VkExtent3D extent{};
+    u32 mip_levels = 1;
+    u32 array_layers = 1;
+    u32 samples = 1;
+    bool astc = false;
+    int block_w = 0;
+    int block_h = 0;
+    bool srgb = false;
+};
+
+struct BufferRecord {
+    VkDevice device = 0;
+    u64 size = 0;
+    u32 usage = 0;
+    VkDeviceMemory memory = 0;
+    u64 memory_offset = 0;
+};
+
+struct StagingAlloc {
+    VkDevice device = 0;
+    VkBuffer buffer = 0;
+    VkDeviceMemory memory = 0;
+    u64 size = 0;
+};
+
 struct BridgeState {
     bool initialized = false;
     HostVk vk;
@@ -485,6 +1190,11 @@ struct BridgeState {
     std::vector<SwapchainRecord> swapchains;
     std::vector<MemoryRecord> allocations;
     std::vector<MirrorBlock> mirror_pool;
+    std::map<u64, ImageRecord> images;
+    std::map<u64, BufferRecord> buffers;
+    std::map<u64, std::vector<StagingAlloc>> cmd_staging;
+    std::map<u64, std::vector<StagingAlloc>> fence_staging;
+    std::vector<StagingAlloc> orphan_staging;
 
     u64 format_queries_total = 0;
     u64 memory_props_queries_total = 0;
@@ -501,6 +1211,12 @@ struct BridgeState {
     u64 invalidations_total = 0;
     u64 invalidated_bytes_total = 0;
     u64 fault_info_calls_total = 0;
+    u64 astc_images_substituted_total = 0;
+    u64 astc_views_substituted_total = 0;
+    u64 astc_copies_decoded_total = 0;
+    u64 astc_blocks_decoded_total = 0;
+    u64 astc_decode_failures_total = 0;
+    u64 astc_staging_bytes_total = 0;
 
     std::vector<GuestRegion> regions;
     std::map<std::string, u64> call_counts;
@@ -954,6 +1670,74 @@ static bool load_host_vulkan() {
     load_proc(vk.mod, "vkUnmapMemory", vk.UnmapMemory, missing);
     load_proc(vk.mod, "vkFlushMappedMemoryRanges", vk.FlushMappedMemoryRanges, missing);
     load_proc(vk.mod, "vkInvalidateMappedMemoryRanges", vk.InvalidateMappedMemoryRanges, missing);
+    load_proc(vk.mod, "vkCreateCommandPool", vk.CreateCommandPool, missing);
+    load_proc(vk.mod, "vkAllocateCommandBuffers", vk.AllocateCommandBuffers, missing);
+    load_proc(vk.mod, "vkBeginCommandBuffer", vk.BeginCommandBuffer, missing);
+    load_proc(vk.mod, "vkEndCommandBuffer", vk.EndCommandBuffer, missing);
+    load_proc(vk.mod, "vkResetCommandBuffer", vk.ResetCommandBuffer, missing);
+    load_proc(vk.mod, "vkQueueSubmit", vk.QueueSubmit, missing);
+    load_proc(vk.mod, "vkQueuePresentKHR", vk.QueuePresentKHR, missing);
+    load_proc(vk.mod, "vkAcquireNextImageKHR", vk.AcquireNextImageKHR, missing);
+    load_proc(vk.mod, "vkDeviceWaitIdle", vk.DeviceWaitIdle, missing);
+    load_proc(vk.mod, "vkCreateFence", vk.CreateFence, missing);
+    load_proc(vk.mod, "vkCreateSemaphore", vk.CreateSemaphore, missing);
+    load_proc(vk.mod, "vkWaitForFences", vk.WaitForFences, missing);
+    load_proc(vk.mod, "vkResetFences", vk.ResetFences, missing);
+    load_proc(vk.mod, "vkGetFenceStatus", vk.GetFenceStatus, missing);
+    load_proc(vk.mod, "vkCreateShaderModule", vk.CreateShaderModule, missing);
+    load_proc(vk.mod, "vkDestroyShaderModule", vk.DestroyShaderModule, missing);
+    load_proc(vk.mod, "vkCreateDescriptorSetLayout", vk.CreateDescriptorSetLayout, missing);
+    load_proc(vk.mod, "vkCreatePipelineLayout", vk.CreatePipelineLayout, missing);
+    load_proc(vk.mod, "vkCreateRenderPass", vk.CreateRenderPass, missing);
+    load_proc(vk.mod, "vkCreateFramebuffer", vk.CreateFramebuffer, missing);
+    load_proc(vk.mod, "vkCreateImage", vk.CreateImage, missing);
+    load_proc(vk.mod, "vkCreateImageView", vk.CreateImageView, missing);
+    load_proc(vk.mod, "vkDestroyImage", vk.DestroyImage, missing);
+    load_proc(vk.mod, "vkDestroyImageView", vk.DestroyImageView, missing);
+    load_proc(vk.mod, "vkDestroyFramebuffer", vk.DestroyFramebuffer, missing);
+    load_proc(vk.mod, "vkDestroyRenderPass", vk.DestroyRenderPass, missing);
+    load_proc(vk.mod, "vkDestroySampler", vk.DestroySampler, missing);
+    load_proc(vk.mod, "vkCreateSampler", vk.CreateSampler, missing);
+    load_proc(vk.mod, "vkCreateBuffer", vk.CreateBuffer, missing);
+    load_proc(vk.mod, "vkGetBufferMemoryRequirements", vk.GetBufferMemoryRequirements, missing);
+    load_proc(vk.mod, "vkBindBufferMemory", vk.BindBufferMemory, missing);
+    load_proc(vk.mod, "vkDestroyBuffer", vk.DestroyBuffer, missing);
+    load_proc(vk.mod, "vkGetImageMemoryRequirements", vk.GetImageMemoryRequirements, missing);
+    load_proc(vk.mod, "vkBindImageMemory", vk.BindImageMemory, missing);
+    load_proc(vk.mod, "vkCreateDescriptorPool", vk.CreateDescriptorPool, missing);
+    load_proc(vk.mod, "vkAllocateDescriptorSets", vk.AllocateDescriptorSets, missing);
+    load_proc(vk.mod, "vkUpdateDescriptorSets", vk.UpdateDescriptorSets, missing);
+    load_proc(vk.mod, "vkCreateGraphicsPipelines", vk.CreateGraphicsPipelines, missing);
+    load_proc(vk.mod, "vkCreateComputePipelines", vk.CreateComputePipelines, missing);
+    load_proc(vk.mod, "vkCreatePipelineCache", vk.CreatePipelineCache, missing);
+    load_proc(vk.mod, "vkGetPipelineCacheData", vk.GetPipelineCacheData, missing);
+    load_proc(vk.mod, "vkCmdBeginRenderPass", vk.CmdBeginRenderPass, missing);
+    load_proc(vk.mod, "vkCmdEndRenderPass", vk.CmdEndRenderPass, missing);
+    load_proc(vk.mod, "vkCmdNextSubpass", vk.CmdNextSubpass, missing);
+    load_proc(vk.mod, "vkCmdBindPipeline", vk.CmdBindPipeline, missing);
+    load_proc(vk.mod, "vkCmdBindDescriptorSets", vk.CmdBindDescriptorSets, missing);
+    load_proc(vk.mod, "vkCmdBindVertexBuffers", vk.CmdBindVertexBuffers, missing);
+    load_proc(vk.mod, "vkCmdBindIndexBuffer", vk.CmdBindIndexBuffer, missing);
+    load_proc(vk.mod, "vkCmdSetViewport", vk.CmdSetViewport, missing);
+    load_proc(vk.mod, "vkCmdSetScissor", vk.CmdSetScissor, missing);
+    load_proc(vk.mod, "vkCmdPushConstants", vk.CmdPushConstants, missing);
+    load_proc(vk.mod, "vkCmdDraw", vk.CmdDraw, missing);
+    load_proc(vk.mod, "vkCmdDrawIndexed", vk.CmdDrawIndexed, missing);
+    load_proc(vk.mod, "vkCmdDrawIndexedIndirect", vk.CmdDrawIndexedIndirect, missing);
+    load_proc(vk.mod, "vkCmdDispatch", vk.CmdDispatch, missing);
+    load_proc(vk.mod, "vkCmdPipelineBarrier", vk.CmdPipelineBarrier, missing);
+    load_proc(vk.mod, "vkCmdCopyBuffer", vk.CmdCopyBuffer, missing);
+    load_proc(vk.mod, "vkCmdCopyBufferToImage", vk.CmdCopyBufferToImage, missing);
+    load_proc(vk.mod, "vkCmdCopyImage", vk.CmdCopyImage, missing);
+    load_proc(vk.mod, "vkCmdCopyImageToBuffer", vk.CmdCopyImageToBuffer, missing);
+    load_proc(vk.mod, "vkCmdBlitImage", vk.CmdBlitImage, missing);
+    load_proc(vk.mod, "vkCmdClearColorImage", vk.CmdClearColorImage, missing);
+    load_proc(vk.mod, "vkCmdClearDepthStencilImage", vk.CmdClearDepthStencilImage, missing);
+    load_proc(vk.mod, "vkCmdFillBuffer", vk.CmdFillBuffer, missing);
+    load_proc(vk.mod, "vkCmdResetQueryPool", vk.CmdResetQueryPool, missing);
+    load_proc(vk.mod, "vkCmdWriteTimestamp", vk.CmdWriteTimestamp, missing);
+    load_proc(vk.mod, "vkCreateQueryPool", vk.CreateQueryPool, missing);
+    load_proc(vk.mod, "vkGetQueryPoolResults", vk.GetQueryPoolResults, missing);
     if (!missing.empty()) {
         std::string list = "[";
         for (size_t i = 0; i < missing.size(); ++i) { if (i) list += ", "; list += missing[i]; }
@@ -1443,9 +2227,21 @@ static u64 h_vk_get_physical_device_features(const std::string& name, const u64*
     }
     VkPhysicalDeviceFeatures feats{};
     g_state.vk.GetPhysicalDeviceFeatures(phys, &feats);
+    // Opt-in (--enable-vk-bridge) guest feature shim: the engine's startup gate
+    // rejects ASTC-LDR-less devices even though this GTX 1650 never creates ASTC
+    // images. Expose VK_TRUE to the guest, then mask it back to VK_FALSE in
+    // vkCreateDevice before forwarding pEnabledFeatures to vulkan-1.dll.
+    const BOOL32 host_astc = feats.textureCompressionASTC_LDR;
+    feats.textureCompressionASTC_LDR = 1u;
     if (!g_write_bytes(pfeat, &feats, sizeof(feats))) {
         log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-1) [unwritable pFeatures]");
         return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (host_astc != 1u) {
+        vkb_logf("VKBRIDGE",
+                 "vkGetPhysicalDeviceFeatures: OVERRIDE textureCompressionASTC_LDR host=%u -> guest=1 "
+                 "(guest-visible feature shim; vkCreateDevice will clear it back to 0 for host)",
+                 static_cast<unsigned>(host_astc));
     }
     std::vector<std::string> on = enabled_feature_names(feats);
     log_call(name.c_str(), a, lr,
@@ -1511,7 +2307,28 @@ static const std::set<std::string>& handled_names() {
         "vkGetPhysicalDeviceFormatProperties", "vkGetPhysicalDeviceMemoryProperties",
         "vkCreateSwapchainKHR", "vkGetSwapchainImagesKHR", "vkDestroySwapchainKHR",
         "vkAllocateMemory", "vkFreeMemory", "vkMapMemory", "vkUnmapMemory",
-        "vkFlushMappedMemoryRanges", "vkInvalidateMappedMemoryRanges", "vkGetDeviceFaultInfoEXT"
+        "vkFlushMappedMemoryRanges", "vkInvalidateMappedMemoryRanges", "vkGetDeviceFaultInfoEXT",
+        "vkCreateCommandPool", "vkAllocateCommandBuffers", "vkBeginCommandBuffer",
+        "vkEndCommandBuffer", "vkResetCommandBuffer", "vkCreateFence", "vkCreateSemaphore",
+        "vkWaitForFences", "vkResetFences", "vkGetFenceStatus", "vkDeviceWaitIdle",
+        "vkCreateShaderModule", "vkDestroyShaderModule", "vkDestroySurfaceKHR",
+        "vkQueueSubmit", "vkQueuePresentKHR", "vkAcquireNextImageKHR",
+        "vkCreateDescriptorSetLayout", "vkCreatePipelineLayout", "vkCreateDescriptorPool",
+        "vkAllocateDescriptorSets", "vkUpdateDescriptorSets", "vkCreatePipelineCache",
+        "vkGetPipelineCacheData", "vkCreateRenderPass", "vkCreateFramebuffer", "vkCreateImage",
+        "vkCreateImageView", "vkCreateSampler", "vkCreateBuffer",
+        "vkGetBufferMemoryRequirements", "vkGetImageMemoryRequirements", "vkBindBufferMemory",
+        "vkBindImageMemory", "vkDestroyBuffer", "vkDestroyImage", "vkDestroyImageView",
+        "vkDestroyFramebuffer", "vkDestroyRenderPass", "vkDestroySampler",
+        "vkCreateQueryPool", "vkGetQueryPoolResults", "vkCmdBeginRenderPass",
+        "vkCmdEndRenderPass", "vkCmdNextSubpass", "vkCmdBindPipeline",
+        "vkCmdBindDescriptorSets", "vkCmdBindVertexBuffers", "vkCmdBindIndexBuffer",
+        "vkCmdSetViewport", "vkCmdSetScissor", "vkCmdPushConstants", "vkCmdDraw",
+        "vkCmdDrawIndexed", "vkCmdDrawIndexedIndirect", "vkCmdDispatch", "vkCmdPipelineBarrier",
+        "vkCmdCopyBuffer", "vkCmdCopyBufferToImage", "vkCmdCopyImage",
+        "vkCmdCopyImageToBuffer", "vkCmdBlitImage", "vkCmdClearColorImage",
+        "vkCmdClearDepthStencilImage", "vkCmdFillBuffer", "vkCmdResetQueryPool",
+        "vkCmdWriteTimestamp", "vkCreateGraphicsPipelines", "vkCreateComputePipelines"
     };
     return s;
 }
@@ -2039,6 +2856,12 @@ static u64 h_vk_create_device(const std::string& name, const u64* a, u64 lr) {
     if (palloc) {
         vkb_logf("VKBRIDGE", "vkCreateDevice: guest pAllocator=0x%llx ignored",
                  static_cast<unsigned long long>(palloc));
+    }
+    if (feat_ptr && feats.textureCompressionASTC_LDR) {
+        feats.textureCompressionASTC_LDR = 0u;
+        vkb_logf("VKBRIDGE",
+                 "vkCreateDevice: OVERRIDE textureCompressionASTC_LDR guest=1 -> host=0 "
+                 "(guest-visible feature shim; not forwarded to vulkan-1.dll)");
     }
 
     std::vector<const char*> layer_ptrs, ext_ptrs;
@@ -2808,6 +3631,2764 @@ static u64 h_vk_get_device_fault_info_ext(const std::string& name, const u64* a,
     return ret_i32(VK_SUCCESS);
 }
 
+// ---------------------------------------------------------------------------
+// Helpers for the object / pipeline / command translation layer
+// ---------------------------------------------------------------------------
+static void log_pnext_dropped(const char* what, u64 gnext, int limit = 5) {
+    if (!gnext) return;
+    std::vector<std::string> types = walk_guest_pnext(gnext);
+    std::string msg = std::string(what) + ": guest pNext chain dropped: " + fmt_str_vec(types);
+    log_throttled(std::string("pnext:") + what, limit, "VKBRIDGE", msg);
+}
+
+static void log_palloc_ignored(const char* what, u64 palloc) {
+    if (!palloc) return;
+    log_throttled(std::string("palloc:") + what, 1, "VKBRIDGE",
+                  std::string(what) + ": guest pAllocator=" + fmt_hex(palloc) + " ignored");
+}
+
+template <typename T>
+static bool read_guest_array(u64 gptr, u32 count, std::vector<T>& out,
+                             u64 max_count = (1ull << 20)) {
+    out.clear();
+    if (count == 0) return true;
+    if (!gptr || static_cast<u64>(count) > max_count) return false;
+    out.resize(count);
+    return g_read_bytes(gptr, out.data(), static_cast<size_t>(count) * sizeof(T));
+}
+
+static bool read_u64_array(u64 gptr, u32 count, std::vector<u64>& out,
+                           u64 max_count = (1ull << 20)) {
+    return read_guest_array<u64>(gptr, count, out, max_count);
+}
+
+static bool read_u32_array(u64 gptr, u32 count, std::vector<u32>& out,
+                           u64 max_count = (1ull << 20)) {
+    return read_guest_array<u32>(gptr, count, out, max_count);
+}
+
+static bool read_bytes_vec(u64 gptr, u64 size, std::vector<u8>& out,
+                           u64 max_size = (1ull << 26)) {
+    out.clear();
+    if (size == 0) return true;
+    if (!gptr || size > max_size) return false;
+    out.resize(static_cast<size_t>(size));
+    return g_read_bytes(gptr, out.data(), static_cast<size_t>(size));
+}
+
+// ---------------------------------------------------------------------------
+// Command pools, command buffers, fences, semaphores, shader modules
+// ---------------------------------------------------------------------------
+static u64 h_vk_create_command_pool(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const u64 pcreate = a[1], palloc = a[2], ppool = a[3];
+    if (!dev || !pcreate || !ppool) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkDevice/pCreateInfo/pCommandPool]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    VkCommandPoolCreateInfo gi{};
+    if (!g_read(pcreate, gi)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkCommandPoolCreateInfo]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_pnext_dropped("vkCreateCommandPool", reinterpret_cast<u64>(gi.pNext));
+    log_palloc_ignored("vkCreateCommandPool", palloc);
+    VkCommandPoolCreateInfo hi{};
+    hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+    hi.pNext = nullptr;
+    hi.flags = gi.flags;
+    hi.queueFamilyIndex = gi.queueFamilyIndex;
+    VkCommandPool pool = 0;
+    i32 res = g_state.vk.CreateCommandPool(dev, &hi, nullptr, &pool);
+    if (res == VK_SUCCESS && pool) {
+        if (!g_write_u64(ppool, pool)) {
+            log_call(name.c_str(), a, lr,
+                     "-> VK_SUCCESS but could not write pCommandPool=0x" + fmt_hex(ppool).substr(2));
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; VkCommandPool=" + fmt_hex(pool) +
+             " queueFamilyIndex=" + std::to_string(hi.queueFamilyIndex) +
+             " flags=0x" + fmt_hex(hi.flags).substr(2) + " [bridge]");
+    return ret_i32(res);
+}
+
+static u64 h_vk_allocate_command_buffers(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const u64 palloc_info = a[1], pcmds = a[2];
+    if (!dev || !palloc_info || !pcmds) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkDevice/pAllocateInfo/pCommandBuffers]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    VkCommandBufferAllocateInfo gi{};
+    if (!g_read(palloc_info, gi)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkCommandBufferAllocateInfo]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_pnext_dropped("vkAllocateCommandBuffers", reinterpret_cast<u64>(gi.pNext));
+    if (gi.commandBufferCount == 0 || gi.commandBufferCount > 4096) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [invalid commandBufferCount=" +
+                 std::to_string(gi.commandBufferCount) + "]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    VkCommandBufferAllocateInfo hi{};
+    hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    hi.pNext = nullptr;
+    hi.commandPool = gi.commandPool;
+    hi.level = gi.level;
+    hi.commandBufferCount = gi.commandBufferCount;
+    std::vector<VkCommandBuffer> out(hi.commandBufferCount, 0);
+    i32 res = g_state.vk.AllocateCommandBuffers(dev, &hi, out.data());
+    if (res == VK_SUCCESS) {
+        if (!g_write_bytes(pcmds, out.data(), out.size() * sizeof(u64))) {
+            log_call(name.c_str(), a, lr,
+                     "-> VK_SUCCESS but could not write pCommandBuffers=" + fmt_hex(pcmds));
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; pool=" + fmt_hex(hi.commandPool) +
+             " level=" + std::to_string(hi.level) + " count=" + std::to_string(hi.commandBufferCount) +
+             " first=" + fmt_hex(out.empty() ? 0 : out[0]) + " [bridge]", 60);
+    return ret_i32(res);
+}
+
+static u64 h_vk_begin_command_buffer(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const u64 pbegin = a[1];
+    if (!cmd || !pbegin) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkCommandBuffer/pBeginInfo]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    GCommandBufferBeginInfo gi{};
+    if (!g_read(pbegin, gi)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkCommandBufferBeginInfo]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_pnext_dropped("vkBeginCommandBuffer", gi.pNext);
+    VkCommandBufferInheritanceInfo hinh{};
+    const VkCommandBufferInheritanceInfo* hinh_ptr = nullptr;
+    if (gi.pInheritanceInfo) {
+        GCommandBufferInheritanceInfo ginh{};
+        if (!g_read(gi.pInheritanceInfo, ginh)) {
+            log_call(name.c_str(), a, lr,
+                     "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkCommandBufferInheritanceInfo]");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+        log_pnext_dropped("vkBeginCommandBuffer(inheritance)", ginh.pNext);
+        hinh.sType = ginh.sType ? ginh.sType : VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO;
+        hinh.pNext = nullptr;
+        hinh.renderPass = ginh.renderPass;
+        hinh.subpass = ginh.subpass;
+        hinh.framebuffer = ginh.framebuffer;
+        hinh.occlusionQueryEnable = ginh.occlusionQueryEnable;
+        hinh.queryFlags = ginh.queryFlags;
+        hinh.pipelineStatistics = ginh.pipelineStatistics;
+        hinh_ptr = &hinh;
+    }
+    VkCommandBufferBeginInfo hi{};
+    hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    hi.pNext = nullptr;
+    hi.flags = gi.flags;
+    hi.pInheritanceInfo = hinh_ptr;
+    i32 res = g_state.vk.BeginCommandBuffer(cmd, &hi);
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; cmd=" + fmt_hex(cmd) + " flags=0x" +
+             fmt_hex(hi.flags).substr(2) + (hinh_ptr ? " (inheritance info)" : "") + " [bridge]", 60);
+    return ret_i32(res);
+}
+
+static u64 h_vk_end_command_buffer(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkCommandBuffer]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    i32 res = g_state.vk.EndCommandBuffer(cmd);
+    log_call(name.c_str(), a, lr, "-> " + res_name(res) + "; cmd=" + fmt_hex(cmd) + " [bridge]", 60);
+    return ret_i32(res);
+}
+
+static u64 h_vk_reset_command_buffer(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const u32 flags = static_cast<u32>(a[1]);
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkCommandBuffer]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    i32 res = g_state.vk.ResetCommandBuffer(cmd, flags);
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; cmd=" + fmt_hex(cmd) + " flags=0x" +
+             fmt_hex(flags).substr(2) + " [bridge]", 40);
+    return ret_i32(res);
+}
+
+static u64 h_vk_create_fence(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const u64 pcreate = a[1], palloc = a[2], pfence = a[3];
+    if (!dev || !pcreate || !pfence) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkDevice/pCreateInfo/pFence]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    VkFenceCreateInfo gi{};
+    if (!g_read(pcreate, gi)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkFenceCreateInfo]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_pnext_dropped("vkCreateFence", reinterpret_cast<u64>(gi.pNext));
+    log_palloc_ignored("vkCreateFence", palloc);
+    VkFenceCreateInfo hi{};
+    hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+    hi.pNext = nullptr;
+    hi.flags = gi.flags;
+    VkFence fence = 0;
+    i32 res = g_state.vk.CreateFence(dev, &hi, nullptr, &fence);
+    if (res == VK_SUCCESS && fence) {
+        if (!g_write_u64(pfence, fence)) {
+            log_call(name.c_str(), a, lr, "-> VK_SUCCESS but could not write pFence");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; VkFence=" + fmt_hex(fence) + " flags=0x" +
+             fmt_hex(hi.flags).substr(2) + " [bridge]", 40);
+    return ret_i32(res);
+}
+
+static u64 h_vk_create_semaphore(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const u64 pcreate = a[1], palloc = a[2], psem = a[3];
+    if (!dev || !pcreate || !psem) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkDevice/pCreateInfo/pSemaphore]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    VkSemaphoreCreateInfo gi{};
+    if (!g_read(pcreate, gi)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkSemaphoreCreateInfo]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_pnext_dropped("vkCreateSemaphore", reinterpret_cast<u64>(gi.pNext));
+    log_palloc_ignored("vkCreateSemaphore", palloc);
+    VkSemaphoreCreateInfo hi{};
+    hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+    hi.pNext = nullptr;
+    hi.flags = gi.flags;
+    VkSemaphore sem = 0;
+    i32 res = g_state.vk.CreateSemaphore(dev, &hi, nullptr, &sem);
+    if (res == VK_SUCCESS && sem) {
+        if (!g_write_u64(psem, sem)) {
+            log_call(name.c_str(), a, lr, "-> VK_SUCCESS but could not write pSemaphore");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; VkSemaphore=" + fmt_hex(sem) + " flags=0x" +
+             fmt_hex(hi.flags).substr(2) + " [bridge]", 40);
+    return ret_i32(res);
+}
+
+static u64 h_vk_wait_for_fences(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const u32 count = static_cast<u32>(a[1]);
+    const u64 pfences = a[2];
+    const u32 wait_all = static_cast<u32>(a[3]);
+    const u64 timeout = a[4];
+    if (!dev || !known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    std::vector<u64> fences;
+    if (!read_u64_array(pfences, count, fences, 4096)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pFences/count=" +
+                 std::to_string(count) + "]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    i32 res = g_state.vk.WaitForFences(dev, count, fences.empty() ? nullptr : fences.data(),
+                                       wait_all, timeout);
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; fences=" + std::to_string(count) + " waitAll=" +
+             std::to_string(wait_all) + " timeout=" + std::to_string(timeout) + " [bridge]", 30);
+    return ret_i32(res);
+}
+
+static u64 h_vk_reset_fences(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const u32 count = static_cast<u32>(a[1]);
+    const u64 pfences = a[2];
+    if (!dev || !known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    std::vector<u64> fences;
+    if (!read_u64_array(pfences, count, fences, 4096)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pFences/count=" +
+                 std::to_string(count) + "]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    i32 res = g_state.vk.ResetFences(dev, count, fences.empty() ? nullptr : fences.data());
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; fences=" + std::to_string(count) + " [bridge]", 30);
+    return ret_i32(res);
+}
+
+static u64 h_vk_get_fence_status(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const VkFence fence = a[1];
+    if (!dev || !known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    i32 res = g_state.vk.GetFenceStatus(dev, fence);
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; fence=" + fmt_hex(fence) + " [bridge]", 30);
+    return ret_i32(res);
+}
+
+static u64 h_vk_device_wait_idle(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    if (!dev || !known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    i32 res = g_state.vk.DeviceWaitIdle(dev);
+    log_call(name.c_str(), a, lr, "-> " + res_name(res) + "; device=" + fmt_hex(dev) + " [bridge]", 20);
+    return ret_i32(res);
+}
+
+static u64 h_vk_create_shader_module(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const u64 pcreate = a[1], palloc = a[2], pmodule = a[3];
+    if (!dev || !pcreate || !pmodule) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkDevice/pCreateInfo/pShaderModule]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    GShaderModuleCreateInfo gi{};
+    if (!g_read(pcreate, gi)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkShaderModuleCreateInfo]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_pnext_dropped("vkCreateShaderModule", gi.pNext);
+    log_palloc_ignored("vkCreateShaderModule", palloc);
+    if (!gi.pCode || gi.codeSize == 0 || (gi.codeSize & 3u) != 0 || gi.codeSize > (64ull << 20)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [invalid SPIR-V codeSize=" +
+                 std::to_string(gi.codeSize) + " pCode=" + fmt_hex(gi.pCode) + "]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    std::vector<u32> code(static_cast<size_t>((gi.codeSize + 3) / 4), 0);
+    if (!g_read_bytes(gi.pCode, code.data(), static_cast<size_t>(gi.codeSize))) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable SPIR-V pCode=" +
+                 fmt_hex(gi.pCode) + "]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    VkShaderModuleCreateInfo hi{};
+    hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    hi.pNext = nullptr;
+    hi.flags = gi.flags;
+    hi.codeSize = gi.codeSize;
+    hi.pCode = code.data();
+    VkShaderModule mod = 0;
+    i32 res = g_state.vk.CreateShaderModule(dev, &hi, nullptr, &mod);
+    if (res == VK_SUCCESS && mod) {
+        if (!g_write_u64(pmodule, mod)) {
+            log_call(name.c_str(), a, lr, "-> VK_SUCCESS but could not write pShaderModule");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; VkShaderModule=" + fmt_hex(mod) + " codeSize=" +
+             std::to_string(gi.codeSize) + " words=" + std::to_string(code.size()) +
+             " magic=0x" + fmt_hex(code.empty() ? 0 : code[0]).substr(2) + " [bridge]", 80);
+    return ret_i32(res);
+}
+
+static u64 h_vk_destroy_shader_module(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const VkShaderModule mod = a[1];
+    const u64 palloc = a[2];
+    log_palloc_ignored("vkDestroyShaderModule", palloc);
+    if (!dev || !mod) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkDevice/VkShaderModule; host call skipped]");
+        return 0;
+    }
+    g_state.vk.DestroyShaderModule(dev, mod, nullptr);
+    log_call(name.c_str(), a, lr,
+             "-> void; destroyed VkShaderModule=" + fmt_hex(mod) + " [bridge]", 60);
+    return 0;
+}
+
+static u64 h_vk_destroy_surface(const std::string& name, const u64* a, u64 lr) {
+    const VkInstance inst = a[0];
+    const VkSurfaceKHR surf = a[1];
+    const u64 palloc = a[2];
+    log_palloc_ignored("vkDestroySurfaceKHR", palloc);
+    if (!inst || !surf) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkInstance/VkSurfaceKHR; host call skipped]");
+        return 0;
+    }
+    bool found = false;
+    for (auto it = g_state.surfaces.begin(); it != g_state.surfaces.end(); ++it) {
+        if (it->second == surf) {
+            g_state.surfaces.erase(it);
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        log_call(name.c_str(), a, lr,
+                 "-> void [unknown VkSurfaceKHR handle; host call skipped]");
+        return 0;
+    }
+    g_state.vk.DestroySurfaceKHR(inst, surf, nullptr);
+    log_call(name.c_str(), a, lr,
+             "-> void; destroyed host VkSurfaceKHR=" + fmt_hex(surf) + " [bridge]");
+    return 0;
+}
+
+struct SubmitHold {
+    std::vector<u64> waits, cmds, signals;
+    std::vector<u32> stages;
+    VkSubmitInfo info{};
+};
+
+static u64 h_vk_queue_submit(const std::string& name, const u64* a, u64 lr) {
+    const VkQueue queue = a[0];
+    const u32 count = static_cast<u32>(a[1]);
+    const u64 psubmits = a[2];
+    const VkFence fence = a[3];
+    if (count > 256) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [submitCount too large: " +
+                 std::to_string(count) + "]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (count > 0 && !psubmits) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [pSubmits is NULL with count=" +
+                 std::to_string(count) + "]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    std::vector<SubmitHold> holds(count);
+    std::vector<VkSubmitInfo> host(count);
+    std::string desc = "[";
+    for (u32 i = 0; i < count; ++i) {
+        GSubmitInfo gi{};
+        if (!g_read(psubmits + static_cast<u64>(i) * sizeof(GSubmitInfo), gi)) {
+            log_call(name.c_str(), a, lr,
+                     "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkSubmitInfo[" +
+                     std::to_string(i) + "]]");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+        log_pnext_dropped("vkQueueSubmit", gi.pNext, 2);
+        SubmitHold& h = holds[i];
+        if (!read_u64_array(gi.pWaitSemaphores, gi.waitSemaphoreCount, h.waits) ||
+            !read_u32_array(gi.pWaitDstStageMask, gi.waitSemaphoreCount, h.stages) ||
+            !read_u64_array(gi.pCommandBuffers, gi.commandBufferCount, h.cmds) ||
+            !read_u64_array(gi.pSignalSemaphores, gi.signalSemaphoreCount, h.signals)) {
+            log_call(name.c_str(), a, lr,
+                     "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkSubmitInfo[" +
+                     std::to_string(i) + "] arrays]");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+        h.info.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        h.info.pNext = nullptr;
+        h.info.waitSemaphoreCount = gi.waitSemaphoreCount;
+        h.info.pWaitSemaphores = h.waits.empty() ? nullptr : h.waits.data();
+        h.info.pWaitDstStageMask = h.stages.empty() ? nullptr : h.stages.data();
+        h.info.commandBufferCount = gi.commandBufferCount;
+        h.info.pCommandBuffers = h.cmds.empty() ? nullptr : h.cmds.data();
+        h.info.signalSemaphoreCount = gi.signalSemaphoreCount;
+        h.info.pSignalSemaphores = h.signals.empty() ? nullptr : h.signals.data();
+        host[i] = h.info;
+        if (i) desc += ", ";
+        desc += "{waits=" + std::to_string(gi.waitSemaphoreCount) +
+                ", cmds=" + std::to_string(gi.commandBufferCount) +
+                ", signals=" + std::to_string(gi.signalSemaphoreCount) + "}";
+    }
+    desc += "]";
+    i32 res = g_state.vk.QueueSubmit(queue, count, count ? host.data() : nullptr, fence);
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; queue=" + fmt_hex(queue) + " submits=" + desc +
+             " fence=" + fmt_hex(fence) + " [bridge]", 25);
+    return ret_i32(res);
+}
+
+static u64 h_vk_queue_present(const std::string& name, const u64* a, u64 lr) {
+    const VkQueue queue = a[0];
+    const u64 pinfo = a[1];
+    if (!queue || !pinfo) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkQueue/pPresentInfo]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    GPresentInfoKHR gi{};
+    if (!g_read(pinfo, gi)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkPresentInfoKHR]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_pnext_dropped("vkQueuePresentKHR", gi.pNext);
+    if (gi.swapchainCount == 0 || gi.swapchainCount > 64) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [invalid swapchainCount=" +
+                 std::to_string(gi.swapchainCount) + "]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    std::vector<u64> waits, chains;
+    std::vector<u32> indices;
+    if (!read_u64_array(gi.pWaitSemaphores, gi.waitSemaphoreCount, waits, 4096) ||
+        !read_u64_array(gi.pSwapchains, gi.swapchainCount, chains, 64) ||
+        !read_u32_array(gi.pImageIndices, gi.swapchainCount, indices, 64)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkPresentInfoKHR arrays]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    std::vector<i32> results(gi.swapchainCount, 0);
+    VkPresentInfoKHR hi{};
+    hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+    hi.pNext = nullptr;
+    hi.waitSemaphoreCount = gi.waitSemaphoreCount;
+    hi.pWaitSemaphores = waits.empty() ? nullptr : waits.data();
+    hi.swapchainCount = gi.swapchainCount;
+    hi.pSwapchains = chains.data();
+    hi.pImageIndices = indices.data();
+    hi.pResults = gi.pResults ? results.data() : nullptr;
+    i32 res = g_state.vk.QueuePresentKHR(queue, &hi);
+    if (gi.pResults) {
+        g_write_bytes(gi.pResults, results.data(), results.size() * sizeof(i32));
+    }
+    std::string idx_desc = "[";
+    for (size_t i = 0; i < indices.size(); ++i) {
+        if (i) idx_desc += ", ";
+        idx_desc += std::to_string(indices[i]);
+    }
+    idx_desc += "]";
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; queue=" + fmt_hex(queue) + " waits=" +
+             std::to_string(gi.waitSemaphoreCount) + " swapchains=" + fmt_hex(chains[0]) +
+             " imageIndices=" + idx_desc + " [bridge]", 20);
+    return ret_i32(res);
+}
+
+static u64 h_vk_acquire_next_image(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const VkSwapchainKHR sw = a[1];
+    const u64 timeout = a[2];
+    const VkSemaphore sem = a[3];
+    const VkFence fence = a[4];
+    const u64 pindex = a[5];
+    if (!dev || !sw || !pindex) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkDevice/VkSwapchainKHR/pImageIndex]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    u32 index = 0xFFFFFFFFu;
+    i32 res = g_state.vk.AcquireNextImageKHR(dev, sw, timeout, sem, fence, &index);
+    if (res == VK_SUCCESS || res == 1000001003 /* VK_SUBOPTIMAL_KHR */) {
+        if (!g_write_u32(pindex, index)) {
+            log_call(name.c_str(), a, lr,
+                     "-> " + res_name(res) + " but could not write pImageIndex=" + fmt_hex(pindex));
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; swapchain=" + fmt_hex(sw) + " timeout=" +
+             std::to_string(timeout) + " semaphore=" + fmt_hex(sem) + " fence=" + fmt_hex(fence) +
+             " imageIndex=" + std::to_string(index) + " [bridge]", 20);
+    return ret_i32(res);
+}
+
+static u64 h_vk_create_descriptor_set_layout(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const u64 pcreate = a[1], palloc = a[2], pset_layout = a[3];
+    if (!dev || !pcreate || !pset_layout) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkDevice/pCreateInfo/pSetLayout]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    GDescriptorSetLayoutCreateInfo gi{};
+    if (!g_read(pcreate, gi)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkDescriptorSetLayoutCreateInfo]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_pnext_dropped("vkCreateDescriptorSetLayout", gi.pNext);
+    log_palloc_ignored("vkCreateDescriptorSetLayout", palloc);
+    std::vector<GDescriptorSetLayoutBinding> gb;
+    if (!read_guest_array(gi.pBindings, gi.bindingCount, gb, 4096)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pBindings/bindingCount=" +
+                 std::to_string(gi.bindingCount) + "]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    std::vector<std::vector<u64>> imm(gb.size());
+    std::vector<VkDescriptorSetLayoutBinding> hb(gb.size());
+    std::string bdesc = "[";
+    for (size_t i = 0; i < gb.size(); ++i) {
+        const GDescriptorSetLayoutBinding& b = gb[i];
+        if (b.pImmutableSamplers && b.descriptorCount > 0) {
+            if (!read_u64_array(b.pImmutableSamplers, b.descriptorCount, imm[i], 256)) {
+                log_call(name.c_str(), a, lr,
+                         "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pImmutableSamplers for binding " +
+                         std::to_string(b.binding) + "]");
+                return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+            }
+        }
+        VkDescriptorSetLayoutBinding h{};
+        h.binding = b.binding;
+        h.descriptorType = b.descriptorType;
+        h.descriptorCount = b.descriptorCount;
+        h.stageFlags = b.stageFlags;
+        h.pImmutableSamplers = imm[i].empty() ? nullptr : imm[i].data();
+        hb[i] = h;
+        if (i) bdesc += ", ";
+        bdesc += "{binding=" + std::to_string(b.binding) + ", type=" + std::to_string(b.descriptorType) +
+                 ", count=" + std::to_string(b.descriptorCount) + ", stages=0x" +
+                 fmt_hex(b.stageFlags).substr(2) + "}";
+    }
+    bdesc += "]";
+    VkDescriptorSetLayoutCreateInfo hi{};
+    hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    hi.pNext = nullptr;
+    hi.flags = gi.flags;
+    hi.bindingCount = static_cast<u32>(hb.size());
+    hi.pBindings = hb.empty() ? nullptr : hb.data();
+    VkDescriptorSetLayout layout = 0;
+    i32 res = g_state.vk.CreateDescriptorSetLayout(dev, &hi, nullptr, &layout);
+    if (res == VK_SUCCESS && layout) {
+        if (!g_write_u64(pset_layout, layout)) {
+            log_call(name.c_str(), a, lr, "-> VK_SUCCESS but could not write pSetLayout");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; VkDescriptorSetLayout=" + fmt_hex(layout) +
+             " bindings=" + bdesc + " [bridge]", 60);
+    return ret_i32(res);
+}
+
+static u64 h_vk_create_pipeline_layout(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const u64 pcreate = a[1], palloc = a[2], playout = a[3];
+    if (!dev || !pcreate || !playout) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkDevice/pCreateInfo/pPipelineLayout]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    GPipelineLayoutCreateInfo gi{};
+    if (!g_read(pcreate, gi)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkPipelineLayoutCreateInfo]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_pnext_dropped("vkCreatePipelineLayout", gi.pNext);
+    log_palloc_ignored("vkCreatePipelineLayout", palloc);
+    std::vector<u64> sets;
+    if (!read_u64_array(gi.pSetLayouts, gi.setLayoutCount, sets, 4096)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pSetLayouts]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    std::vector<VkPushConstantRange> ranges;
+    if (!read_guest_array(gi.pPushConstantRanges, gi.pushConstantRangeCount, ranges, 4096)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pPushConstantRanges]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    VkPipelineLayoutCreateInfo hi{};
+    hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    hi.pNext = nullptr;
+    hi.flags = gi.flags;
+    hi.setLayoutCount = static_cast<u32>(sets.size());
+    hi.pSetLayouts = sets.empty() ? nullptr : sets.data();
+    hi.pushConstantRangeCount = static_cast<u32>(ranges.size());
+    hi.pPushConstantRanges = ranges.empty() ? nullptr : ranges.data();
+    VkPipelineLayout layout = 0;
+    i32 res = g_state.vk.CreatePipelineLayout(dev, &hi, nullptr, &layout);
+    if (res == VK_SUCCESS && layout) {
+        if (!g_write_u64(playout, layout)) {
+            log_call(name.c_str(), a, lr, "-> VK_SUCCESS but could not write pPipelineLayout");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; VkPipelineLayout=" + fmt_hex(layout) + " sets=" +
+             std::to_string(sets.size()) + " pushConstantRanges=" + std::to_string(ranges.size()) +
+             " [bridge]", 60);
+    return ret_i32(res);
+}
+
+static u64 h_vk_create_descriptor_pool(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const u64 pcreate = a[1], palloc = a[2], ppool = a[3];
+    if (!dev || !pcreate || !ppool) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkDevice/pCreateInfo/pDescriptorPool]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    GDescriptorPoolCreateInfo gi{};
+    if (!g_read(pcreate, gi)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkDescriptorPoolCreateInfo]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_pnext_dropped("vkCreateDescriptorPool", gi.pNext);
+    log_palloc_ignored("vkCreateDescriptorPool", palloc);
+    std::vector<VkDescriptorPoolSize> sizes;
+    if (!read_guest_array(gi.pPoolSizes, gi.poolSizeCount, sizes, 4096)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pPoolSizes]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    VkDescriptorPoolCreateInfo hi{};
+    hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    hi.pNext = nullptr;
+    hi.flags = gi.flags;
+    hi.maxSets = gi.maxSets;
+    hi.poolSizeCount = static_cast<u32>(sizes.size());
+    hi.pPoolSizes = sizes.empty() ? nullptr : sizes.data();
+    VkDescriptorPool pool = 0;
+    i32 res = g_state.vk.CreateDescriptorPool(dev, &hi, nullptr, &pool);
+    if (res == VK_SUCCESS && pool) {
+        if (!g_write_u64(ppool, pool)) {
+            log_call(name.c_str(), a, lr, "-> VK_SUCCESS but could not write pDescriptorPool");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; VkDescriptorPool=" + fmt_hex(pool) + " maxSets=" +
+             std::to_string(gi.maxSets) + " poolSizes=" + std::to_string(sizes.size()) +
+             " flags=0x" + fmt_hex(gi.flags).substr(2) + " [bridge]", 60);
+    return ret_i32(res);
+}
+
+static u64 h_vk_allocate_descriptor_sets(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const u64 palloc_info = a[1], psets = a[2];
+    if (!dev || !palloc_info || !psets) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkDevice/pAllocateInfo/pDescriptorSets]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    GDescriptorSetAllocateInfo gi{};
+    if (!g_read(palloc_info, gi)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkDescriptorSetAllocateInfo]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_pnext_dropped("vkAllocateDescriptorSets", gi.pNext);
+    if (gi.descriptorSetCount == 0 || gi.descriptorSetCount > 4096) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [invalid descriptorSetCount=" +
+                 std::to_string(gi.descriptorSetCount) + "]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    std::vector<u64> layouts;
+    if (!read_u64_array(gi.pSetLayouts, gi.descriptorSetCount, layouts, 4096)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pSetLayouts]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    VkDescriptorSetAllocateInfo hi{};
+    hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    hi.pNext = nullptr;
+    hi.descriptorPool = gi.descriptorPool;
+    hi.descriptorSetCount = static_cast<u32>(layouts.size());
+    hi.pSetLayouts = layouts.data();
+    std::vector<u64> out(layouts.size(), 0);
+    i32 res = g_state.vk.AllocateDescriptorSets(dev, &hi, out.data());
+    if (res == VK_SUCCESS) {
+        if (!g_write_bytes(psets, out.data(), out.size() * sizeof(u64))) {
+            log_call(name.c_str(), a, lr,
+                     "-> VK_SUCCESS but could not write pDescriptorSets=" + fmt_hex(psets));
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; pool=" + fmt_hex(hi.descriptorPool) + " sets=" +
+             std::to_string(out.size()) + " first=" + fmt_hex(out.empty() ? 0 : out[0]) +
+             " [bridge]", 60);
+    return ret_i32(res);
+}
+
+struct WriteHold {
+    std::vector<VkDescriptorImageInfo> imgs;
+    std::vector<VkDescriptorBufferInfo> bufs;
+    std::vector<u64> views;
+    VkWriteDescriptorSet h{};
+};
+
+static u64 h_vk_update_descriptor_sets(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const u32 write_count = static_cast<u32>(a[1]);
+    const u64 pwrite = a[2];
+    const u32 copy_count = static_cast<u32>(a[3]);
+    const u64 pcopy = a[4];
+    if (!dev || !known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> void [unknown VkDevice handle; host call skipped]");
+        return 0;
+    }
+    if (write_count > 4096 || copy_count > 4096) {
+        log_call(name.c_str(), a, lr, "-> void [write/copy count too large; host call skipped]");
+        return 0;
+    }
+    std::vector<GWriteDescriptorSet> gw;
+    if (!read_guest_array(pwrite, write_count, gw, 4096)) {
+        log_call(name.c_str(), a, lr, "-> void [unreadable pDescriptorWrites; host call skipped]");
+        return 0;
+    }
+    std::vector<WriteHold> holds(gw.size());
+    std::string desc = "[";
+    for (size_t i = 0; i < gw.size(); ++i) {
+        const GWriteDescriptorSet& g = gw[i];
+        WriteHold& h = holds[i];
+        const u32 dt = g.descriptorType;
+        if (dt == 0 || dt == 1 || dt == 2 || dt == 3 || dt == 10) {
+            if (!read_guest_array(g.pImageInfo, g.descriptorCount, h.imgs, 4096)) {
+                log_call(name.c_str(), a, lr,
+                         "-> void [unreadable pImageInfo for write " + std::to_string(i) +
+                         "; host call skipped]");
+                return 0;
+            }
+        } else if (dt == 4 || dt == 5) {
+            if (!read_u64_array(g.pTexelBufferView, g.descriptorCount, h.views, 4096)) {
+                log_call(name.c_str(), a, lr,
+                         "-> void [unreadable pTexelBufferView for write " + std::to_string(i) +
+                         "; host call skipped]");
+                return 0;
+            }
+        } else if (dt == 6 || dt == 7 || dt == 8 || dt == 9) {
+            if (!read_guest_array(g.pBufferInfo, g.descriptorCount, h.bufs, 4096)) {
+                log_call(name.c_str(), a, lr,
+                         "-> void [unreadable pBufferInfo for write " + std::to_string(i) +
+                         "; host call skipped]");
+                return 0;
+            }
+        }
+        h.h.sType = g.sType ? g.sType : VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        h.h.pNext = nullptr;
+        h.h.dstSet = g.dstSet;
+        h.h.dstBinding = g.dstBinding;
+        h.h.dstArrayElement = g.dstArrayElement;
+        h.h.descriptorCount = g.descriptorCount;
+        h.h.descriptorType = dt;
+        h.h.pImageInfo = h.imgs.empty() ? nullptr : h.imgs.data();
+        h.h.pBufferInfo = h.bufs.empty() ? nullptr : h.bufs.data();
+        h.h.pTexelBufferView = h.views.empty() ? nullptr : h.views.data();
+        if (i) desc += ", ";
+        desc += "{set=" + fmt_hex(g.dstSet) + ", binding=" + std::to_string(g.dstBinding) +
+                ", arrayElem=" + std::to_string(g.dstArrayElement) + ", count=" +
+                std::to_string(g.descriptorCount) + ", type=" + std::to_string(dt) + "}";
+    }
+    desc += "]";
+    std::vector<GCopyDescriptorSet> gc;
+    if (!read_guest_array(pcopy, copy_count, gc, 4096)) {
+        log_call(name.c_str(), a, lr, "-> void [unreadable pDescriptorCopies; host call skipped]");
+        return 0;
+    }
+    std::vector<VkCopyDescriptorSet> copies(gc.size());
+    for (size_t i = 0; i < gc.size(); ++i) {
+        const GCopyDescriptorSet& g = gc[i];
+        VkCopyDescriptorSet& h = copies[i];
+        h.sType = g.sType ? g.sType : VK_STRUCTURE_TYPE_COPY_DESCRIPTOR_SET;
+        h.pNext = nullptr;
+        h.srcSet = g.srcSet;
+        h.srcBinding = g.srcBinding;
+        h.srcArrayElement = g.srcArrayElement;
+        h.dstSet = g.dstSet;
+        h.dstBinding = g.dstBinding;
+        h.dstArrayElement = g.dstArrayElement;
+        h.descriptorCount = g.descriptorCount;
+    }
+    std::vector<VkWriteDescriptorSet> hw(holds.size());
+    for (size_t i = 0; i < holds.size(); ++i) hw[i] = holds[i].h;
+    g_state.vk.UpdateDescriptorSets(dev, static_cast<u32>(hw.size()), hw.empty() ? nullptr : hw.data(),
+                                    static_cast<u32>(copies.size()),
+                                    copies.empty() ? nullptr : copies.data());
+    log_call(name.c_str(), a, lr,
+             "-> void; writes=" + std::to_string(hw.size()) + " " + desc + " copies=" +
+             std::to_string(copies.size()) + " [bridge]", 80);
+    return 0;
+}
+
+static u64 h_vk_create_pipeline_cache(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const u64 pcreate = a[1], palloc = a[2], pcache = a[3];
+    if (!dev || !pcreate || !pcache) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkDevice/pCreateInfo/pPipelineCache]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    GPipelineCacheCreateInfo gi{};
+    if (!g_read(pcreate, gi)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkPipelineCacheCreateInfo]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_pnext_dropped("vkCreatePipelineCache", gi.pNext);
+    log_palloc_ignored("vkCreatePipelineCache", palloc);
+    std::vector<u8> initial;
+    if (gi.initialDataSize && gi.pInitialData) {
+        if (!read_bytes_vec(gi.pInitialData, gi.initialDataSize, initial, 64ull << 20)) {
+            log_call(name.c_str(), a, lr,
+                     "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pipeline cache initial data]");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    VkPipelineCacheCreateInfo hi{};
+    hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
+    hi.pNext = nullptr;
+    hi.flags = gi.flags;
+    hi.initialDataSize = initial.size();
+    hi.pInitialData = initial.empty() ? nullptr : initial.data();
+    VkPipelineCache cache = 0;
+    i32 res = g_state.vk.CreatePipelineCache(dev, &hi, nullptr, &cache);
+    if (res == VK_SUCCESS && cache) {
+        if (!g_write_u64(pcache, cache)) {
+            log_call(name.c_str(), a, lr, "-> VK_SUCCESS but could not write pPipelineCache");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; VkPipelineCache=" + fmt_hex(cache) +
+             " initialDataSize=" + std::to_string(initial.size()) + " [bridge]", 40);
+    return ret_i32(res);
+}
+
+static u64 h_vk_get_pipeline_cache_data(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const VkPipelineCache cache = a[1];
+    const u64 psize = a[2], pdata = a[3];
+    if (!dev || !known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!psize) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL pDataSize]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    u64 cap = 0;
+    if (!g_read_u64(psize, cap)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pDataSize]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (cap > (64ull << 20)) cap = 64ull << 20;
+    std::vector<u8> buf;
+    if (pdata && cap) buf.resize(static_cast<size_t>(cap));
+    usz size = static_cast<usz>(buf.size());
+    i32 res = g_state.vk.GetPipelineCacheData(dev, cache, &size, pdata ? buf.data() : nullptr);
+    if (res == VK_SUCCESS || res == VK_INCOMPLETE) {
+        if (pdata && size > buf.size()) size = buf.size();
+        if (pdata && size > 0) g_write_bytes(pdata, buf.data(), static_cast<size_t>(size));
+        g_write_u64(psize, size);
+    }
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; cache=" + fmt_hex(cache) + " dataSize=" +
+             std::to_string(size) + (pdata ? " (copied to guest)" : " (size query only)") +
+             " [bridge]", 20);
+    return ret_i32(res);
+}
+
+struct SubpassHold {
+    std::vector<VkAttachmentReference> inputs, colors, resolves;
+    VkAttachmentReference depth{};
+    bool has_depth = false;
+    std::vector<u32> preserves;
+    VkSubpassDescription h{};
+};
+
+static u64 h_vk_create_render_pass(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const u64 pcreate = a[1], palloc = a[2], prender_pass = a[3];
+    if (!dev || !pcreate || !prender_pass) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkDevice/pCreateInfo/pRenderPass]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    GRenderPassCreateInfo gi{};
+    if (!g_read(pcreate, gi)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkRenderPassCreateInfo]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_pnext_dropped("vkCreateRenderPass", gi.pNext);
+    log_palloc_ignored("vkCreateRenderPass", palloc);
+    std::vector<VkAttachmentDescription> attachments;
+    if (!read_guest_array(gi.pAttachments, gi.attachmentCount, attachments, 256)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pAttachments]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    std::vector<GSubpassDescription> gsubs;
+    if (!read_guest_array(gi.pSubpasses, gi.subpassCount, gsubs, 64)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pSubpasses]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    std::vector<VkSubpassDependency> deps;
+    if (!read_guest_array(gi.pDependencies, gi.dependencyCount, deps, 256)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pDependencies]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    std::vector<SubpassHold> holds(gsubs.size());
+    std::vector<VkSubpassDescription> hsubs(gsubs.size());
+    for (size_t i = 0; i < gsubs.size(); ++i) {
+        const GSubpassDescription& g = gsubs[i];
+        SubpassHold& h = holds[i];
+        if (!read_guest_array(g.pInputAttachments, g.inputAttachmentCount, h.inputs, 256) ||
+            !read_guest_array(g.pColorAttachments, g.colorAttachmentCount, h.colors, 256)) {
+            log_call(name.c_str(), a, lr,
+                     "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable attachment references in subpass " +
+                     std::to_string(i) + "]");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+        if (g.pResolveAttachments &&
+            !read_guest_array(g.pResolveAttachments, g.colorAttachmentCount, h.resolves, 256)) {
+            log_call(name.c_str(), a, lr,
+                     "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable resolve attachment references in subpass " +
+                     std::to_string(i) + "]");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+        if (g.pDepthStencilAttachment) {
+            if (!g_read(g.pDepthStencilAttachment, h.depth)) {
+                log_call(name.c_str(), a, lr,
+                         "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable depth attachment ref in subpass " +
+                         std::to_string(i) + "]");
+                return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+            }
+            h.has_depth = true;
+        }
+        if (!read_u32_array(g.pPreserveAttachments, g.preserveAttachmentCount, h.preserves, 256)) {
+            log_call(name.c_str(), a, lr,
+                     "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable preserve attachments in subpass " +
+                     std::to_string(i) + "]");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+        h.h.flags = g.flags;
+        h.h.pipelineBindPoint = g.pipelineBindPoint;
+        h.h.inputAttachmentCount = static_cast<u32>(h.inputs.size());
+        h.h.pInputAttachments = h.inputs.empty() ? nullptr : h.inputs.data();
+        h.h.colorAttachmentCount = static_cast<u32>(h.colors.size());
+        h.h.pColorAttachments = h.colors.empty() ? nullptr : h.colors.data();
+        h.h.pResolveAttachments = h.resolves.empty() ? nullptr : h.resolves.data();
+        h.h.pDepthStencilAttachment = h.has_depth ? &h.depth : nullptr;
+        h.h.preserveAttachmentCount = static_cast<u32>(h.preserves.size());
+        h.h.pPreserveAttachments = h.preserves.empty() ? nullptr : h.preserves.data();
+        hsubs[i] = h.h;
+    }
+    VkRenderPassCreateInfo hi{};
+    hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+    hi.pNext = nullptr;
+    hi.flags = gi.flags;
+    hi.attachmentCount = static_cast<u32>(attachments.size());
+    hi.pAttachments = attachments.empty() ? nullptr : attachments.data();
+    hi.subpassCount = static_cast<u32>(hsubs.size());
+    hi.pSubpasses = hsubs.empty() ? nullptr : hsubs.data();
+    hi.dependencyCount = static_cast<u32>(deps.size());
+    hi.pDependencies = deps.empty() ? nullptr : deps.data();
+    VkRenderPass rp = 0;
+    i32 res = g_state.vk.CreateRenderPass(dev, &hi, nullptr, &rp);
+    if (res == VK_SUCCESS && rp) {
+        if (!g_write_u64(prender_pass, rp)) {
+            log_call(name.c_str(), a, lr, "-> VK_SUCCESS but could not write pRenderPass");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; VkRenderPass=" + fmt_hex(rp) + " attachments=" +
+             std::to_string(attachments.size()) + " subpasses=" + std::to_string(hsubs.size()) +
+             " dependencies=" + std::to_string(deps.size()) + " [bridge]", 40);
+    return ret_i32(res);
+}
+
+static u64 h_vk_create_framebuffer(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const u64 pcreate = a[1], palloc = a[2], pfb = a[3];
+    if (!dev || !pcreate || !pfb) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkDevice/pCreateInfo/pFramebuffer]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    GFramebufferCreateInfo gi{};
+    if (!g_read(pcreate, gi)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkFramebufferCreateInfo]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_pnext_dropped("vkCreateFramebuffer", gi.pNext);
+    log_palloc_ignored("vkCreateFramebuffer", palloc);
+    std::vector<u64> atts;
+    if (!read_u64_array(gi.pAttachments, gi.attachmentCount, atts, 64)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pAttachments]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    VkFramebufferCreateInfo hi{};
+    hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+    hi.pNext = nullptr;
+    hi.flags = gi.flags;
+    hi.renderPass = gi.renderPass;
+    hi.attachmentCount = static_cast<u32>(atts.size());
+    hi.pAttachments = atts.empty() ? nullptr : atts.data();
+    hi.width = gi.width;
+    hi.height = gi.height;
+    hi.layers = gi.layers;
+    VkFramebuffer fb = 0;
+    i32 res = g_state.vk.CreateFramebuffer(dev, &hi, nullptr, &fb);
+    if (res == VK_SUCCESS && fb) {
+        if (!g_write_u64(pfb, fb)) {
+            log_call(name.c_str(), a, lr, "-> VK_SUCCESS but could not write pFramebuffer");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; VkFramebuffer=" + fmt_hex(fb) + " renderPass=" +
+             fmt_hex(hi.renderPass) + " attachments=" + std::to_string(atts.size()) + " size=" +
+             std::to_string(hi.width) + "x" + std::to_string(hi.height) + "x" +
+             std::to_string(hi.layers) + " [bridge]", 40);
+    return ret_i32(res);
+}
+
+static i32 host_create_image_guarded(VkDevice dev, const VkImageCreateInfo* ci, VkImage* out,
+                                     u32* exc_code) {
+    *exc_code = 0;
+    __try {
+        return g_state.vk.CreateImage(dev, ci, nullptr, out);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        *exc_code = static_cast<u32>(GetExceptionCode());
+        return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    }
+}
+
+static u64 h_vk_create_image(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const u64 pcreate = a[1], palloc = a[2], pimage = a[3];
+    if (!dev || !pcreate || !pimage) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkDevice/pCreateInfo/pImage]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    GImageCreateInfo gi{};
+    if (!g_read(pcreate, gi)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkImageCreateInfo]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_pnext_dropped("vkCreateImage", gi.pNext);
+    log_palloc_ignored("vkCreateImage", palloc);
+    std::vector<u32> qf;
+    if (!read_u32_array(gi.pQueueFamilyIndices, gi.queueFamilyIndexCount, qf, 64)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pQueueFamilyIndices]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    VkImageCreateInfo hi{};
+    hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    hi.pNext = nullptr;
+    hi.flags = gi.flags;
+    hi.imageType = gi.imageType;
+    hi.format = gi.format;
+    hi.extent = gi.extent;
+    hi.mipLevels = gi.mipLevels;
+    hi.arrayLayers = gi.arrayLayers;
+    hi.samples = gi.samples;
+    hi.tiling = gi.tiling;
+    hi.usage = gi.usage;
+    hi.sharingMode = gi.sharingMode;
+    hi.queueFamilyIndexCount = static_cast<u32>(qf.size());
+    hi.pQueueFamilyIndices = qf.empty() ? nullptr : qf.data();
+    hi.initialLayout = gi.initialLayout;
+    VkImage img = 0;
+    u32 exc_code = 0;
+    i32 res = host_create_image_guarded(dev, &hi, &img, &exc_code);
+    if (res == VK_SUCCESS && img) {
+        if (!g_write_u64(pimage, img)) {
+            log_call(name.c_str(), a, lr, "-> VK_SUCCESS but could not write pImage");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    const std::string tail =
+        "-> " + res_name(res) + "; VkImage=" + fmt_hex(img) + " type=" +
+        std::to_string(hi.imageType) + " format=" + fmt_format(hi.format) + " extent=" +
+        std::to_string(hi.extent.width) + "x" + std::to_string(hi.extent.height) + "x" +
+        std::to_string(hi.extent.depth) + " mips=" + std::to_string(hi.mipLevels) +
+        " layers=" + std::to_string(hi.arrayLayers) + " samples=" + std::to_string(hi.samples) +
+        " tiling=" + std::to_string(hi.tiling) + " usage=0x" + fmt_hex(hi.usage).substr(2) +
+        (exc_code ? " [host exception 0x" + fmt_hex(exc_code).substr(2) + "]" : "") +
+        " [bridge]";
+    if (exc_code || res != VK_SUCCESS) log_call(name.c_str(), a, lr, tail);
+    else log_call(name.c_str(), a, lr, tail, 120);
+    return ret_i32(res);
+}
+
+static u64 h_vk_create_image_view(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const u64 pcreate = a[1], palloc = a[2], pview = a[3];
+    if (!dev || !pcreate || !pview) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkDevice/pCreateInfo/pImageView]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    GImageViewCreateInfo gi{};
+    if (!g_read(pcreate, gi)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkImageViewCreateInfo]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_pnext_dropped("vkCreateImageView", gi.pNext);
+    log_palloc_ignored("vkCreateImageView", palloc);
+    VkImageViewCreateInfo hi{};
+    hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    hi.pNext = nullptr;
+    hi.flags = gi.flags;
+    hi.image = gi.image;
+    hi.viewType = gi.viewType;
+    hi.format = gi.format;
+    hi.components.r = gi.componentR;
+    hi.components.g = gi.componentG;
+    hi.components.b = gi.componentB;
+    hi.components.a = gi.componentA;
+    hi.subresourceRange.aspectMask = gi.aspectMask;
+    hi.subresourceRange.baseMipLevel = gi.baseMipLevel;
+    hi.subresourceRange.levelCount = gi.levelCount;
+    hi.subresourceRange.baseArrayLayer = gi.baseArrayLayer;
+    hi.subresourceRange.layerCount = gi.layerCount;
+    VkImageView view = 0;
+    i32 res = g_state.vk.CreateImageView(dev, &hi, nullptr, &view);
+    if (res == VK_SUCCESS && view) {
+        if (!g_write_u64(pview, view)) {
+            log_call(name.c_str(), a, lr, "-> VK_SUCCESS but could not write pImageView");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; VkImageView=" + fmt_hex(view) + " image=" +
+             fmt_hex(hi.image) + " type=" + std::to_string(hi.viewType) + " format=" +
+             fmt_format(hi.format) + " range={aspect=0x" + fmt_hex(hi.subresourceRange.aspectMask).substr(2) +
+             ", baseMip=" + std::to_string(hi.subresourceRange.baseMipLevel) +
+             ", levels=" + std::to_string(hi.subresourceRange.levelCount) +
+             ", baseLayer=" + std::to_string(hi.subresourceRange.baseArrayLayer) +
+             ", layers=" + std::to_string(hi.subresourceRange.layerCount) + "} [bridge]", 80);
+    return ret_i32(res);
+}
+
+static u64 h_vk_create_sampler(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const u64 pcreate = a[1], palloc = a[2], psampler = a[3];
+    if (!dev || !pcreate || !psampler) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkDevice/pCreateInfo/pSampler]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    VkSamplerCreateInfo gi{};
+    if (!g_read(pcreate, gi)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkSamplerCreateInfo]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_pnext_dropped("vkCreateSampler", reinterpret_cast<u64>(gi.pNext));
+    log_palloc_ignored("vkCreateSampler", palloc);
+    VkSamplerCreateInfo hi = gi;
+    hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
+    hi.pNext = nullptr;
+    VkSampler sampler = 0;
+    i32 res = g_state.vk.CreateSampler(dev, &hi, nullptr, &sampler);
+    if (res == VK_SUCCESS && sampler) {
+        if (!g_write_u64(psampler, sampler)) {
+            log_call(name.c_str(), a, lr, "-> VK_SUCCESS but could not write pSampler");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; VkSampler=" + fmt_hex(sampler) + " filters=" +
+             std::to_string(hi.magFilter) + "/" + std::to_string(hi.minFilter) + "/" +
+             std::to_string(hi.mipmapMode) + " address=" + std::to_string(hi.addressModeU) + "/" +
+             std::to_string(hi.addressModeV) + "/" + std::to_string(hi.addressModeW) +
+             " aniso=" + std::to_string(hi.anisotropyEnable) + " maxLod=" +
+             std::to_string(hi.maxLod) + " [bridge]", 80);
+    return ret_i32(res);
+}
+
+static u64 h_vk_create_buffer(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const u64 pcreate = a[1], palloc = a[2], pbuffer = a[3];
+    if (!dev || !pcreate || !pbuffer) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkDevice/pCreateInfo/pBuffer]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    GBufferCreateInfo gi{};
+    if (!g_read(pcreate, gi)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkBufferCreateInfo]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_pnext_dropped("vkCreateBuffer", gi.pNext);
+    log_palloc_ignored("vkCreateBuffer", palloc);
+    std::vector<u32> qf;
+    if (!read_u32_array(gi.pQueueFamilyIndices, gi.queueFamilyIndexCount, qf, 64)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pQueueFamilyIndices]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    VkBufferCreateInfo hi{};
+    hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    hi.pNext = nullptr;
+    hi.flags = gi.flags;
+    hi.size = gi.size;
+    hi.usage = gi.usage;
+    hi.sharingMode = gi.sharingMode;
+    hi.queueFamilyIndexCount = static_cast<u32>(qf.size());
+    hi.pQueueFamilyIndices = qf.empty() ? nullptr : qf.data();
+    VkBuffer buf = 0;
+    i32 res = g_state.vk.CreateBuffer(dev, &hi, nullptr, &buf);
+    if (res == VK_SUCCESS && buf) {
+        if (!g_write_u64(pbuffer, buf)) {
+            log_call(name.c_str(), a, lr, "-> VK_SUCCESS but could not write pBuffer");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; VkBuffer=" + fmt_hex(buf) + " size=" +
+             std::to_string(hi.size) + " usage=0x" + fmt_hex(hi.usage).substr(2) +
+             " sharingMode=" + std::to_string(hi.sharingMode) + " flags=0x" +
+             fmt_hex(hi.flags).substr(2) + " [bridge]", 120);
+    return ret_i32(res);
+}
+
+static u64 h_vk_get_buffer_memory_requirements(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const VkBuffer buf = a[1];
+    const u64 preq = a[2];
+    if (!dev || !known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> void [unknown VkDevice handle; host call skipped]");
+        return 0;
+    }
+    if (!preq) {
+        log_call(name.c_str(), a, lr, "-> void [NULL pMemoryRequirements; host call skipped]");
+        return 0;
+    }
+    VkMemoryRequirements req{};
+    g_state.vk.GetBufferMemoryRequirements(dev, buf, &req);
+    if (!g_write_bytes(preq, &req, sizeof(req))) {
+        log_call(name.c_str(), a, lr, "-> void [unwritable pMemoryRequirements]");
+        return 0;
+    }
+    log_call(name.c_str(), a, lr,
+             "-> void; buffer=" + fmt_hex(buf) + " requirements: size=" +
+             std::to_string(req.size) + " alignment=" + std::to_string(req.alignment) +
+             " memoryTypeBits=0x" + fmt_hex(req.memoryTypeBits).substr(2) + " [bridge]", 80);
+    return 0;
+}
+
+static u64 h_vk_get_image_memory_requirements(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const VkImage img = a[1];
+    const u64 preq = a[2];
+    if (!dev || !known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> void [unknown VkDevice handle; host call skipped]");
+        return 0;
+    }
+    if (!preq) {
+        log_call(name.c_str(), a, lr, "-> void [NULL pMemoryRequirements; host call skipped]");
+        return 0;
+    }
+    VkMemoryRequirements req{};
+    g_state.vk.GetImageMemoryRequirements(dev, img, &req);
+    if (!g_write_bytes(preq, &req, sizeof(req))) {
+        log_call(name.c_str(), a, lr, "-> void [unwritable pMemoryRequirements]");
+        return 0;
+    }
+    log_call(name.c_str(), a, lr,
+             "-> void; image=" + fmt_hex(img) + " requirements: size=" +
+             std::to_string(req.size) + " alignment=" + std::to_string(req.alignment) +
+             " memoryTypeBits=0x" + fmt_hex(req.memoryTypeBits).substr(2) + " [bridge]", 80);
+    return 0;
+}
+
+static u64 h_vk_bind_buffer_memory(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const VkBuffer buf = a[1];
+    const VkDeviceMemory mem = a[2];
+    const u64 offset = a[3];
+    if (!dev || !known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    i32 res = g_state.vk.BindBufferMemory(dev, buf, mem, offset);
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; buffer=" + fmt_hex(buf) + " memory=" + fmt_hex(mem) +
+             " offset=" + std::to_string(offset) + " [bridge]", 80);
+    return ret_i32(res);
+}
+
+static u64 h_vk_bind_image_memory(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const VkImage img = a[1];
+    const VkDeviceMemory mem = a[2];
+    const u64 offset = a[3];
+    if (!dev || !known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    i32 res = g_state.vk.BindImageMemory(dev, img, mem, offset);
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; image=" + fmt_hex(img) + " memory=" + fmt_hex(mem) +
+             " offset=" + std::to_string(offset) + " [bridge]", 80);
+    return ret_i32(res);
+}
+
+static u64 h_vk_destroy_buffer(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const VkBuffer buf = a[1];
+    const u64 palloc = a[2];
+    log_palloc_ignored("vkDestroyBuffer", palloc);
+    if (!dev || !buf) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkDevice/VkBuffer; host call skipped]");
+        return 0;
+    }
+    g_state.vk.DestroyBuffer(dev, buf, nullptr);
+    log_call(name.c_str(), a, lr, "-> void; destroyed VkBuffer=" + fmt_hex(buf) + " [bridge]", 60);
+    return 0;
+}
+
+static u64 h_vk_destroy_image(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const VkImage img = a[1];
+    const u64 palloc = a[2];
+    log_palloc_ignored("vkDestroyImage", palloc);
+    if (!dev || !img) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkDevice/VkImage; host call skipped]");
+        return 0;
+    }
+    g_state.vk.DestroyImage(dev, img, nullptr);
+    log_call(name.c_str(), a, lr, "-> void; destroyed VkImage=" + fmt_hex(img) + " [bridge]", 60);
+    return 0;
+}
+
+static u64 h_vk_destroy_image_view(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const VkImageView view = a[1];
+    const u64 palloc = a[2];
+    log_palloc_ignored("vkDestroyImageView", palloc);
+    if (!dev || !view) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkDevice/VkImageView; host call skipped]");
+        return 0;
+    }
+    g_state.vk.DestroyImageView(dev, view, nullptr);
+    log_call(name.c_str(), a, lr, "-> void; destroyed VkImageView=" + fmt_hex(view) + " [bridge]", 60);
+    return 0;
+}
+
+static u64 h_vk_destroy_framebuffer(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const VkFramebuffer fb = a[1];
+    const u64 palloc = a[2];
+    log_palloc_ignored("vkDestroyFramebuffer", palloc);
+    if (!dev || !fb) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkDevice/VkFramebuffer; host call skipped]");
+        return 0;
+    }
+    g_state.vk.DestroyFramebuffer(dev, fb, nullptr);
+    log_call(name.c_str(), a, lr, "-> void; destroyed VkFramebuffer=" + fmt_hex(fb) + " [bridge]", 60);
+    return 0;
+}
+
+static u64 h_vk_destroy_render_pass(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const VkRenderPass rp = a[1];
+    const u64 palloc = a[2];
+    log_palloc_ignored("vkDestroyRenderPass", palloc);
+    if (!dev || !rp) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkDevice/VkRenderPass; host call skipped]");
+        return 0;
+    }
+    g_state.vk.DestroyRenderPass(dev, rp, nullptr);
+    log_call(name.c_str(), a, lr, "-> void; destroyed VkRenderPass=" + fmt_hex(rp) + " [bridge]", 60);
+    return 0;
+}
+
+static u64 h_vk_destroy_sampler(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const VkSampler sampler = a[1];
+    const u64 palloc = a[2];
+    log_palloc_ignored("vkDestroySampler", palloc);
+    if (!dev || !sampler) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkDevice/VkSampler; host call skipped]");
+        return 0;
+    }
+    g_state.vk.DestroySampler(dev, sampler, nullptr);
+    log_call(name.c_str(), a, lr, "-> void; destroyed VkSampler=" + fmt_hex(sampler) + " [bridge]", 60);
+    return 0;
+}
+
+static u64 h_vk_create_query_pool(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const u64 pcreate = a[1], palloc = a[2], ppool = a[3];
+    if (!dev || !pcreate || !ppool) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkDevice/pCreateInfo/pQueryPool]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    VkQueryPoolCreateInfo gi{};
+    if (!g_read(pcreate, gi)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable VkQueryPoolCreateInfo]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_pnext_dropped("vkCreateQueryPool", reinterpret_cast<u64>(gi.pNext));
+    log_palloc_ignored("vkCreateQueryPool", palloc);
+    VkQueryPoolCreateInfo hi = gi;
+    hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
+    hi.pNext = nullptr;
+    VkQueryPool pool = 0;
+    i32 res = g_state.vk.CreateQueryPool(dev, &hi, nullptr, &pool);
+    if (res == VK_SUCCESS && pool) {
+        if (!g_write_u64(ppool, pool)) {
+            log_call(name.c_str(), a, lr, "-> VK_SUCCESS but could not write pQueryPool");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; VkQueryPool=" + fmt_hex(pool) + " type=" +
+             std::to_string(hi.queryType) + " count=" + std::to_string(hi.queryCount) +
+             " pipelineStatistics=0x" + fmt_hex(hi.pipelineStatistics).substr(2) + " [bridge]", 40);
+    return ret_i32(res);
+}
+
+static u64 h_vk_get_query_pool_results(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const VkQueryPool pool = a[1];
+    const u32 first = static_cast<u32>(a[2]);
+    const u32 count = static_cast<u32>(a[3]);
+    const u64 data_size = a[4];
+    const u64 pdata = a[5];
+    const u64 stride = static_cast<u64>(a[6]);
+    const u32 flags = static_cast<u32>(a[7]);
+    if (!dev || !known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (data_size > (16ull << 20)) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [dataSize too large: " +
+                 std::to_string(data_size) + "]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    std::vector<u8> buf;
+    if (pdata && data_size) buf.resize(static_cast<size_t>(data_size));
+    if (pdata && data_size && !g_read_bytes(pdata, buf.data(), buf.size())) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pData]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    i32 res = g_state.vk.GetQueryPoolResults(dev, pool, first, count, static_cast<usz>(data_size),
+                                             pdata ? buf.data() : nullptr, stride, flags);
+    if (pdata && data_size && (res == VK_SUCCESS || res == VK_NOT_READY)) {
+        if (!g_write_bytes(pdata, buf.data(), buf.size())) {
+            log_call(name.c_str(), a, lr,
+                     "-> " + res_name(res) + " but could not write pData=" + fmt_hex(pdata));
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; pool=" + fmt_hex(pool) + " first=" +
+             std::to_string(first) + " count=" + std::to_string(count) + " dataSize=" +
+             std::to_string(data_size) + " stride=" + std::to_string(stride) + " flags=0x" +
+             fmt_hex(flags).substr(2) + " [bridge]", 30);
+    return ret_i32(res);
+}
+
+static u64 h_vk_cmd_begin_render_pass(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const u64 pbegin = a[1];
+    const u32 contents = static_cast<u32>(a[2]);
+    if (!cmd || !pbegin) {
+        log_call(name.c_str(), a, lr,
+                 "-> void [NULL VkCommandBuffer/pRenderPassBeginInfo; host call skipped]");
+        return 0;
+    }
+    GRenderPassBeginInfo gi{};
+    if (!g_read(pbegin, gi)) {
+        log_call(name.c_str(), a, lr,
+                 "-> void [unreadable VkRenderPassBeginInfo; host call skipped]");
+        return 0;
+    }
+    log_pnext_dropped("vkCmdBeginRenderPass", gi.pNext);
+    std::vector<u8> clears;
+    if (gi.clearValueCount > 0) {
+        if (gi.clearValueCount > 256 ||
+            !read_bytes_vec(gi.pClearValues, static_cast<u64>(gi.clearValueCount) * 16, clears, 4096)) {
+            log_call(name.c_str(), a, lr,
+                     "-> void [unreadable pClearValues/count=" +
+                     std::to_string(gi.clearValueCount) + "; host call skipped]");
+            return 0;
+        }
+    }
+    VkRenderPassBeginInfo hi{};
+    hi.sType = gi.sType ? gi.sType : VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    hi.pNext = nullptr;
+    hi.renderPass = gi.renderPass;
+    hi.framebuffer = gi.framebuffer;
+    hi.renderArea = gi.renderArea;
+    hi.clearValueCount = static_cast<u32>(clears.size() / 16);
+    hi.pClearValues = clears.empty() ? nullptr : clears.data();
+    g_state.vk.CmdBeginRenderPass(cmd, &hi, contents);
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " renderPass=" + fmt_hex(hi.renderPass) +
+             " framebuffer=" + fmt_hex(hi.framebuffer) + " area={" +
+             std::to_string(hi.renderArea.offset.x) + "," + std::to_string(hi.renderArea.offset.y) +
+             " " + std::to_string(hi.renderArea.extent.width) + "x" +
+             std::to_string(hi.renderArea.extent.height) + "} clearValues=" +
+             std::to_string(hi.clearValueCount) + " contents=" + std::to_string(contents) +
+             " [bridge]", 40);
+    return 0;
+}
+
+static u64 h_vk_cmd_end_render_pass(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdEndRenderPass(cmd);
+    log_call(name.c_str(), a, lr, "-> void; cmd=" + fmt_hex(cmd) + " [bridge]", 40);
+    return 0;
+}
+
+static u64 h_vk_cmd_next_subpass(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const u32 contents = static_cast<u32>(a[1]);
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdNextSubpass(cmd, contents);
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " contents=" + std::to_string(contents) +
+             " [bridge]", 20);
+    return 0;
+}
+
+static u64 h_vk_cmd_bind_pipeline(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const i32 bind_point = static_cast<i32>(static_cast<u32>(a[1]));
+    const VkPipeline pipeline = a[2];
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdBindPipeline(cmd, bind_point, pipeline);
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " bindPoint=" + std::to_string(bind_point) +
+             " pipeline=" + fmt_hex(pipeline) + " [bridge]", 40);
+    return 0;
+}
+
+static u64 h_vk_cmd_bind_descriptor_sets(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const i32 bind_point = static_cast<i32>(static_cast<u32>(a[1]));
+    const VkPipelineLayout layout = a[2];
+    const u32 first_set = static_cast<u32>(a[3]);
+    const u32 set_count = static_cast<u32>(a[4]);
+    const u64 psets = a[5];
+    const u32 dyn_count = static_cast<u32>(a[6]);
+    const u64 pdyn = a[7];
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    std::vector<u64> sets;
+    std::vector<u32> dyn;
+    if (!read_u64_array(psets, set_count, sets, 256) ||
+        !read_u32_array(pdyn, dyn_count, dyn, 256)) {
+        log_call(name.c_str(), a, lr,
+                 "-> void [unreadable descriptor set/dynamic offset arrays; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdBindDescriptorSets(cmd, bind_point, layout, first_set, set_count,
+                                     sets.empty() ? nullptr : sets.data(), dyn_count,
+                                     dyn.empty() ? nullptr : dyn.data());
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " bindPoint=" + std::to_string(bind_point) +
+             " layout=" + fmt_hex(layout) + " firstSet=" + std::to_string(first_set) +
+             " sets=" + std::to_string(set_count) + " dynamicOffsets=" + std::to_string(dyn_count) +
+             " [bridge]", 40);
+    return 0;
+}
+
+static u64 h_vk_cmd_bind_vertex_buffers(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const u32 first_binding = static_cast<u32>(a[1]);
+    const u32 binding_count = static_cast<u32>(a[2]);
+    const u64 pbuffers = a[3];
+    const u64 poffsets = a[4];
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    std::vector<u64> buffers, offsets;
+    if (!read_u64_array(pbuffers, binding_count, buffers, 64) ||
+        !read_u64_array(poffsets, binding_count, offsets, 64)) {
+        log_call(name.c_str(), a, lr,
+                 "-> void [unreadable pBuffers/pOffsets; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdBindVertexBuffers(cmd, first_binding, binding_count,
+                                    buffers.empty() ? nullptr : buffers.data(),
+                                    offsets.empty() ? nullptr : offsets.data());
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " firstBinding=" + std::to_string(first_binding) +
+             " count=" + std::to_string(binding_count) + " buffers=" +
+             fmt_vec_u64_hex(buffers) + " offsets=" + fmt_vec_u64_hex(offsets) + " [bridge]", 40);
+    return 0;
+}
+
+static u64 h_vk_cmd_bind_index_buffer(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const VkBuffer buf = a[1];
+    const u64 offset = a[2];
+    const i32 index_type = static_cast<i32>(static_cast<u32>(a[3]));
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdBindIndexBuffer(cmd, buf, offset, index_type);
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " buffer=" + fmt_hex(buf) + " offset=" +
+             std::to_string(offset) + " indexType=" + std::to_string(index_type) + " [bridge]", 40);
+    return 0;
+}
+
+static u64 h_vk_cmd_set_viewport(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const u32 first = static_cast<u32>(a[1]);
+    const u32 count = static_cast<u32>(a[2]);
+    const u64 pviewports = a[3];
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    std::vector<VkViewport> vps;
+    if (!read_guest_array(pviewports, count, vps, 64)) {
+        log_call(name.c_str(), a, lr,
+                 "-> void [unreadable pViewports; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdSetViewport(cmd, first, count, vps.empty() ? nullptr : vps.data());
+    std::string vdesc = "";
+    if (!vps.empty()) {
+        char b[160];
+        snprintf(b, sizeof(b), " viewport[0]={x=%g, y=%g, w=%g, h=%g, minDepth=%g, maxDepth=%g}",
+                 static_cast<double>(vps[0].x), static_cast<double>(vps[0].y),
+                 static_cast<double>(vps[0].width), static_cast<double>(vps[0].height),
+                 static_cast<double>(vps[0].minDepth), static_cast<double>(vps[0].maxDepth));
+        vdesc = b;
+    }
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " first=" + std::to_string(first) +
+             " count=" + std::to_string(count) + vdesc + " [bridge]", 30);
+    return 0;
+}
+
+static u64 h_vk_cmd_set_scissor(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const u32 first = static_cast<u32>(a[1]);
+    const u32 count = static_cast<u32>(a[2]);
+    const u64 pscissors = a[3];
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    std::vector<VkRect2D> rects;
+    if (!read_guest_array(pscissors, count, rects, 64)) {
+        log_call(name.c_str(), a, lr,
+                 "-> void [unreadable pScissors; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdSetScissor(cmd, first, count, rects.empty() ? nullptr : rects.data());
+    std::string sdesc = "";
+    if (!rects.empty()) {
+        sdesc = " scissor[0]={" + std::to_string(rects[0].offset.x) + "," +
+                std::to_string(rects[0].offset.y) + " " + std::to_string(rects[0].extent.width) +
+                "x" + std::to_string(rects[0].extent.height) + "}";
+    }
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " first=" + std::to_string(first) +
+             " count=" + std::to_string(count) + sdesc + " [bridge]", 30);
+    return 0;
+}
+
+static u64 h_vk_cmd_push_constants(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const VkPipelineLayout layout = a[1];
+    const u32 stage_flags = static_cast<u32>(a[2]);
+    const u32 offset = static_cast<u32>(a[3]);
+    const u32 size = static_cast<u32>(a[4]);
+    const u64 pvalues = a[5];
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    std::vector<u8> data;
+    if (size > 0 && !read_bytes_vec(pvalues, size, data, 65536)) {
+        log_call(name.c_str(), a, lr,
+                 "-> void [unreadable pValues/size=" + std::to_string(size) +
+                 "; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdPushConstants(cmd, layout, stage_flags, offset, size,
+                                data.empty() ? nullptr : data.data());
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " layout=" + fmt_hex(layout) + " stages=0x" +
+             fmt_hex(stage_flags).substr(2) + " offset=" + std::to_string(offset) +
+             " size=" + std::to_string(size) + " [bridge]", 30);
+    return 0;
+}
+
+static u64 h_vk_cmd_draw(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const u32 vertex_count = static_cast<u32>(a[1]);
+    const u32 instance_count = static_cast<u32>(a[2]);
+    const u32 first_vertex = static_cast<u32>(a[3]);
+    const u32 first_instance = static_cast<u32>(a[4]);
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdDraw(cmd, vertex_count, instance_count, first_vertex, first_instance);
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " vertices=" + std::to_string(vertex_count) +
+             " instances=" + std::to_string(instance_count) + " firstVertex=" +
+             std::to_string(first_vertex) + " firstInstance=" + std::to_string(first_instance) +
+             " [bridge]", 25);
+    return 0;
+}
+
+static u64 h_vk_cmd_draw_indexed(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const u32 index_count = static_cast<u32>(a[1]);
+    const u32 instance_count = static_cast<u32>(a[2]);
+    const u32 first_index = static_cast<u32>(a[3]);
+    const i32 vertex_offset = static_cast<i32>(static_cast<u32>(a[4]));
+    const u32 first_instance = static_cast<u32>(a[5]);
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdDrawIndexed(cmd, index_count, instance_count, first_index, vertex_offset,
+                              first_instance);
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " indices=" + std::to_string(index_count) +
+             " instances=" + std::to_string(instance_count) + " firstIndex=" +
+             std::to_string(first_index) + " vertexOffset=" + std::to_string(vertex_offset) +
+             " firstInstance=" + std::to_string(first_instance) + " [bridge]", 25);
+    return 0;
+}
+
+static u64 h_vk_cmd_draw_indexed_indirect(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const VkBuffer buf = a[1];
+    const u64 offset = a[2];
+    const u32 draw_count = static_cast<u32>(a[3]);
+    const u32 stride = static_cast<u32>(a[4]);
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdDrawIndexedIndirect(cmd, buf, offset, draw_count, stride);
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " buffer=" + fmt_hex(buf) + " offset=" +
+             std::to_string(offset) + " drawCount=" + std::to_string(draw_count) +
+             " stride=" + std::to_string(stride) + " [bridge]", 25);
+    return 0;
+}
+
+static u64 h_vk_cmd_dispatch(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const u32 gx = static_cast<u32>(a[1]);
+    const u32 gy = static_cast<u32>(a[2]);
+    const u32 gz = static_cast<u32>(a[3]);
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdDispatch(cmd, gx, gy, gz);
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " groups=" + std::to_string(gx) + "x" +
+             std::to_string(gy) + "x" + std::to_string(gz) + " [bridge]", 25);
+    return 0;
+}
+
+static u64 h_vk_cmd_pipeline_barrier(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const u32 src_stage = static_cast<u32>(a[1]);
+    const u32 dst_stage = static_cast<u32>(a[2]);
+    const u32 dep_flags = static_cast<u32>(a[3]);
+    const u32 mem_count = static_cast<u32>(a[4]);
+    const u64 pmem = a[5];
+    const u32 buf_count = static_cast<u32>(a[6]);
+    const u64 pbuf = a[7];
+    const u32 img_count = static_cast<u32>(a[8]);
+    const u64 pimg = a[9];
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    std::vector<GMemoryBarrier> gmem;
+    if (!read_guest_array(pmem, mem_count, gmem, 256)) {
+        log_call(name.c_str(), a, lr,
+                 "-> void [unreadable pMemoryBarriers/count=" + std::to_string(mem_count) +
+                 "; host call skipped]");
+        return 0;
+    }
+    std::vector<VkMemoryBarrier> hmem(gmem.size());
+    for (size_t i = 0; i < gmem.size(); ++i) {
+        log_pnext_dropped("vkCmdPipelineBarrier(memory)", gmem[i].pNext, 2);
+        hmem[i].sType = gmem[i].sType ? gmem[i].sType : VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        hmem[i].pNext = nullptr;
+        hmem[i].srcAccessMask = gmem[i].srcAccessMask;
+        hmem[i].dstAccessMask = gmem[i].dstAccessMask;
+    }
+    std::vector<GBufferMemoryBarrier> gbuf;
+    if (!read_guest_array(pbuf, buf_count, gbuf, 256)) {
+        log_call(name.c_str(), a, lr,
+                 "-> void [unreadable pBufferMemoryBarriers/count=" + std::to_string(buf_count) +
+                 "; host call skipped]");
+        return 0;
+    }
+    std::vector<VkBufferMemoryBarrier> hbuf(gbuf.size());
+    for (size_t i = 0; i < gbuf.size(); ++i) {
+        log_pnext_dropped("vkCmdPipelineBarrier(buffer)", gbuf[i].pNext, 2);
+        hbuf[i].sType = gbuf[i].sType ? gbuf[i].sType : VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+        hbuf[i].pNext = nullptr;
+        hbuf[i].srcAccessMask = gbuf[i].srcAccessMask;
+        hbuf[i].dstAccessMask = gbuf[i].dstAccessMask;
+        hbuf[i].srcQueueFamilyIndex = gbuf[i].srcQueueFamilyIndex;
+        hbuf[i].dstQueueFamilyIndex = gbuf[i].dstQueueFamilyIndex;
+        hbuf[i].buffer = gbuf[i].buffer;
+        hbuf[i].offset = gbuf[i].offset;
+        hbuf[i].size = gbuf[i].size;
+    }
+    std::vector<GImageMemoryBarrier> gimg;
+    if (!read_guest_array(pimg, img_count, gimg, 256)) {
+        log_call(name.c_str(), a, lr,
+                 "-> void [unreadable pImageMemoryBarriers/count=" + std::to_string(img_count) +
+                 "; host call skipped]");
+        return 0;
+    }
+    std::vector<VkImageMemoryBarrier> himg(gimg.size());
+    for (size_t i = 0; i < gimg.size(); ++i) {
+        log_pnext_dropped("vkCmdPipelineBarrier(image)", gimg[i].pNext, 2);
+        himg[i].sType = gimg[i].sType ? gimg[i].sType : VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        himg[i].pNext = nullptr;
+        himg[i].srcAccessMask = gimg[i].srcAccessMask;
+        himg[i].dstAccessMask = gimg[i].dstAccessMask;
+        himg[i].oldLayout = gimg[i].oldLayout;
+        himg[i].newLayout = gimg[i].newLayout;
+        himg[i].srcQueueFamilyIndex = gimg[i].srcQueueFamilyIndex;
+        himg[i].dstQueueFamilyIndex = gimg[i].dstQueueFamilyIndex;
+        himg[i].image = gimg[i].image;
+        himg[i].subresourceRange = gimg[i].subresourceRange;
+    }
+    g_state.vk.CmdPipelineBarrier(cmd, src_stage, dst_stage, dep_flags,
+                                  static_cast<u32>(hmem.size()), hmem.empty() ? nullptr : hmem.data(),
+                                  static_cast<u32>(hbuf.size()), hbuf.empty() ? nullptr : hbuf.data(),
+                                  static_cast<u32>(himg.size()), himg.empty() ? nullptr : himg.data());
+    std::string idesc = "";
+    if (!himg.empty()) {
+        idesc = " firstImage={image=" + fmt_hex(himg[0].image) + ", oldLayout=" +
+                std::to_string(himg[0].oldLayout) + ", newLayout=" +
+                std::to_string(himg[0].newLayout) + "}";
+    }
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " srcStage=0x" + fmt_hex(src_stage).substr(2) +
+             " dstStage=0x" + fmt_hex(dst_stage).substr(2) + " flags=0x" +
+             fmt_hex(dep_flags).substr(2) + " memoryBarriers=" + std::to_string(hmem.size()) +
+             " bufferBarriers=" + std::to_string(hbuf.size()) + " imageBarriers=" +
+             std::to_string(himg.size()) + idesc + " [bridge]", 30);
+    return 0;
+}
+
+static u64 h_vk_cmd_copy_buffer(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const VkBuffer src = a[1];
+    const VkBuffer dst = a[2];
+    const u32 count = static_cast<u32>(a[3]);
+    const u64 pregions = a[4];
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    std::vector<VkBufferCopy> regions;
+    if (!read_guest_array(pregions, count, regions, 256)) {
+        log_call(name.c_str(), a, lr,
+                 "-> void [unreadable pRegions; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdCopyBuffer(cmd, src, dst, count, regions.empty() ? nullptr : regions.data());
+    std::string rdesc = "";
+    if (!regions.empty()) {
+        rdesc = " region[0]={srcOffset=" + std::to_string(regions[0].srcOffset) + ", dstOffset=" +
+                std::to_string(regions[0].dstOffset) + ", size=" + std::to_string(regions[0].size) + "}";
+    }
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " src=" + fmt_hex(src) + " dst=" + fmt_hex(dst) +
+             " regions=" + std::to_string(count) + rdesc + " [bridge]", 25);
+    return 0;
+}
+
+static u64 h_vk_cmd_copy_buffer_to_image(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const VkBuffer src = a[1];
+    const VkImage dst = a[2];
+    const i32 dst_layout = static_cast<i32>(static_cast<u32>(a[3]));
+    const u32 count = static_cast<u32>(a[4]);
+    const u64 pregions = a[5];
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    std::vector<VkBufferImageCopy> regions;
+    if (!read_guest_array(pregions, count, regions, 256)) {
+        log_call(name.c_str(), a, lr, "-> void [unreadable pRegions; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdCopyBufferToImage(cmd, src, dst, dst_layout, count,
+                                    regions.empty() ? nullptr : regions.data());
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " srcBuffer=" + fmt_hex(src) + " dstImage=" +
+             fmt_hex(dst) + " dstLayout=" + std::to_string(dst_layout) + " regions=" +
+             std::to_string(count) + " [bridge]", 25);
+    return 0;
+}
+
+static u64 h_vk_cmd_copy_image(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const VkImage src = a[1];
+    const i32 src_layout = static_cast<i32>(static_cast<u32>(a[2]));
+    const VkImage dst = a[3];
+    const i32 dst_layout = static_cast<i32>(static_cast<u32>(a[4]));
+    const u32 count = static_cast<u32>(a[5]);
+    const u64 pregions = a[6];
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    std::vector<VkImageCopy> regions;
+    if (!read_guest_array(pregions, count, regions, 256)) {
+        log_call(name.c_str(), a, lr, "-> void [unreadable pRegions; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdCopyImage(cmd, src, src_layout, dst, dst_layout, count,
+                            regions.empty() ? nullptr : regions.data());
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " srcImage=" + fmt_hex(src) + " srcLayout=" +
+             std::to_string(src_layout) + " dstImage=" + fmt_hex(dst) + " dstLayout=" +
+             std::to_string(dst_layout) + " regions=" + std::to_string(count) + " [bridge]", 25);
+    return 0;
+}
+
+static u64 h_vk_cmd_copy_image_to_buffer(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const VkImage src = a[1];
+    const i32 src_layout = static_cast<i32>(static_cast<u32>(a[2]));
+    const VkBuffer dst = a[3];
+    const u32 count = static_cast<u32>(a[4]);
+    const u64 pregions = a[5];
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    std::vector<VkBufferImageCopy> regions;
+    if (!read_guest_array(pregions, count, regions, 256)) {
+        log_call(name.c_str(), a, lr, "-> void [unreadable pRegions; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdCopyImageToBuffer(cmd, src, src_layout, dst, count,
+                                    regions.empty() ? nullptr : regions.data());
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " srcImage=" + fmt_hex(src) + " srcLayout=" +
+             std::to_string(src_layout) + " dstBuffer=" + fmt_hex(dst) + " regions=" +
+             std::to_string(count) + " [bridge]", 25);
+    return 0;
+}
+
+static u64 h_vk_cmd_blit_image(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const VkImage src = a[1];
+    const i32 src_layout = static_cast<i32>(static_cast<u32>(a[2]));
+    const VkImage dst = a[3];
+    const i32 dst_layout = static_cast<i32>(static_cast<u32>(a[4]));
+    const u32 count = static_cast<u32>(a[5]);
+    const u64 pregions = a[6];
+    const i32 filter = static_cast<i32>(static_cast<u32>(a[7]));
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    std::vector<VkImageBlit> regions;
+    if (!read_guest_array(pregions, count, regions, 256)) {
+        log_call(name.c_str(), a, lr, "-> void [unreadable pRegions; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdBlitImage(cmd, src, src_layout, dst, dst_layout, count,
+                            regions.empty() ? nullptr : regions.data(), filter);
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " srcImage=" + fmt_hex(src) + " srcLayout=" +
+             std::to_string(src_layout) + " dstImage=" + fmt_hex(dst) + " dstLayout=" +
+             std::to_string(dst_layout) + " regions=" + std::to_string(count) + " filter=" +
+             std::to_string(filter) + " [bridge]", 25);
+    return 0;
+}
+
+static u64 h_vk_cmd_clear_color_image(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const VkImage img = a[1];
+    const i32 layout = static_cast<i32>(static_cast<u32>(a[2]));
+    const u64 pcolor = a[3];
+    const u32 count = static_cast<u32>(a[4]);
+    const u64 pranges = a[5];
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    VkClearColorValue color{};
+    if (!g_read(pcolor, color)) {
+        log_call(name.c_str(), a, lr, "-> void [unreadable pColor; host call skipped]");
+        return 0;
+    }
+    std::vector<VkImageSubresourceRange> ranges;
+    if (!read_guest_array(pranges, count, ranges, 256)) {
+        log_call(name.c_str(), a, lr, "-> void [unreadable pRanges; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdClearColorImage(cmd, img, layout, &color, count,
+                                  ranges.empty() ? nullptr : ranges.data());
+    char cb[128];
+    snprintf(cb, sizeof(cb), " color={%g, %g, %g, %g}",
+             static_cast<double>(color.float32[0]), static_cast<double>(color.float32[1]),
+             static_cast<double>(color.float32[2]), static_cast<double>(color.float32[3]));
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " image=" + fmt_hex(img) + " layout=" +
+             std::to_string(layout) + std::string(cb) + " ranges=" + std::to_string(count) +
+             " [bridge]", 25);
+    return 0;
+}
+
+static u64 h_vk_cmd_clear_depth_stencil_image(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const VkImage img = a[1];
+    const i32 layout = static_cast<i32>(static_cast<u32>(a[2]));
+    const u64 pdepth = a[3];
+    const u32 count = static_cast<u32>(a[4]);
+    const u64 pranges = a[5];
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    VkClearDepthStencilValue ds{};
+    if (!g_read(pdepth, ds)) {
+        log_call(name.c_str(), a, lr, "-> void [unreadable pDepthStencil; host call skipped]");
+        return 0;
+    }
+    std::vector<VkImageSubresourceRange> ranges;
+    if (!read_guest_array(pranges, count, ranges, 256)) {
+        log_call(name.c_str(), a, lr, "-> void [unreadable pRanges; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdClearDepthStencilImage(cmd, img, layout, &ds, count,
+                                         ranges.empty() ? nullptr : ranges.data());
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " image=" + fmt_hex(img) + " layout=" +
+             std::to_string(layout) + " depth=" + std::to_string(ds.depth) + " stencil=" +
+             std::to_string(ds.stencil) + " ranges=" + std::to_string(count) + " [bridge]", 25);
+    return 0;
+}
+
+static u64 h_vk_cmd_fill_buffer(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const VkBuffer buf = a[1];
+    const u64 dst_offset = a[2];
+    const u64 size = a[3];
+    const u32 data = static_cast<u32>(a[4]);
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdFillBuffer(cmd, buf, dst_offset, size, data);
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " buffer=" + fmt_hex(buf) + " dstOffset=" +
+             std::to_string(dst_offset) + " size=" + std::to_string(size) + " data=0x" +
+             fmt_hex(data).substr(2) + " [bridge]", 25);
+    return 0;
+}
+
+static u64 h_vk_cmd_reset_query_pool(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const VkQueryPool pool = a[1];
+    const u32 first = static_cast<u32>(a[2]);
+    const u32 count = static_cast<u32>(a[3]);
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdResetQueryPool(cmd, pool, first, count);
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " queryPool=" + fmt_hex(pool) + " firstQuery=" +
+             std::to_string(first) + " queryCount=" + std::to_string(count) + " [bridge]", 25);
+    return 0;
+}
+
+static u64 h_vk_cmd_write_timestamp(const std::string& name, const u64* a, u64 lr) {
+    const VkCommandBuffer cmd = a[0];
+    const u32 stage = static_cast<u32>(a[1]);
+    const VkQueryPool pool = a[2];
+    const u32 query = static_cast<u32>(a[3]);
+    if (!cmd) {
+        log_call(name.c_str(), a, lr, "-> void [NULL VkCommandBuffer; host call skipped]");
+        return 0;
+    }
+    g_state.vk.CmdWriteTimestamp(cmd, stage, pool, query);
+    log_call(name.c_str(), a, lr,
+             "-> void; cmd=" + fmt_hex(cmd) + " pipelineStage=0x" + fmt_hex(stage).substr(2) +
+             " queryPool=" + fmt_hex(pool) + " query=" + std::to_string(query) + " [bridge]", 25);
+    return 0;
+}
+
+struct StageHold {
+    std::string name;
+    std::vector<VkSpecializationMapEntry> entries;
+    std::vector<u8> data;
+    VkSpecializationInfo spec{};
+    VkShaderStageCreateInfo h{};
+};
+
+static bool translate_shader_stage(const GShaderStageCreateInfo& g, StageHold& hold,
+                                   std::string& err) {
+    if (!g.pName || !g_cstr(g.pName, hold.name, 1024)) {
+        err = "unreadable pName";
+        return false;
+    }
+    hold.h.sType = g.sType ? g.sType : VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    hold.h.pNext = nullptr;
+    hold.h.flags = g.flags;
+    hold.h.stage = g.stage;
+    hold.h.module = g.module;
+    hold.h.pName = hold.name.c_str();
+    hold.h.pSpecializationInfo = nullptr;
+    if (g.pSpecializationInfo) {
+        GSpecializationInfo gs{};
+        if (!g_read(g.pSpecializationInfo, gs)) {
+            err = "unreadable pSpecializationInfo";
+            return false;
+        }
+        if (!read_guest_array(gs.pMapEntries, gs.mapEntryCount, hold.entries, 256) ||
+            !read_bytes_vec(gs.pData, gs.dataSize, hold.data, 1ull << 20)) {
+            err = "unreadable specialization map/data";
+            return false;
+        }
+        hold.spec.mapEntryCount = static_cast<u32>(hold.entries.size());
+        hold.spec.pMapEntries = hold.entries.empty() ? nullptr : hold.entries.data();
+        hold.spec.dataSize = hold.data.size();
+        hold.spec.pData = hold.data.empty() ? nullptr : hold.data.data();
+        hold.h.pSpecializationInfo = &hold.spec;
+    }
+    return true;
+}
+
+struct VertexInputHold {
+    std::vector<VkVertexInputBindingDescription> bindings;
+    std::vector<VkVertexInputAttributeDescription> attrs;
+    VkPipelineVertexInputStateCreateInfo h{};
+};
+
+static bool translate_vertex_input(u64 gptr, VertexInputHold& hold, std::string& err) {
+    GVertexInputStateCreateInfo g{};
+    if (!g_read(gptr, g)) { err = "unreadable pVertexInputState"; return false; }
+    log_pnext_dropped("vkCreateGraphicsPipelines(vertexInput)", g.pNext, 2);
+    if (!read_guest_array(g.pVertexBindingDescriptions, g.vertexBindingDescriptionCount,
+                          hold.bindings, 64) ||
+        !read_guest_array(g.pVertexAttributeDescriptions, g.vertexAttributeDescriptionCount,
+                          hold.attrs, 256)) {
+        err = "unreadable vertex binding/attribute arrays";
+        return false;
+    }
+    hold.h.sType = g.sType ? g.sType : VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    hold.h.pNext = nullptr;
+    hold.h.flags = g.flags;
+    hold.h.vertexBindingDescriptionCount = static_cast<u32>(hold.bindings.size());
+    hold.h.pVertexBindingDescriptions = hold.bindings.empty() ? nullptr : hold.bindings.data();
+    hold.h.vertexAttributeDescriptionCount = static_cast<u32>(hold.attrs.size());
+    hold.h.pVertexAttributeDescriptions = hold.attrs.empty() ? nullptr : hold.attrs.data();
+    return true;
+}
+
+struct ViewportHold {
+    std::vector<VkViewport> viewports;
+    std::vector<VkRect2D> scissors;
+    VkPipelineViewportStateCreateInfo h{};
+};
+
+static bool translate_viewport_state(u64 gptr, ViewportHold& hold, std::string& err) {
+    GViewportStateCreateInfo g{};
+    if (!g_read(gptr, g)) { err = "unreadable pViewportState"; return false; }
+    log_pnext_dropped("vkCreateGraphicsPipelines(viewport)", g.pNext, 2);
+    if (g.pViewports && g.viewportCount > 0 &&
+        !read_guest_array(g.pViewports, g.viewportCount, hold.viewports, 64)) {
+        err = "unreadable pViewports";
+        return false;
+    }
+    if (g.pScissors && g.scissorCount > 0 &&
+        !read_guest_array(g.pScissors, g.scissorCount, hold.scissors, 64)) {
+        err = "unreadable pScissors";
+        return false;
+    }
+    hold.h.sType = g.sType ? g.sType : VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
+    hold.h.pNext = nullptr;
+    hold.h.flags = g.flags;
+    hold.h.viewportCount = g.viewportCount;
+    hold.h.pViewports = hold.viewports.empty() ? nullptr : hold.viewports.data();
+    hold.h.scissorCount = g.scissorCount;
+    hold.h.pScissors = hold.scissors.empty() ? nullptr : hold.scissors.data();
+    return true;
+}
+
+struct MultisampleHold {
+    u32 sample_mask[2] = {0, 0};
+    bool has_mask = false;
+    VkPipelineMultisampleStateCreateInfo h{};
+};
+
+static bool translate_multisample_state(u64 gptr, MultisampleHold& hold, std::string& err) {
+    GMultisampleStateCreateInfo g{};
+    if (!g_read(gptr, g)) { err = "unreadable pMultisampleState"; return false; }
+    log_pnext_dropped("vkCreateGraphicsPipelines(multisample)", g.pNext, 2);
+    if (g.pSampleMask) {
+        if (!g_read_bytes(g.pSampleMask, hold.sample_mask, sizeof(hold.sample_mask))) {
+            err = "unreadable pSampleMask";
+            return false;
+        }
+        hold.has_mask = true;
+    }
+    hold.h.sType = g.sType ? g.sType : VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    hold.h.pNext = nullptr;
+    hold.h.flags = g.flags;
+    hold.h.rasterizationSamples = g.rasterizationSamples;
+    hold.h.sampleShadingEnable = g.sampleShadingEnable;
+    hold.h.minSampleShading = g.minSampleShading;
+    hold.h.pSampleMask = hold.has_mask ? hold.sample_mask : nullptr;
+    hold.h.alphaToCoverageEnable = g.alphaToCoverageEnable;
+    hold.h.alphaToOneEnable = g.alphaToOneEnable;
+    return true;
+}
+
+struct ColorBlendHold {
+    std::vector<VkPipelineColorBlendAttachmentState> attachments;
+    VkPipelineColorBlendStateCreateInfo h{};
+};
+
+static bool translate_color_blend_state(u64 gptr, ColorBlendHold& hold, std::string& err) {
+    GColorBlendStateCreateInfo g{};
+    if (!g_read(gptr, g)) { err = "unreadable pColorBlendState"; return false; }
+    log_pnext_dropped("vkCreateGraphicsPipelines(colorBlend)", g.pNext, 2);
+    if (!read_guest_array(g.pAttachments, g.attachmentCount, hold.attachments, 64)) {
+        err = "unreadable color blend pAttachments";
+        return false;
+    }
+    hold.h.sType = g.sType ? g.sType : VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    hold.h.pNext = nullptr;
+    hold.h.flags = g.flags;
+    hold.h.logicOpEnable = g.logicOpEnable;
+    hold.h.logicOp = g.logicOp;
+    hold.h.attachmentCount = static_cast<u32>(hold.attachments.size());
+    hold.h.pAttachments = hold.attachments.empty() ? nullptr : hold.attachments.data();
+    for (int i = 0; i < 4; ++i) hold.h.blendConstants[i] = g.blendConstants[i];
+    return true;
+}
+
+struct DynamicStateHold {
+    std::vector<i32> states;
+    VkPipelineDynamicStateCreateInfo h{};
+};
+
+static bool translate_dynamic_state(u64 gptr, DynamicStateHold& hold, std::string& err) {
+    GDynamicStateCreateInfo g{};
+    if (!g_read(gptr, g)) { err = "unreadable pDynamicState"; return false; }
+    log_pnext_dropped("vkCreateGraphicsPipelines(dynamicState)", g.pNext, 2);
+    if (!read_guest_array(g.pDynamicStates, g.dynamicStateCount, hold.states, 256)) {
+        err = "unreadable pDynamicStates";
+        return false;
+    }
+    hold.h.sType = g.sType ? g.sType : VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    hold.h.pNext = nullptr;
+    hold.h.flags = g.flags;
+    hold.h.dynamicStateCount = static_cast<u32>(hold.states.size());
+    hold.h.pDynamicStates = hold.states.empty() ? nullptr : hold.states.data();
+    return true;
+}
+
+struct GraphicsPipeHold {
+    std::vector<StageHold> stages;
+    VertexInputHold vertex_input;
+    bool has_vertex_input = false;
+    VkPipelineInputAssemblyStateCreateInfo input_assembly{};
+    bool has_input_assembly = false;
+    VkPipelineTessellationStateCreateInfo tessellation{};
+    bool has_tessellation = false;
+    ViewportHold viewport;
+    bool has_viewport = false;
+    VkPipelineRasterizationStateCreateInfo raster{};
+    bool has_raster = false;
+    MultisampleHold multisample;
+    bool has_multisample = false;
+    VkPipelineDepthStencilStateCreateInfo depth_stencil{};
+    bool has_depth_stencil = false;
+    ColorBlendHold color_blend;
+    bool has_color_blend = false;
+    DynamicStateHold dynamic_state;
+    bool has_dynamic_state = false;
+    VkGraphicsPipelineCreateInfo h{};
+};
+
+static bool translate_graphics_pipeline(const GGraphicsPipelineCreateInfo& g, GraphicsPipeHold& hold,
+                                        std::string& err) {
+    log_pnext_dropped("vkCreateGraphicsPipelines", g.pNext, 2);
+    if (g.stageCount == 0 || g.stageCount > 16 || !g.pStages) {
+        err = "invalid stageCount/pStages";
+        return false;
+    }
+    std::vector<GShaderStageCreateInfo> gstages;
+    if (!read_guest_array(g.pStages, g.stageCount, gstages, 16)) {
+        err = "unreadable pStages";
+        return false;
+    }
+    hold.stages.resize(gstages.size());
+    for (size_t i = 0; i < gstages.size(); ++i) {
+        std::string serr;
+        if (!translate_shader_stage(gstages[i], hold.stages[i], serr)) {
+            err = "stage[" + std::to_string(i) + "]: " + serr;
+            return false;
+        }
+    }
+    if (g.pVertexInputState) {
+        if (!translate_vertex_input(g.pVertexInputState, hold.vertex_input, err)) return false;
+        hold.has_vertex_input = true;
+    }
+    if (g.pInputAssemblyState) {
+        if (!g_read(g.pInputAssemblyState, hold.input_assembly)) {
+            err = "unreadable pInputAssemblyState";
+            return false;
+        }
+        log_pnext_dropped("vkCreateGraphicsPipelines(inputAssembly)",
+                          reinterpret_cast<u64>(hold.input_assembly.pNext), 2);
+        hold.input_assembly.sType = hold.input_assembly.sType
+                                        ? hold.input_assembly.sType
+                                        : VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+        hold.input_assembly.pNext = nullptr;
+        hold.has_input_assembly = true;
+    }
+    if (g.pTessellationState) {
+        if (!g_read(g.pTessellationState, hold.tessellation)) {
+            err = "unreadable pTessellationState";
+            return false;
+        }
+        log_pnext_dropped("vkCreateGraphicsPipelines(tessellation)",
+                          reinterpret_cast<u64>(hold.tessellation.pNext), 2);
+        hold.tessellation.sType = hold.tessellation.sType
+                                      ? hold.tessellation.sType
+                                      : VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO;
+        hold.tessellation.pNext = nullptr;
+        hold.has_tessellation = true;
+    }
+    if (g.pViewportState) {
+        if (!translate_viewport_state(g.pViewportState, hold.viewport, err)) return false;
+        hold.has_viewport = true;
+    }
+    if (g.pRasterizationState) {
+        if (!g_read(g.pRasterizationState, hold.raster)) {
+            err = "unreadable pRasterizationState";
+            return false;
+        }
+        log_pnext_dropped("vkCreateGraphicsPipelines(rasterization)",
+                          reinterpret_cast<u64>(hold.raster.pNext), 2);
+        hold.raster.sType = hold.raster.sType
+                                ? hold.raster.sType
+                                : VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+        hold.raster.pNext = nullptr;
+        hold.has_raster = true;
+    }
+    if (g.pMultisampleState) {
+        if (!translate_multisample_state(g.pMultisampleState, hold.multisample, err)) return false;
+        hold.has_multisample = true;
+    }
+    if (g.pDepthStencilState) {
+        if (!g_read(g.pDepthStencilState, hold.depth_stencil)) {
+            err = "unreadable pDepthStencilState";
+            return false;
+        }
+        log_pnext_dropped("vkCreateGraphicsPipelines(depthStencil)",
+                          reinterpret_cast<u64>(hold.depth_stencil.pNext), 2);
+        hold.depth_stencil.sType = hold.depth_stencil.sType
+                                       ? hold.depth_stencil.sType
+                                       : VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+        hold.depth_stencil.pNext = nullptr;
+        hold.has_depth_stencil = true;
+    }
+    if (g.pColorBlendState) {
+        if (!translate_color_blend_state(g.pColorBlendState, hold.color_blend, err)) return false;
+        hold.has_color_blend = true;
+    }
+    if (g.pDynamicState) {
+        if (!translate_dynamic_state(g.pDynamicState, hold.dynamic_state, err)) return false;
+        hold.has_dynamic_state = true;
+    }
+    VkGraphicsPipelineCreateInfo& h = hold.h;
+    h.sType = g.sType ? g.sType : VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    h.pNext = nullptr;
+    h.flags = g.flags;
+    h.stageCount = static_cast<u32>(hold.stages.size());
+    h.pStages = hold.stages.empty() ? nullptr : &hold.stages[0].h;
+    h.pVertexInputState = hold.has_vertex_input ? &hold.vertex_input.h : nullptr;
+    h.pInputAssemblyState = hold.has_input_assembly ? &hold.input_assembly : nullptr;
+    h.pTessellationState = hold.has_tessellation ? &hold.tessellation : nullptr;
+    h.pViewportState = hold.has_viewport ? &hold.viewport.h : nullptr;
+    h.pRasterizationState = hold.has_raster ? &hold.raster : nullptr;
+    h.pMultisampleState = hold.has_multisample ? &hold.multisample.h : nullptr;
+    h.pDepthStencilState = hold.has_depth_stencil ? &hold.depth_stencil : nullptr;
+    h.pColorBlendState = hold.has_color_blend ? &hold.color_blend.h : nullptr;
+    h.pDynamicState = hold.has_dynamic_state ? &hold.dynamic_state.h : nullptr;
+    h.layout = g.layout;
+    h.renderPass = g.renderPass;
+    h.subpass = g.subpass;
+    h.basePipelineHandle = g.basePipelineHandle;
+    h.basePipelineIndex = g.basePipelineIndex;
+    return true;
+}
+
+static u64 h_vk_create_graphics_pipelines(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const VkPipelineCache cache = a[1];
+    const u32 count = static_cast<u32>(a[2]);
+    const u64 pcreate = a[3], palloc = a[4], ppipelines = a[5];
+    if (!dev || !pcreate || !ppipelines) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkDevice/pCreateInfos/pPipelines]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_palloc_ignored("vkCreateGraphicsPipelines", palloc);
+    if (count == 0 || count > 64) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [invalid createInfoCount=" +
+                 std::to_string(count) + "]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    std::vector<GGraphicsPipelineCreateInfo> gcis(count);
+    if (!g_read_bytes(pcreate, gcis.data(), gcis.size() * sizeof(GGraphicsPipelineCreateInfo))) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pCreateInfos]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    std::vector<GraphicsPipeHold> holds(count);
+    std::vector<VkGraphicsPipelineCreateInfo> host(count);
+    for (u32 i = 0; i < count; ++i) {
+        std::string err;
+        if (!translate_graphics_pipeline(gcis[i], holds[i], err)) {
+            log_call(name.c_str(), a, lr,
+                     "-> VK_ERROR_INITIALIZATION_FAILED(-3) [createInfo[" + std::to_string(i) +
+                     "]: " + err + "]");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+        host[i] = holds[i].h;
+    }
+    std::vector<VkPipeline> out(count, 0);
+    i32 res = g_state.vk.CreateGraphicsPipelines(dev, cache, count, host.data(), nullptr, out.data());
+    if (res == VK_SUCCESS) {
+        if (!g_write_bytes(ppipelines, out.data(), out.size() * sizeof(u64))) {
+            log_call(name.c_str(), a, lr,
+                     "-> VK_SUCCESS but could not write pPipelines=" + fmt_hex(ppipelines));
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    std::string pdesc = "[";
+    for (size_t i = 0; i < out.size(); ++i) {
+        if (i) pdesc += ", ";
+        pdesc += fmt_hex(out[i]);
+    }
+    pdesc += "]";
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; VkPipeline(s)=" + pdesc + " cache=" + fmt_hex(cache) +
+             " count=" + std::to_string(count) + " stages=" +
+             std::to_string(holds[0].stages.size()) + " layout=" + fmt_hex(holds[0].h.layout) +
+             " renderPass=" + fmt_hex(holds[0].h.renderPass) + " subpass=" +
+             std::to_string(holds[0].h.subpass) + " [bridge]", 60);
+    return ret_i32(res);
+}
+
+struct ComputePipeHold {
+    StageHold stage;
+    VkComputePipelineCreateInfo h{};
+};
+
+static u64 h_vk_create_compute_pipelines(const std::string& name, const u64* a, u64 lr) {
+    const VkDevice dev = a[0];
+    const VkPipelineCache cache = a[1];
+    const u32 count = static_cast<u32>(a[2]);
+    const u64 pcreate = a[3], palloc = a[4], ppipelines = a[5];
+    if (!dev || !pcreate || !ppipelines) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [NULL VkDevice/pCreateInfos/pPipelines]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    if (!known_device(dev)) {
+        log_call(name.c_str(), a, lr, "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unknown VkDevice handle]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    log_palloc_ignored("vkCreateComputePipelines", palloc);
+    if (count == 0 || count > 64) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [invalid createInfoCount=" +
+                 std::to_string(count) + "]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    std::vector<GComputePipelineCreateInfo> gcis(count);
+    if (!g_read_bytes(pcreate, gcis.data(), gcis.size() * sizeof(GComputePipelineCreateInfo))) {
+        log_call(name.c_str(), a, lr,
+                 "-> VK_ERROR_INITIALIZATION_FAILED(-3) [unreadable pCreateInfos]");
+        return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+    }
+    std::vector<ComputePipeHold> holds(count);
+    std::vector<VkComputePipelineCreateInfo> host(count);
+    for (u32 i = 0; i < count; ++i) {
+        const GComputePipelineCreateInfo& g = gcis[i];
+        log_pnext_dropped("vkCreateComputePipelines", g.pNext, 2);
+        ComputePipeHold& hold = holds[i];
+        std::string err;
+        if (!translate_shader_stage(g.stage, hold.stage, err)) {
+            log_call(name.c_str(), a, lr,
+                     "-> VK_ERROR_INITIALIZATION_FAILED(-3) [createInfo[" + std::to_string(i) +
+                     "]: " + err + "]");
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+        hold.h.sType = g.sType ? g.sType : VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+        hold.h.pNext = nullptr;
+        hold.h.flags = g.flags;
+        hold.h.stage = hold.stage.h;
+        hold.h.layout = g.layout;
+        hold.h.basePipelineHandle = g.basePipelineHandle;
+        hold.h.basePipelineIndex = g.basePipelineIndex;
+        host[i] = hold.h;
+    }
+    std::vector<VkPipeline> out(count, 0);
+    i32 res = g_state.vk.CreateComputePipelines(dev, cache, count, host.data(), nullptr, out.data());
+    if (res == VK_SUCCESS) {
+        if (!g_write_bytes(ppipelines, out.data(), out.size() * sizeof(u64))) {
+            log_call(name.c_str(), a, lr,
+                     "-> VK_SUCCESS but could not write pPipelines=" + fmt_hex(ppipelines));
+            return ret_i32(VK_ERROR_INITIALIZATION_FAILED);
+        }
+    }
+    log_call(name.c_str(), a, lr,
+             "-> " + res_name(res) + "; VkPipeline=" + fmt_hex(out.empty() ? 0 : out[0]) +
+             " cache=" + fmt_hex(cache) + " count=" + std::to_string(count) + " layout=" +
+             fmt_hex(holds[0].h.layout) + " stage=" + std::to_string(holds[0].stage.h.stage) +
+             " entry='" + holds[0].stage.name + "' [bridge]", 40);
+    return ret_i32(res);
+}
+
 static bool valid_vk_command_name(const std::string& s) {
     if (s.size() < 3 || s.size() > 255) return false;
     if (s[0] != 'v' || s[1] != 'k') return false;
@@ -2906,6 +6487,75 @@ static u64 dispatch_impl(const std::string& name, const u64* a, u64 lr) {
         {"vkFlushMappedMemoryRanges", h_vk_flush_mapped_ranges},
         {"vkInvalidateMappedMemoryRanges", h_vk_invalidate_mapped_ranges},
         {"vkGetDeviceFaultInfoEXT", h_vk_get_device_fault_info_ext},
+        {"vkCreateCommandPool", h_vk_create_command_pool},
+        {"vkAllocateCommandBuffers", h_vk_allocate_command_buffers},
+        {"vkBeginCommandBuffer", h_vk_begin_command_buffer},
+        {"vkEndCommandBuffer", h_vk_end_command_buffer},
+        {"vkResetCommandBuffer", h_vk_reset_command_buffer},
+        {"vkCreateFence", h_vk_create_fence},
+        {"vkCreateSemaphore", h_vk_create_semaphore},
+        {"vkWaitForFences", h_vk_wait_for_fences},
+        {"vkResetFences", h_vk_reset_fences},
+        {"vkGetFenceStatus", h_vk_get_fence_status},
+        {"vkDeviceWaitIdle", h_vk_device_wait_idle},
+        {"vkCreateShaderModule", h_vk_create_shader_module},
+        {"vkDestroyShaderModule", h_vk_destroy_shader_module},
+        {"vkDestroySurfaceKHR", h_vk_destroy_surface},
+        {"vkQueueSubmit", h_vk_queue_submit},
+        {"vkQueuePresentKHR", h_vk_queue_present},
+        {"vkAcquireNextImageKHR", h_vk_acquire_next_image},
+        {"vkCreateDescriptorSetLayout", h_vk_create_descriptor_set_layout},
+        {"vkCreatePipelineLayout", h_vk_create_pipeline_layout},
+        {"vkCreateDescriptorPool", h_vk_create_descriptor_pool},
+        {"vkAllocateDescriptorSets", h_vk_allocate_descriptor_sets},
+        {"vkUpdateDescriptorSets", h_vk_update_descriptor_sets},
+        {"vkCreatePipelineCache", h_vk_create_pipeline_cache},
+        {"vkGetPipelineCacheData", h_vk_get_pipeline_cache_data},
+        {"vkCreateRenderPass", h_vk_create_render_pass},
+        {"vkCreateFramebuffer", h_vk_create_framebuffer},
+        {"vkCreateImage", h_vk_create_image},
+        {"vkCreateImageView", h_vk_create_image_view},
+        {"vkCreateSampler", h_vk_create_sampler},
+        {"vkCreateBuffer", h_vk_create_buffer},
+        {"vkGetBufferMemoryRequirements", h_vk_get_buffer_memory_requirements},
+        {"vkGetImageMemoryRequirements", h_vk_get_image_memory_requirements},
+        {"vkBindBufferMemory", h_vk_bind_buffer_memory},
+        {"vkBindImageMemory", h_vk_bind_image_memory},
+        {"vkDestroyBuffer", h_vk_destroy_buffer},
+        {"vkDestroyImage", h_vk_destroy_image},
+        {"vkDestroyImageView", h_vk_destroy_image_view},
+        {"vkDestroyFramebuffer", h_vk_destroy_framebuffer},
+        {"vkDestroyRenderPass", h_vk_destroy_render_pass},
+        {"vkDestroySampler", h_vk_destroy_sampler},
+        {"vkCreateQueryPool", h_vk_create_query_pool},
+        {"vkGetQueryPoolResults", h_vk_get_query_pool_results},
+        {"vkCmdBeginRenderPass", h_vk_cmd_begin_render_pass},
+        {"vkCmdEndRenderPass", h_vk_cmd_end_render_pass},
+        {"vkCmdNextSubpass", h_vk_cmd_next_subpass},
+        {"vkCmdBindPipeline", h_vk_cmd_bind_pipeline},
+        {"vkCmdBindDescriptorSets", h_vk_cmd_bind_descriptor_sets},
+        {"vkCmdBindVertexBuffers", h_vk_cmd_bind_vertex_buffers},
+        {"vkCmdBindIndexBuffer", h_vk_cmd_bind_index_buffer},
+        {"vkCmdSetViewport", h_vk_cmd_set_viewport},
+        {"vkCmdSetScissor", h_vk_cmd_set_scissor},
+        {"vkCmdPushConstants", h_vk_cmd_push_constants},
+        {"vkCmdDraw", h_vk_cmd_draw},
+        {"vkCmdDrawIndexed", h_vk_cmd_draw_indexed},
+        {"vkCmdDrawIndexedIndirect", h_vk_cmd_draw_indexed_indirect},
+        {"vkCmdDispatch", h_vk_cmd_dispatch},
+        {"vkCmdPipelineBarrier", h_vk_cmd_pipeline_barrier},
+        {"vkCmdCopyBuffer", h_vk_cmd_copy_buffer},
+        {"vkCmdCopyBufferToImage", h_vk_cmd_copy_buffer_to_image},
+        {"vkCmdCopyImage", h_vk_cmd_copy_image},
+        {"vkCmdCopyImageToBuffer", h_vk_cmd_copy_image_to_buffer},
+        {"vkCmdBlitImage", h_vk_cmd_blit_image},
+        {"vkCmdClearColorImage", h_vk_cmd_clear_color_image},
+        {"vkCmdClearDepthStencilImage", h_vk_cmd_clear_depth_stencil_image},
+        {"vkCmdFillBuffer", h_vk_cmd_fill_buffer},
+        {"vkCmdResetQueryPool", h_vk_cmd_reset_query_pool},
+        {"vkCmdWriteTimestamp", h_vk_cmd_write_timestamp},
+        {"vkCreateGraphicsPipelines", h_vk_create_graphics_pipelines},
+        {"vkCreateComputePipelines", h_vk_create_compute_pipelines},
     };
     for (const Entry& e : table) {
         if (name == e.name) return e.fn(name, a, lr);
@@ -2981,6 +6631,9 @@ extern "C" __declspec(dllexport) void vkb_shutdown(void) {
     size_t surfaces_created = g_state.surfaces.size();
     size_t devices_created = g_state.devices.size();
     size_t trampolines_created = g_state.fake_proc_map.size();
+    size_t swapchains_live = g_state.swapchains.size();
+    size_t allocations_live = g_state.allocations.size();
+    size_t mirrors_pooled = g_state.mirror_pool.size();
 
     std::vector<std::pair<std::string, u64>> counts(g_state.call_counts.begin(), g_state.call_counts.end());
     std::sort(counts.begin(), counts.end(), [](const auto& x, const auto& y) {
@@ -3002,6 +6655,19 @@ extern "C" __declspec(dllexport) void vkb_shutdown(void) {
     }
     std::string tramp_str = fmt_str_vec(g_state.fake_proc_order);
 
+    if (g_state.vk.DestroySwapchainKHR) {
+        for (const SwapchainRecord& sw : g_state.swapchains) {
+            try { g_state.vk.DestroySwapchainKHR(sw.device, sw.handle, nullptr); } catch (...) {}
+        }
+    }
+    if (g_state.vk.FreeMemory) {
+        for (const MemoryRecord& m : g_state.allocations) {
+            if (m.host_mapped && g_state.vk.UnmapMemory) {
+                try { g_state.vk.UnmapMemory(m.device, m.handle); } catch (...) {}
+            }
+            try { g_state.vk.FreeMemory(m.device, m.handle, nullptr); } catch (...) {}
+        }
+    }
     if (g_state.vk.DestroyDevice) {
         for (u64 d : g_state.devices) {
             try { g_state.vk.DestroyDevice(d, nullptr); } catch (...) {}
@@ -3036,11 +6702,49 @@ extern "C" __declspec(dllexport) void vkb_shutdown(void) {
     if (!proc_str.empty()) {
         vkb_logf("VKBRIDGE", "SUMMARY: proc address query names: %s", proc_str.c_str());
     }
+    vkb_logf("VKBRIDGE",
+             "SUMMARY: format queries=%llu; memory-properties queries=%llu; swapchains created=%llu "
+             "(live at shutdown=%zu, images returned=%llu); memory allocations created=%llu freed=%llu "
+             "(live at shutdown=%zu, total=%llu bytes); mappings=%llu (%llu bytes); unmaps=%llu; "
+             "flushes=%llu (%llu bytes); invalidations=%llu (%llu bytes); fault-info calls=%llu; pooled mirrors=%zu",
+             static_cast<unsigned long long>(g_state.format_queries_total),
+             static_cast<unsigned long long>(g_state.memory_props_queries_total),
+             static_cast<unsigned long long>(g_state.swapchains_created_total), swapchains_live,
+             static_cast<unsigned long long>(g_state.swapchain_images_returned_total),
+             static_cast<unsigned long long>(g_state.allocations_created_total),
+             static_cast<unsigned long long>(g_state.allocations_freed_total), allocations_live,
+             static_cast<unsigned long long>(g_state.allocation_bytes_total),
+             static_cast<unsigned long long>(g_state.map_calls_total),
+             static_cast<unsigned long long>(g_state.map_bytes_total),
+             static_cast<unsigned long long>(g_state.unmap_calls_total),
+             static_cast<unsigned long long>(g_state.flushes_total),
+             static_cast<unsigned long long>(g_state.flushed_bytes_total),
+             static_cast<unsigned long long>(g_state.invalidations_total),
+             static_cast<unsigned long long>(g_state.invalidated_bytes_total),
+             static_cast<unsigned long long>(g_state.fault_info_calls_total), mirrors_pooled);
 
     g_state.instance = 0;
     g_state.physical_devices.clear();
     g_state.surfaces.clear();
     g_state.devices.clear();
+    g_state.swapchains.clear();
+    g_state.allocations.clear();
+    g_state.mirror_pool.clear();
+    g_state.format_queries_total = 0;
+    g_state.memory_props_queries_total = 0;
+    g_state.swapchains_created_total = 0;
+    g_state.swapchain_images_returned_total = 0;
+    g_state.allocations_created_total = 0;
+    g_state.allocations_freed_total = 0;
+    g_state.allocation_bytes_total = 0;
+    g_state.map_calls_total = 0;
+    g_state.map_bytes_total = 0;
+    g_state.unmap_calls_total = 0;
+    g_state.flushes_total = 0;
+    g_state.flushed_bytes_total = 0;
+    g_state.invalidations_total = 0;
+    g_state.invalidated_bytes_total = 0;
+    g_state.fault_info_calls_total = 0;
     g_state.call_counts.clear();
     g_state.unknown_hits.clear();
     g_state.unknown_names.clear();
@@ -3060,9 +6764,8 @@ extern "C" __declspec(dllexport) void vkb_shutdown(void) {
     g_log_throttle.clear();
 }
 
-extern "C" __declspec(dllexport) int vkb_dispatch(const char* name, const u64 args[8], u64 lr,
-                                                   void* guest_mem, u64 guest_base, u64 guest_size,
-                                                   u64* out_ret) {
+static int dispatch_common(const char* name, const u64* args, u32 argc, u64 lr,
+                           void* guest_mem, u64 guest_base, u64 guest_size, u64* out_ret) {
     if (!out_ret) return -1;
     *out_ret = ret_i32(VK_ERROR_INITIALIZATION_FAILED);
     if (!name) return -1;
@@ -3070,8 +6773,11 @@ extern "C" __declspec(dllexport) int vkb_dispatch(const char* name, const u64 ar
         vkb_logf("VKBRIDGE", "ERROR vkb_dispatch(%s) called before vkb_init", name);
         return -1;
     }
-    u64 a[8] = {0};
-    if (args) memcpy(a, args, sizeof(a));
+    u64 a[16] = {0};
+    if (args) {
+        u32 n = argc > 16 ? 16 : argc;
+        if (n) memcpy(a, args, static_cast<size_t>(n) * sizeof(u64));
+    }
     g_state.g_mem = static_cast<u8*>(guest_mem);
     g_state.g_base = guest_base;
     g_state.g_size = guest_size;
@@ -3085,4 +6791,16 @@ extern "C" __declspec(dllexport) int vkb_dispatch(const char* name, const u64 ar
     }
     *out_ret = ret;
     return 0;
+}
+
+extern "C" __declspec(dllexport) int vkb_dispatch(const char* name, const u64 args[8], u64 lr,
+                                                   void* guest_mem, u64 guest_base, u64 guest_size,
+                                                   u64* out_ret) {
+    return dispatch_common(name, args, 8, lr, guest_mem, guest_base, guest_size, out_ret);
+}
+
+extern "C" __declspec(dllexport) int vkb_dispatch_args(const char* name, const u64* args, u32 argc,
+                                                       u64 lr, void* guest_mem, u64 guest_base,
+                                                       u64 guest_size, u64* out_ret) {
+    return dispatch_common(name, args, argc, lr, guest_mem, guest_base, guest_size, out_ret);
 }

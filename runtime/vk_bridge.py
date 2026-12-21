@@ -447,6 +447,7 @@ class VulkanBridge:
             TRAMP_CB = ctypes.CFUNCTYPE(u64, ctypes.c_char_p)
             MEM_READ_CB = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, u64, ctypes.c_void_p, ctypes.c_size_t)
             MEM_WRITE_CB = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, u64, ctypes.c_void_p, ctypes.c_size_t)
+            GUEST_ALLOC_CB = ctypes.CFUNCTYPE(u64, u64, u64)
 
             def on_log(cat, msg):
                 c = cat.decode("utf-8", "replace") if isinstance(cat, (bytes, bytearray)) else str(cat or "")
@@ -481,15 +482,31 @@ class VulkanBridge:
                 except Exception:  # noqa: BLE001
                     return 0
 
+            def on_guest_alloc(size, align):
+                """Allocate a Unicorn-addressable mirror for vkMapMemory in the guest heap."""
+                try:
+                    n = int(size)
+                    a = int(align) if int(align) > 0 else 16
+                    a = max(16, min(a, 65536))
+                    a = 1 << (a - 1).bit_length()
+                    addr = int(self.rt.alloc(n, a))
+                    return addr if addr else 0
+                except Exception as exc:  # noqa: BLE001
+                    self.log.log("VKBRIDGE", f"ERROR allocating guest memory mirror for vkMapMemory: {exc!r}")
+                    return 0
+
             self._cb_log = LOG_CB(on_log)
             self._cb_tramp = TRAMP_CB(on_tramp)
             self._cb_read = MEM_READ_CB(on_read)
             self._cb_write = MEM_WRITE_CB(on_write)
+            self._cb_guest_alloc = GUEST_ALLOC_CB(on_guest_alloc)
 
             dll.vkb_set_log_callback.argtypes = [LOG_CB]
             dll.vkb_set_log_callback.restype = None
             dll.vkb_set_trampoline_allocator.argtypes = [TRAMP_CB]
             dll.vkb_set_trampoline_allocator.restype = None
+            dll.vkb_set_guest_allocator.argtypes = [GUEST_ALLOC_CB]
+            dll.vkb_set_guest_allocator.restype = None
             dll.vkb_set_memory_callbacks.argtypes = [MEM_READ_CB, MEM_WRITE_CB, ctypes.c_void_p]
             dll.vkb_set_memory_callbacks.restype = None
             dll.vkb_add_guest_region.argtypes = [u64, u64]
@@ -501,9 +518,14 @@ class VulkanBridge:
             dll.vkb_dispatch.argtypes = [ctypes.c_char_p, ctypes.POINTER(u64), u64,
                                          ctypes.c_void_p, u64, u64, ctypes.POINTER(u64)]
             dll.vkb_dispatch.restype = ctypes.c_int
+            if hasattr(dll, "vkb_dispatch_args"):
+                dll.vkb_dispatch_args.argtypes = [ctypes.c_char_p, ctypes.POINTER(u64), u32, u64,
+                                                  ctypes.c_void_p, u64, u64, ctypes.POINTER(u64)]
+                dll.vkb_dispatch_args.restype = ctypes.c_int
 
             dll.vkb_set_log_callback(self._cb_log)
             dll.vkb_set_trampoline_allocator(self._cb_tramp)
+            dll.vkb_set_guest_allocator(self._cb_guest_alloc)
             dll.vkb_set_memory_callbacks(self._cb_read, self._cb_write, None)
             region_count = 0
             for reg in self.rt.uc.mem_regions():
@@ -718,11 +740,20 @@ class VulkanBridge:
         self.call_names[name] = self.call_names.get(name, 0) + 1
         if self.native:
             try:
-                arr = (u64 * 8)(*(int(args[i]) & 0xFFFFFFFFFFFFFFFF for i in range(8)))
+                argc = max(0, min(len(args), 16))
+                n = max(argc, 8)
+                vals = [int(args[i]) & 0xFFFFFFFFFFFFFFFF if i < len(args) else 0 for i in range(n)]
+                arr = (u64 * n)(*vals)
                 out = u64(0)
-                rc = self.native_dll.vkb_dispatch(name.encode("utf-8"), arr,
-                                                  int(lr) & 0xFFFFFFFFFFFFFFFF,
-                                                  None, 0, 0, ctypes.byref(out))
+                dispatch_args = getattr(self.native_dll, "vkb_dispatch_args", None)
+                if dispatch_args is not None:
+                    rc = dispatch_args(name.encode("utf-8"), arr, argc,
+                                       int(lr) & 0xFFFFFFFFFFFFFFFF,
+                                       None, 0, 0, ctypes.byref(out))
+                else:
+                    rc = self.native_dll.vkb_dispatch(name.encode("utf-8"), arr,
+                                                      int(lr) & 0xFFFFFFFFFFFFFFFF,
+                                                      None, 0, 0, ctypes.byref(out))
                 if rc != 0:
                     self.log.log("VKBRIDGE", f"ERROR native vkb_dispatch({name}) returned status {rc}")
                     return VK_ERROR_INITIALIZATION_FAILED & 0xFFFFFFFF
@@ -754,14 +785,14 @@ class VulkanBridge:
         raw = ", ".join(f"x{i}=0x{args[i]:x}" for i in range(8))
         if name in POINTER_RETURNING:
             self.log.log("VULKAN", f"{name}({raw}) lr=0x{lr:x} -> NULL (pointer return; not implemented in vk_bridge)",
-                         3, "unknown:" + name)
+                         20, "unknown:" + name)
             return 0
         if name in VOID_RETURNING:
             self.log.log("VULKAN", f"{name}({raw}) lr=0x{lr:x} -> void (not implemented in vk_bridge)",
-                         3, "unknown:" + name)
+                         20, "unknown:" + name)
             return 0
         self.log.log("VULKAN", f"{name}({raw}) lr=0x{lr:x} -> VK_ERROR_EXTENSION_NOT_PRESENT(-7) "
-                               "(not implemented in vk_bridge)", 3, "unknown:" + name)
+                               "(not implemented in vk_bridge)", 20, "unknown:" + name)
         return VK_ERROR_EXTENSION_NOT_PRESENT
 
     # ------------------------------------------------------------ translated entry points

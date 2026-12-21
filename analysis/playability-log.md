@@ -95,3 +95,41 @@ AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · prototyped the opt-in Vul
   missing-DLL fallback. Details: `analysis/vk-bridge.md`.
 
 AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · implemented and built the native x64 Vulkan bridge DLL, wired delegation with fallback, self-tested all handlers and documented both run modes
+
+## 2026-12-21 — fifth pass: swapchain, GPU memory mirrors and fault-info stub (29-handler DLL)
+
+- Rebuilt `runtime/vk_bridge/vk_bridge.dll` from `runtime/vk_bridge/vk_bridge.cpp` with MSVC
+  14.51 x64 (`runtime\vk_bridge\build.bat`): 29 handlers, zero warnings, 402,944 bytes.
+- New handler set behind `--enable-vk-bridge` only: `vkGetPhysicalDeviceFormatProperties`
+  (12-byte `VkFormatProperties`), `vkGetPhysicalDeviceMemoryProperties` (520 bytes),
+  `vkCreateSwapchainKHR` / `vkGetSwapchainImagesKHR` / `vkDestroySwapchainKHR` (Win32 surface,
+  tracked handles, `VK_INCOMPLETE` on short buffers), `vkAllocateMemory` / `vkFreeMemory`,
+  `vkMapMemory` / `vkUnmapMemory` / `vkFlushMappedMemoryRanges` /
+  `vkInvalidateMappedMemoryRanges`, and a clean `vkGetDeviceFaultInfoEXT` stub. `vkMapMemory`
+  never returns a host pointer: Python registers a guest allocator callback (`Runtime.alloc`),
+  the DLL maps the whole allocation internally and serves a guest-heap mirror, syncing
+  guest -> host on unmap/flush/free and host -> guest on map/invalidate, with a reusable mirror
+  pool. `vkb_shutdown` now destroys tracked swapchains and unmaps/frees tracked allocations
+  before destroying devices and logs the new counters. Unknown-call logging keeps the first 20
+  calls per unknown function unthrottled; error codes use the Vulkan header values
+  (`INITIALIZATION_FAILED=-3`).
+- Native self-test (`.tmp/vk_native_selftest.py`, synthetic sparse guest memory) passed all 29
+  handlers, including format/memory properties, swapchain create/query/short-buffer/destroy,
+  allocate/map/flush/unmap/remap (`VK_WHOLE_SIZE`)/free mirror round-trip, fault-info stub,
+  unknown fallbacks and the missing-DLL fallback.
+- Flag-off run: exit 0, 253 lines, no `[VKBRIDGE]`, `vkCreateInstance` still returns
+  `VK_ERROR_INCOMPATIBLE_DRIVER (-9)`; 249 non-summary lines identical to the baseline after
+  timing normalisation (84 import symbols / 288 calls).
+- Flag-on run (`analysis/vk_bridge_run.log`): exit 0, 290 lines, 20 `vk*` calls over 11
+  functions, 0 unimplemented. `vkGetPhysicalDeviceFormatProperties` returned real host masks
+  for `0x7a` (`0x1dd03` / `0x1dd83` / `0x58`), `0x26` (`0x1dd03` / `0x1dd83` / `0x20000058`),
+  `0x41` (`0x0` / `0x0` / `0x40`) and `0x40` (`0x1dd03` / `0x1dd83` / `0x20000058`). The
+  engine then entered its own validation failure path (`ANDROID_ShowUnsupportedDevice(I)V` +
+  `sleep(1)` loop) without calling the swapchain or memory handlers (`memory-properties
+  queries=0; swapchains created=0; memory allocations created=0; mappings=0; flushes=0;
+  fault-info calls=0`). First wall reached: the engine's own device/format validation around
+  `0x4016fe64`..`0x4016fe98` -> `0x401131b0`; next step is to isolate which device/format
+  answer it rejects before the swapchain/memory path becomes reachable.
+- Details: `analysis/vk-bridge.md`, `analysis/native-runtime.md`.
+
+AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · implemented the swapchain and guest-mirror GPU memory handlers, rebuilt and self-tested the 29-handler DLL, and recorded both run modes

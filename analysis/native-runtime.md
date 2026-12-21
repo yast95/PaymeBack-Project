@@ -139,16 +139,25 @@ callbacks over the existing sparse Unicorn regions, and `vkGetDeviceProcAddr` /
 `vkGetInstanceProcAddr` return synthetic guest-space trampolines that route back through
 `vk_bridge.py`; no raw host pointers reach the guest.
 
-The bridge now passes `vkCreateInstance`, `vkCreateAndroidSurfaceKHR`, physical-device and
-device-extension enumeration, queue-family and surface-support queries, `vkCreateDevice` and
-`vkGetDeviceProcAddr` (`vkGetDeviceFaultInfoEXT`). The 29-handler build also implements
-`vkGetPhysicalDeviceFormatProperties`; the 2026-12-21 Windows rerun made 20 `vk*` calls over
-11 distinct functions and hit **0 unimplemented `vk*` functions**. The engine still calls
-`ANDROID_ShowUnsupportedDevice` and parks in `sleep(1)` after the four format queries
-(`0x7a`, `0x26`, `0x41`, `0x40`), so the current wall is the engine's own format/feature
-validation, not a missing translation. If the DLL is absent or fails to load,
-`runtime/vk_bridge.py` logs the exact reason and falls back to the pure-Python ctypes
-implementation. Details, the full ordered call list and both run logs:
+The bridge now translates 29 entry points. Beyond the instance, physical-device,
+device-extension, surface-query, `vkCreateDevice`, `vkGetDeviceQueue` and proc-address calls,
+it implements `vkGetPhysicalDeviceFormatProperties` (12-byte `VkFormatProperties`),
+`vkGetPhysicalDeviceMemoryProperties` (520-byte structure), `vkCreateSwapchainKHR` /
+`vkGetSwapchainImagesKHR` / `vkDestroySwapchainKHR` on the hidden Win32 surface,
+`vkAllocateMemory` / `vkFreeMemory` / `vkMapMemory` / `vkUnmapMemory` /
+`vkFlushMappedMemoryRanges` / `vkInvalidateMappedMemoryRanges` (mapped memory is served through
+a guest-heap mirror allocated with `Runtime.alloc`; the raw x64 host pointer stays inside the
+DLL), and a clean `vkGetDeviceFaultInfoEXT` stub (zero fault counts and zeroed info body,
+`VK_SUCCESS`). The 2026-12-21 Windows rerun made 20 `vk*` calls over 11 distinct functions and
+hit **0 unimplemented `vk*` functions**; all four format queries now return the real host
+feature masks (`0x7a`: linear `0x1dd03`, optimal `0x1dd83`, buffer `0x58`; `0x26`: `0x1dd03` /
+`0x1dd83` / `0x20000058`; `0x41`: `0x0` / `0x0` / `0x40`; `0x40`: `0x1dd03` / `0x1dd83` /
+`0x20000058`). The engine still calls `ANDROID_ShowUnsupportedDevice` and parks in `sleep(1)`
+after those queries, so the current wall is the engine's own device/format validation, not a
+missing translation. The engine did not reach the swapchain or device-memory calls in this run
+(they are covered by the native self-test, which passes all 29 handlers). If the DLL is absent
+or fails to load, `runtime/vk_bridge.py` logs the exact reason and falls back to the
+pure-Python ctypes implementation. Details, the full ordered call list and both run logs:
 `analysis/vk-bridge.md`, `analysis/vk_bridge_run.log`. Without the flag the runtime behaviour
 is unchanged.
 
@@ -158,8 +167,8 @@ is unchanged.
 |---|---|
 | `runtime/a64runtime.py` | user-mode aarch64 runtime prototype (ELF load + RELR, import/JNI/POSIX/ALooper shims, cooperative thread scheduler, GameActivity lifecycle driver) |
 | `runtime/disasm.py` | small Capstone disassembly helper for runtime addresses in `libpayback3.so` |
-| `runtime/vk_bridge.py` | opt-in Vulkan bridge: native DLL delegation with callbacks and pure-Python fallback |
-| `runtime/vk_bridge/vk_bridge.cpp` | native x64 Vulkan bridge (17 translated entry points, guest-memory marshalling, synthetic proc addresses) |
+| `runtime/vk_bridge.py` | opt-in Vulkan bridge: native DLL delegation with callbacks (including the guest mirror allocator) and pure-Python fallback |
+| `runtime/vk_bridge/vk_bridge.cpp` | native x64 Vulkan bridge (29 translated entry points, guest-memory marshalling, guest-heap mirrors for `vkMapMemory`, synthetic proc addresses) |
 | `runtime/vk_bridge/build.bat` | x64 build script with MSVC / g++ / clang++ auto-detection |
 | `analysis/native_runtime.log` | full log of the last `--call all` run (tracked evidence) |
 | `analysis/native-runtime.md` | this document |
@@ -171,3 +180,5 @@ packages in `requirements.txt` (Unicorn 2.1.4, Capstone 5.0.7), installed with
 install target only; see `AGENTS.md` and `NOTICE`).
 
 AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · wrote the user-mode aarch64 runtime prototype and documented its execution trace and Vulkan blocker
+
+AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · completed the swapchain/GPU-memory bridge increment, rebuilt and self-tested the 29-handler DLL, and refreshed both run logs and the runtime documentation

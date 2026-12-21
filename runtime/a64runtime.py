@@ -2063,7 +2063,8 @@ class Runtime:
             return
         if n.startswith("vk"):
             if self.vk_bridge is not None:
-                self.set_x0(self.vk_bridge.call(n, [x(i) for i in range(8)], uc.reg_read(UC_ARM64_REG_LR)))
+                argc = 10 if n == "vkCmdPipelineBarrier" else 8
+                self.set_x0(self.vk_bridge.call(n, [x(i) for i in range(argc)], uc.reg_read(UC_ARM64_REG_LR)))
                 return
             self.log.log("VULKAN", f"{n}(x0=0x{x(0):x}, x1=0x{x(1):x}, x2=0x{x(2):x}) lr=0x{uc.reg_read(UC_ARM64_REG_LR):x} -> VK_ERROR_INCOMPATIBLE_DRIVER(-9) (stub, no Vulkan implementation)", 5, key=n)
             self.set_x0(-9 & 0xFFFFFFFF)
