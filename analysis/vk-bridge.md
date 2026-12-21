@@ -8,6 +8,20 @@ Scope: `runtime/vk_bridge/vk_bridge.cpp` + `runtime/vk_bridge/build.bat` (new x6
 Evidence logs: `analysis/vk_bridge_run.log` (flag on, `--call all --timeout 25`) and
 `analysis/native_runtime.log` (flag off, last default run).
 
+> **Correction (2026-12-21 hygiene pass):** the run recorded below is the last *successful
+> Windows* run, from the 17-handler build. The code has since grown to **29 native handlers**
+> (see the extended table under "Implemented functions"), including
+> `vkGetPhysicalDeviceFormatProperties`. Both modes were re-attempted on 2026-12-21 in a
+> Linux sandbox (`python runtime/a64runtime.py --call all --timeout 25`, with and without
+> `--enable-vk-bridge`, pinned deps from `requirements.txt`): exit 1 in both cases with
+> `FileNotFoundError: extracted/arm64/lib/arm64-v8a/libpayback3.so` — no local game copy is
+> present there, and the bridge is Windows-only (`windows.h`, `vk_bridge.dll`,
+> `vulkan-1.dll`). The retained logs are therefore still the 17-handler Windows evidence
+> (absolute user paths redacted to `<project-root>`), **not** a run of the current 29-handler
+> code. The exact new first wall after the 29 handlers is **not yet determined**; see
+> "Limits and next increment" for the exact Windows rerun that will reveal it. Do not treat
+> `vkGetPhysicalDeviceFormatProperties` as the current wall — it is implemented now.
+
 ## Result
 
 - `runtime/vk_bridge/build.bat` builds `runtime/vk_bridge/vk_bridge.dll` with MSVC 14.51
@@ -18,12 +32,14 @@ Evidence logs: `analysis/vk_bridge_run.log` (flag on, `--call all --timeout 25`)
   `vkCreateDevice`, `vkGetDeviceQueue` is available, and `vkGetDeviceProcAddr` returns a
   synthetic guest-space trampoline for `vkGetDeviceFaultInfoEXT`. The bridge made **20 vk\*
   calls over 11 distinct functions** in this run.
-- **First wall reached in this pass:** `vkGetPhysicalDeviceFormatProperties` (first call at
-  guest LR `0x4016fc78`, format `0x7a`). It is outside the requested function set, so the DLL
-  logs it and returns `void` without writing `VkFormatProperties`. After four such queries the
-  engine takes its graphics-init failure path: `ANDROID_ShowUnsupportedDevice(I)V` on the
-  activity, then `while (1) sleep(1);`. No rendering, no window output; the title is still not
-  playable through this prototype.
+- **First wall reached in this pass (17-handler build, now superseded):**
+  `vkGetPhysicalDeviceFormatProperties` (first call at guest LR `0x4016fc78`, format `0x7a`).
+  It was outside that build's function set, so the DLL logged it and returned `void` without
+  writing `VkFormatProperties`. After four such queries the engine took its graphics-init
+  failure path: `ANDROID_ShowUnsupportedDevice(I)V` on the activity, then
+  `while (1) sleep(1);`. No rendering, no window output; the title is still not playable
+  through this prototype. That function — and 11 more — are implemented in the current code;
+  the next wall must be established by rerunning on Windows (see Correction note above).
 - Without the flag, behaviour is strictly unchanged: `vkCreateInstance` still returns
   `VK_ERROR_INCOMPATIBLE_DRIVER (-9)`, `vk_bridge.py` is never imported, and the flag-off log
   has 253 lines with no `[VKBRIDGE]` line. Functional lines match the pre-change baseline;
@@ -131,17 +147,43 @@ ABI (`VkApplicationInfo` 48, `VkInstanceCreateInfo` 64, `VkLayerProperties` 520,
 | `vkGetDeviceQueue` | host call; writes host queue to guest `pQueue` |
 | `vkGetDeviceProcAddr` | synthetic guest trampoline per requested name; no host pointers |
 | `vkGetInstanceProcAddr` | synthetic guest trampoline per requested name; no host pointers |
+| `vkGetPhysicalDeviceFormatProperties` | host call; copies the 12-byte `VkFormatProperties` to guest memory (added after the recorded run, where it was the wall) |
+| `vkGetPhysicalDeviceMemoryProperties` | host call; copies `VkPhysicalDeviceMemoryProperties` (520 bytes) to guest memory |
+| `vkCreateSwapchainKHR` | translates guest `VkSwapchainCreateInfoKHR` to a host Win32-surface swapchain (guest `pNext` dropped/logged, unknown `oldSwapchain` replaced with `NULL`); writes host swapchain |
+| `vkGetSwapchainImagesKHR` | count/list passes; writes host image handles as guest values |
+| `vkDestroySwapchainKHR` | host destroy; erases the tracked swapchain |
+| `vkAllocateMemory` | translates `VkMemoryAllocateInfo` (guest `pNext` dropped/logged); writes host `VkDeviceMemory` |
+| `vkFreeMemory` | host free; erases the tracked allocation (guest-memory-backed mappings handled) |
+| `vkMapMemory` | host map; guest-memory-backed path for sparse Unicorn memory |
+| `vkUnmapMemory` | host unmap; flushes guest-backed writes back through the memory callbacks |
+| `vkFlushMappedMemoryRanges` | forwards flush ranges to the host where applicable |
+| `vkInvalidateMappedMemoryRanges` | forwards invalidate ranges to the host where applicable |
+| `vkGetDeviceFaultInfoEXT` | clean stub: `addressInfoCount=0`, `vendorInfoCount=0`, `vendorBinarySize=0` |
 
-Any other `vk*` call logs the exact name, `x0..x7` and `lr`, then returns
+That is 29 dispatch entries in `vk_bridge.cpp` (24 of the 93 `vk*` symbols the game imports;
+the other 5 — `vkEnumerateInstanceVersion`, `vkEnumerateInstanceExtensionProperties`,
+`vkGetInstanceProcAddr`, `vkInvalidateMappedMemoryRanges`, `vkGetDeviceFaultInfoEXT` — are
+additions the bridge needs for its own negotiation). The 69 still-missing imported symbols
+include all 25 `vkCmd*` recording calls, `vkCreateBuffer`/`vkCreateImage` and friends,
+`vkCreateRenderPass`/`vkCreateGraphicsPipelines`/`vkCreateShaderModule`/`vkCreateSampler`/
+`vkCreateDescriptor*`, `vkQueueSubmit`, `vkAcquireNextImageKHR` and `vkQueuePresentKHR`.
+
+The pure-Python implementation in `runtime/vk_bridge.py` is **frozen as a minimal fallback**
+(8 early handlers only, used when the DLL is absent/fails to load). Do not port new handlers
+to Python; new `vk*` translations go in `vk_bridge.cpp` only.
+
+Any other `vk*` call logs the exact name, `x0..x7` and `lr` (first 20 calls per unknown
+function unthrottled, so the next missing entry point is visible in the log), then returns
 `VK_ERROR_EXTENSION_NOT_PRESENT (-7)` for `VkResult`-returning functions or `0` for
-void/pointer-returning functions (`vkMapMemory`, known `vkDestroy*`/`vkCmd*`/getters). Log lines
-are throttled per name. C++ exceptions are caught and converted to
-`VK_ERROR_INITIALIZATION_FAILED (-1)` so a bridge bug cannot crash the runtime.
+void/pointer-returning functions. Log lines are throttled per name thereafter. C++
+exceptions are caught and converted to `VK_ERROR_INITIALIZATION_FAILED (-1)` so a bridge bug
+cannot crash the runtime.
 
 ## Validation
 
 - `.tmp/vk_native_selftest.py` (not committed) drives the DLL with synthetic sparse guest
-  memory and validates all 17 handlers: version, instance extension count/write/short buffer,
+  memory and validates all 17 handlers *of that build* (the 12 newer handlers in the table
+  above postdate this self-test and still need equivalent coverage): version, instance extension count/write/short buffer,
   instance creation, Android->Win32 surface, physical device enumeration, properties/features/
   queue families, device extension count/write/short buffer, surface support/capabilities/
   formats/present modes, `vkCreateDevice` with queue info + `VkPhysicalDeviceFeatures2` pNext +
@@ -217,12 +259,28 @@ created, hidden window created, 1 Win32 surface, 1 host device, 1 synthetic proc
 
 ## Limits and next increment
 
-- Only the 17 functions above are translated. Swapchain, images/views, render passes,
-  pipelines, shaders, descriptors, command buffers, memory and presentation are not.
-- `vkGetPhysicalDeviceFormatProperties` is the immediate next function to implement: copy the
-  host 12-byte `VkFormatProperties` (`linearTilingFeatures`, `optimalTilingFeatures`,
-  `bufferFeatures`) for the guest's requested formats. The engine queries at least formats
-  `0x7a`, `0x26` and `0x41` before giving up.
+- 29 functions are translated (table above). Still not translated: buffer/image creation and
+  views, render passes, framebuffers, pipelines, shaders, samplers, descriptor pools/sets,
+  command pools/buffers and every `vkCmd*` recording call, fences/semaphores, query pools,
+  and the submit/acquire/present path — so nothing is ever drawn or presented.
+- **The exact first wall after the 29 handlers is unknown.** `vkGetPhysicalDeviceFormatProperties`
+  (the recorded 17-handler wall) is implemented now. To find the new wall on the Windows host
+  (the Linux sandbox attempted on 2026-12-21 has no `extracted/` game copy, no `vulkan-1.dll`
+  and cannot build `vk_bridge.cpp`, which includes `windows.h`):
+
+  ```
+  pip install -r requirements.txt
+  runtime\vk_bridge\build.bat
+  python runtime\a64runtime.py --call all --timeout 25
+  copy analysis\native_runtime.log analysis\native_runtime_flagoff.log
+  python runtime\a64runtime.py --call all --timeout 25 --enable-vk-bridge
+  copy analysis\native_runtime.log analysis\vk_bridge_run.log
+  ```
+
+  The new wall is the first `[VULKAN] ... (not implemented in vk_bridge)` line (full
+  `x0..x7`/`lr` for the first 20 calls per unknown name) and the
+  `[VKBRIDGE] SUMMARY: ... unimplemented vk* functions hit` line at shutdown. Implement that
+  function next, in `vk_bridge.cpp` only (the Python fallback stays frozen), then rerun.
 - The engine passed a device pNext structure (`VkPhysicalDeviceFaultFeaturesEXT`) that is
   currently dropped; enabling it would require translating that layout and checking host
   support.
@@ -232,3 +290,8 @@ created, hidden window created, 1 Win32 surface, 1 host device, 1 synthetic proc
   guest threads for their duration.
 
 AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · moved the validated Vulkan translations into a native x64 DLL, added the next device/surface/proc-address handlers, built and self-tested the DLL, and documented both run modes and the new first wall
+
+AI assistance: Arena.ai agent · 2026-12-21 hygiene pass: corrected this document to the current
+29-handler code, attempted both run modes in a Linux sandbox (blocked before Vulkan: no local
+`extracted/` copy, Windows-only bridge/DLL), redacted absolute paths in the retained logs, and
+recorded the exact Windows rerun needed to determine the new first wall
