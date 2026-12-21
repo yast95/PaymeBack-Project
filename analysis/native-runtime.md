@@ -127,12 +127,38 @@ Realistic options remain:
 3. Keep this prototype as a research/analysis tool; it is deterministic and fast enough (~1 s per run) to
    test shim hypotheses, but it does not make the title playable by itself.
 
+## Opt-in Vulkan bridge: native DLL backend (later addition)
+
+An isolated, disabled-by-default Vulkan bridge (`runtime/vk_bridge.py`, flag `--enable-vk-bridge`)
+now loads an optional native x64 helper, `runtime/vk_bridge/vk_bridge.dll`, and delegates every
+`vk*` call to its `vkb_dispatch` entry point. The DLL loads the host `vulkan-1.dll` dynamically,
+creates a hidden 1280x720 Win32 window, translates Android surfaces to Win32 surfaces, and
+implements the instance, physical-device, device-extension, surface-query, `vkCreateDevice`,
+`vkGetDeviceQueue` and proc-address calls. Guest memory is accessed through Python read/write
+callbacks over the existing sparse Unicorn regions, and `vkGetDeviceProcAddr` /
+`vkGetInstanceProcAddr` return synthetic guest-space trampolines that route back through
+`vk_bridge.py`; no raw host pointers reach the guest.
+
+The bridge now passes `vkCreateInstance`, `vkCreateAndroidSurfaceKHR`, physical-device and
+device-extension enumeration, queue-family and surface-support queries, `vkCreateDevice` and
+`vkGetDeviceProcAddr` (`vkGetDeviceFaultInfoEXT`). The first wall is
+`vkGetPhysicalDeviceFormatProperties` (first call at LR `0x4016fc78`, format `0x7a`), which is
+outside the implemented set: the DLL logs it and returns `void` without writing
+`VkFormatProperties`, after which the engine calls `ANDROID_ShowUnsupportedDevice` and parks in
+`sleep(1)`. If the DLL is absent or fails to load, `runtime/vk_bridge.py` logs the exact reason
+and falls back to the pure-Python ctypes implementation. Details, the full ordered call list and
+both run logs: `analysis/vk-bridge.md`, `analysis/vk_bridge_run.log`. Without the flag the
+runtime behaviour is unchanged.
+
 ## Artefacts added in this pass
 
 | Path | What |
 |---|---|
 | `runtime/a64runtime.py` | user-mode aarch64 runtime prototype (ELF load + RELR, import/JNI/POSIX/ALooper shims, cooperative thread scheduler, GameActivity lifecycle driver) |
 | `runtime/disasm.py` | small Capstone disassembly helper for runtime addresses in `libpayback3.so` |
+| `runtime/vk_bridge.py` | opt-in Vulkan bridge: native DLL delegation with callbacks and pure-Python fallback |
+| `runtime/vk_bridge/vk_bridge.cpp` | native x64 Vulkan bridge (17 translated entry points, guest-memory marshalling, synthetic proc addresses) |
+| `runtime/vk_bridge/build.bat` | x64 build script with MSVC / g++ / clang++ auto-detection |
 | `analysis/native_runtime.log` | full log of the last `--call all` run (tracked evidence) |
 | `analysis/native-runtime.md` | this document |
 | `.gitignore` | added `.runtime-data/`, `__pycache__/`, `analysis/native_runtime.out` |

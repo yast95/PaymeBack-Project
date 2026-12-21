@@ -11,26 +11,26 @@
 [JNI] built JavaVM@0x30000100 JNIEnv@0x30000400 with 233 native-interface thunks
 [INIT] .init_array has 10 entries: ['0x405af014', '0x405af2c0', '0x401a61b0', '0x401ae368', '0x405579ec', '0x4056a028', '0x40571c40', '0x40573c08', '0x4058f8f0', '0x4059c86c']
 [RUN] call 0x405af014 (__emutls_get_address+0x320): returned, x0=0x3, 0.01s
-[RUN] call 0x405af2c0 (__emutls_get_address+0x5cc): returned, x0=0x4000000000000003, 0.00s
+[RUN] call 0x405af2c0 (__emutls_get_address+0x5cc): returned, x0=0x4000000000000003, 0.02s
 [SYSCALL] syscall(178, 0x0, 0x405c8d90, 0x0) -> -1
 [CXA] __cxa_atexit(fn=0x40598618, arg=0x4537a308, dso=0x405bc9b0) -> 0
 [CXA] __cxa_atexit(fn=0x40596110, arg=0x42c16588, dso=0x405bc9b0) -> 0
 [CXA] __cxa_atexit(fn=0x401a3490, arg=0x42c165c8, dso=0x405bc9b0) -> 0
-[RUN] call 0x401a61b0 (Java_net_apex_1designs_pb3_PaybackActivity_GAME_1SetRoundedCorner+0x8bc98): returned, x0=0x0, 0.01s
+[RUN] call 0x401a61b0 (Java_net_apex_1designs_pb3_PaybackActivity_GAME_1SetRoundedCorner+0x8bc98): returned, x0=0x0, 0.02s
 [CXA] __cxa_atexit(fn=0x401a689c, arg=0x42c45720, dso=0x405bc9b0) -> 0
 [CXA] __cxa_atexit(fn=0x40596110, arg=0x42c455a8, dso=0x405bc9b0) -> 0
-[RUN] call 0x401ae368 (Java_net_apex_1designs_pb3_PaybackActivity_GAME_1SetRoundedCorner+0x93e50): returned, x0=0x0, 0.00s
+[RUN] call 0x401ae368 (Java_net_apex_1designs_pb3_PaybackActivity_GAME_1SetRoundedCorner+0x93e50): returned, x0=0x0, 0.01s
 [CXA] __cxa_atexit(fn=0x40596110, arg=0x45378fb0, dso=0x405bc9b0) -> 0
-[RUN] call 0x405579ec (_ZN9ExitGames6Common7JVectorINS0_7JStringEEaSERKS3_+0xec): returned, x0=0x0, 0.00s
+[RUN] call 0x405579ec (_ZN9ExitGames6Common7JVectorINS0_7JStringEEaSERKS3_+0xec): returned, x0=0x0, 0.01s
 [CXA] __cxa_atexit(fn=0x40596110, arg=0x45379048, dso=0x405bc9b0) -> 0
-[RUN] call 0x4056a028 (_ZN9ExitGames4Chat6Client13removeChannelERNS_6Common7JVectorIPNS0_7ChannelEEERKNS2_7JStringE+0xe4): returned, x0=0x0, 0.00s
+[RUN] call 0x4056a028 (_ZN9ExitGames4Chat6Client13removeChannelERNS_6Common7JVectorIPNS0_7ChannelEEERKNS2_7JStringE+0xe4): returned, x0=0x0, 0.01s
 [CXA] __cxa_atexit(fn=0x4056dcf0, arg=0x45379060, dso=0x405bc9b0) -> 0
 [CXA] __cxa_atexit(fn=0x405a7e5c, arg=0x453790c0, dso=0x405bc9b0) -> 0
-[RUN] call 0x40571c40 (_ZN7_JNIEnv19CallStaticIntMethodEP7_jclassP10_jmethodIDz+0x370): returned, x0=0x0, 0.00s
+[RUN] call 0x40571c40 (_ZN7_JNIEnv19CallStaticIntMethodEP7_jclassP10_jmethodIDz+0x370): returned, x0=0x0, 0.01s
 [CXA] __cxa_atexit(fn=0x40572c34, arg=0x45379ad0, dso=0x405bc9b0) -> 0  (further '__cxa_atexit' lines suppressed)
-[RUN] call 0x40573c08 (_ZN7_JNIEnv9NewObjectEP7_jclassP10_jmethodIDz+0x130): returned, x0=0x0, 0.00s
-[RUN] call 0x4058f8f0 (_ZN9ExitGames6Common4Base19setDebugOutputLevelEi+0x10): returned, x0=0x45379ae8, 0.00s
-[RUN] call 0x4059c86c (_ZNK9ExitGames6Common8ToString8toStringEb+0x94): returned, x0=0x0, 0.00s
+[RUN] call 0x40573c08 (_ZN7_JNIEnv9NewObjectEP7_jclassP10_jmethodIDz+0x130): returned, x0=0x0, 0.01s
+[RUN] call 0x4058f8f0 (_ZN9ExitGames6Common4Base19setDebugOutputLevelEi+0x10): returned, x0=0x45379ae8, 0.01s
+[RUN] call 0x4059c86c (_ZNK9ExitGames6Common8ToString8toStringEb+0x94): returned, x0=0x0, 0.01s
 [INIT] calling JNI_OnLoad(JavaVM*, NULL)
 [JVM] GetEnv(version=0x10006) -> JNI_OK, env=0x30000400
 [JNI] FindClass('net/apex_designs/pb3/PaybackActivity') -> fake class 0x1008
@@ -76,7 +76,7 @@
 [JNI] RegisterNatives(cls=0x1008, n=1) recorded 20 method(s) for class
 [JNI]   RegisterNatives  GAME_CloudSaveComplete()V -> 0x4011a098 (Java_net_apex_1designs_pb3_PaybackActivity_GAME_1CloudSaveComplete+0x0)
 [JNI] RegisterNatives(cls=0x1008, n=1) recorded 21 method(s) for class
-[RUN] call 0x40115a7c (JNI_OnLoad+0x0): returned, x0=0x10006, 0.03s
+[RUN] call 0x40115a7c (JNI_OnLoad+0x0): returned, x0=0x10006, 0.01s
 [INIT] calling initializeNativeCode at 0x4056f930 with fake env/activity/vm/activity, paths='C:\Users\law\Documents\GitHub\PaymeBack-Project\.runtime-data\files'
 [ALOG] (3) GameActivity: GameActivity_register
 [JNI] FindClass('com/google/androidgamesdk/GameActivity') -> fake class 0x1028
@@ -160,7 +160,7 @@
 [LOOPER] addFd(looper=0x3000a100, fd=12, ident=0x1, events=0x1, cb=0x0, data=0x50004200)
 [PTHREAD] pthread_cond_broadcast(cv=0x500041c0) woke 1 thread(s)
 [JVM] AttachCurrentThread(version=0x0) -> JNI_OK, env=0x30000400
-[RUN] call 0x4056f930 (Java_com_google_androidgamesdk_GameActivity_initializeNativeCode+0x0): returned, x0=0x50003c70, 0.05s
+[RUN] call 0x4056f930 (Java_com_google_androidgamesdk_GameActivity_initializeNativeCode+0x0): returned, x0=0x50003c70, 0.04s
 [LIFECYCLE] Java -> setInputConnectionNative('0x50003c70', '0x0')
 [JAVA] Java calls native com/google/androidgamesdk/GameActivity.setInputConnectionNative(JLcom/google/androidgamesdk/gametextinput/InputConnection;)V -> 0x40570860
 [ANDROID] ASensorManager_getDefaultSensor(x0=0x30009000, x1=0x1) -> 0
@@ -174,7 +174,7 @@
 [PTHREAD] pthread_cond_timedwait(cv=0x500041c0, mutex=0x50004198) by main -> block
 [ALOG] (2) threaded_app: activityState=11
 [PTHREAD] pthread_cond_broadcast(cv=0x500041c0) woke 1 thread(s)
-[RUN] call 0x40570214 (Java_com_google_androidgamesdk_GameActivity_initializeNativeCode+0x8e4): returned, x0=0x0, 0.01s
+[RUN] call 0x40570214 (Java_com_google_androidgamesdk_GameActivity_initializeNativeCode+0x8e4): returned, x0=0x0, 0.02s
 [LIFECYCLE] Java -> onResumeNative('0x50003c70',)
 [JAVA] Java calls native com/google/androidgamesdk/GameActivity.onResumeNative(J)V -> 0x4057022c
 [LOOPER] t1: pollOnce(-1) -> block on looper 0x3000a100
@@ -183,7 +183,7 @@
 [PTHREAD] pthread_cond_timedwait(cv=0x500041c0, mutex=0x50004198) by main -> block
 [ALOG] (2) threaded_app: activityState=12
 [PTHREAD] pthread_cond_broadcast(cv=0x500041c0) woke 1 thread(s)
-[RUN] call 0x4057022c (Java_com_google_androidgamesdk_GameActivity_initializeNativeCode+0x8fc): returned, x0=0x0, 0.02s
+[RUN] call 0x4057022c (Java_com_google_androidgamesdk_GameActivity_initializeNativeCode+0x8fc): returned, x0=0x0, 0.03s
 [LIFECYCLE] Java -> onSurfaceCreatedNative('0x50003c70', '0x100a')
 [JAVA] Java calls native com/google/androidgamesdk/GameActivity.onSurfaceCreatedNative(JLandroid/view/Surface;)V -> 0x40570368
 [LOOPER] t1: pollOnce(-1) -> block on looper 0x3000a100
@@ -219,7 +219,7 @@
 [JNI] CallVoidMethodV(obj/cls=0x1002, method=0x1458 ANDROID_StorePhrase(ILjava/lang/String;)V, ...)
 [JNI] NewStringUTF('void') -> 0x1470
 [JNI] NewStringUTF('void') -> 0x1480
-[RUN] call 0x40570368 (Java_com_google_androidgamesdk_GameActivity_initializeNativeCode+0xa38): returned, x0=0x0, 0.81s
+[RUN] call 0x40570368 (Java_com_google_androidgamesdk_GameActivity_initializeNativeCode+0xa38): returned, x0=0x0, 0.66s
 [LIFECYCLE] Java -> onSurfaceChangedNative('0x50003c70', '0x100a', '0x1', '0x960', '0x438')
 [JAVA] Java calls native com/google/androidgamesdk/GameActivity.onSurfaceChangedNative(JLandroid/view/Surface;III)V -> 0x405703d0
 [VULKAN] vkCreateInstance(x0=0x67dfe510, x1=0x0, x2=0x42594988) lr=0x40179edc -> VK_ERROR_INCOMPATIBLE_DRIVER(-9) (stub, no Vulkan implementation)
@@ -235,7 +235,7 @@
 [ALOG] (5) threaded_app: PB2: game thread busy, not waiting any longer for APP_CMD_INIT_WINDOW
 [ANDROID] ANativeWindow_getWidth(window=0x3000a300) -> 2400x1080 (fake)
 [ANDROID] ANativeWindow_getHeight(window=0x3000a300) -> 2400x1080 (fake)
-[RUN] call 0x405703d0 (Java_com_google_androidgamesdk_GameActivity_initializeNativeCode+0xaa0): returned, x0=0x0, 0.08s
+[RUN] call 0x405703d0 (Java_com_google_androidgamesdk_GameActivity_initializeNativeCode+0xaa0): returned, x0=0x0, 0.04s
 [LIFECYCLE] Java -> onWindowFocusChangedNative('0x50003c70', '0x1')
 [JAVA] Java calls native com/google/androidgamesdk/GameActivity.onWindowFocusChangedNative(JZ)V -> 0x40570348
 [ALOG] (2) threaded_app: WindowFocusChanged: 0x50003c70 -- 1
@@ -246,8 +246,8 @@
 [JNI] CallStaticIntMethodV(obj/cls=0x1160, method=0x1170 displayCutout()I, ...)
 [JNI] CallStaticIntMethodV(obj/cls=0x1160, method=0x1178 ime()I, ...)
 [ALOG] (2) threaded_app: WindowInsetsChanged: 0x50003c70
-[RUN] call 0x405706d0 (Java_com_google_androidgamesdk_GameActivity_initializeNativeCode+0xda0): returned, x0=0x1, 0.00s
-[SUMMARY] import thunks called: 84 distinct symbols, 288 calls
-[SUMMARY]   top: __android_log_print x26, __cxa_atexit x25, malloc x23, pthread_mutex_lock x21, pthread_mutex_unlock x21, clock_gettime x14, memcpy x8, __system_property_get x7, strlen x7, write x7, free x7, pthread_cond_timedwait x5, pthread_cond_broadcast x4, ANativeWindow_acquire x4, ftell x4, fseek x4, getauxval x3, atoi x3, strtoll x3, memset x3, ALooper_pollOnce x3, read x3, ANativeWindow_getHeight x3, ANativeWindow_getWidth x3, fopen x3
+[RUN] call 0x405706d0 (Java_com_google_androidgamesdk_GameActivity_initializeNativeCode+0xda0): returned, x0=0x1, 0.01s
+[SUMMARY] import thunks called: 84 distinct symbols, 293 calls
+[SUMMARY]   top: __android_log_print x26, __cxa_atexit x25, malloc x23, pthread_mutex_lock x22, pthread_mutex_unlock x22, clock_gettime x15, memcpy x8, __system_property_get x7, strlen x7, write x7, free x7, pthread_cond_timedwait x5, pthread_cond_broadcast x4, memset x4, ANativeWindow_acquire x4, ftell x4, fseek x4, getauxval x3, atoi x3, strtoll x3, ALooper_pollOnce x3, read x3, ANativeWindow_getHeight x3, ANativeWindow_getWidth x3, fopen x3
 [SUMMARY] JNIEnv calls: 21 distinct, 15837 calls: GetMethodID x3985, DeleteLocalRef x3905, CallVoidMethodV x3904, NewStringUTF x3901, GetFieldID x27, RegisterNatives x22, GetIntField x17, CallObjectMethodV x17, FindClass x14, GetStaticMethodID x10, CallStaticIntMethodV x9, NewGlobalRef x7, ExceptionCheck x5, GetStringUTFChars x3, ReleaseStringUTFChars x3, CallIntMethodV x2, CallFloatMethodV x2, GetJavaVM x1, GetFloatField x1, GetObjectClass x1
 [SUMMARY] imports that fell through to the default neutral-0 path (0): 

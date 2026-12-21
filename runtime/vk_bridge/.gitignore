@@ -1,0 +1,6 @@
+# Local build output (the source and build.bat are tracked)
+*.dll
+*.obj
+*.lib
+*.exp
+build.log

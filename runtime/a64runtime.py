@@ -361,6 +361,7 @@ class Runtime:
         self.import_counts: dict[str, int] = {}
         self.unimpl: set[str] = set()
         self.class_tokens: dict[str, int] = {}
+        self.vk_bridge = None  # opt-in runtime/vk_bridge.py (--enable-vk-bridge)
         self.java_natives: dict[int, dict[str, tuple[str, int]]] = {}
         # cooperative scheduler state
         self.threads: dict[int, Thread] = {}
@@ -2061,6 +2062,9 @@ class Runtime:
             self.set_x0(0)
             return
         if n.startswith("vk"):
+            if self.vk_bridge is not None:
+                self.set_x0(self.vk_bridge.call(n, [x(i) for i in range(8)], uc.reg_read(UC_ARM64_REG_LR)))
+                return
             self.log.log("VULKAN", f"{n}(x0=0x{x(0):x}, x1=0x{x(1):x}, x2=0x{x(2):x}) lr=0x{uc.reg_read(UC_ARM64_REG_LR):x} -> VK_ERROR_INCOMPATIBLE_DRIVER(-9) (stub, no Vulkan implementation)", 5, key=n)
             self.set_x0(-9 & 0xFFFFFFFF)
             return
@@ -2705,15 +2709,21 @@ def main() -> int:
     ap.add_argument("--trace", action="store_true")
     ap.add_argument("--only", type=int, default=-1, help="only run .init_array[index]")
     ap.add_argument("--no-lifecycle", action="store_true", help="stop after initializeNativeCode")
+    ap.add_argument("--enable-vk-bridge", action="store_true",
+                    help="opt-in prototype: translate initial vk* calls to host vulkan-1.dll (default: disabled)")
     args = ap.parse_args()
 
     log_path = ROOT / "analysis" / "native_runtime.log"
     log = Logger(log_path)
     log.log("INIT", f"native_runtime prototype start, log={log_path}")
+    rt = None
     try:
         rt = Runtime(log)
         if args.trace:
             rt.enable_trace()
+        if args.enable_vk_bridge:
+            from vk_bridge import VulkanBridge
+            rt.vk_bridge = VulkanBridge(rt, log)
         lib = rt.lib
         base = rt.base
         if args.call in ("all", "init_array"):
@@ -2784,6 +2794,8 @@ def main() -> int:
                            + ", ".join(sorted(rt.unimpl)[:80]))
         return 0
     finally:
+        if rt is not None and rt.vk_bridge is not None:
+            rt.vk_bridge.close()
         log.close()
 
 

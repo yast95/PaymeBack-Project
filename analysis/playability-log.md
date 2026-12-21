@@ -41,3 +41,57 @@ AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · manual decompile/playabil
   calls / 15,837 calls. Details: `analysis/native-runtime.md`.
 
 AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · built the native user-mode aarch64 runtime prototype, traced engine start-up to the Vulkan blocker, documented results
+
+## 2026-12-21 — third pass: isolated opt-in Vulkan bridge prototype
+
+- Added `runtime/vk_bridge.py` (host `vulkan-1.dll` in-process, ctypes struct translation for the
+  initial instance/device queries, hidden Win32 test window, Android->Win32 surface substitution,
+  raw-argument logging + clean Vulkan errors for all other `vk*` calls).
+- Wired only behind `runtime/a64runtime.py --enable-vk-bridge` (default off; module not imported when
+  off). Flag-off run: normalised log identical to the previous baseline (253 lines, `vkCreateInstance`
+  still returns -9, 84 import symbols / 288 calls).
+- Flag-on run (`analysis/vk_bridge_run.log`): `vkCreateInstance` -> `VK_SUCCESS` (host instance with
+  `VK_KHR_surface` + `VK_KHR_win32_surface`), `vkCreateAndroidSurfaceKHR` -> host
+  `vkCreateWin32SurfaceKHR` on hidden window -> `VK_SUCCESS`, `vkEnumeratePhysicalDevices` x2 ->
+  1 device (`NVIDIA GeForce GTX 1650`, host API 1.4.357). `VK_LAYER_KHRONOS_validation` unavailable on
+  this host, skipped cleanly.
+- First wall of the bridge prototype: `vkEnumerateDeviceExtensionProperties` (LR `0x4016f4c0`)
+  not implemented -> `VK_ERROR_EXTENSION_NOT_PRESENT (-7)` -> engine calls
+  `ANDROID_ShowUnsupportedDevice(I)V` and re-enters the `sleep(1)` fatal loop. Details:
+  `analysis/vk-bridge.md`.
+
+AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · prototyped the opt-in Vulkan bridge, ran both modes and documented the new wall
+
+
+## 2026-12-21 - fourth pass: native x64 Vulkan bridge DLL and next device/surface handlers
+
+- Moved the bridge logic into `runtime/vk_bridge/vk_bridge.cpp` + `runtime/vk_bridge/build.bat`
+  (`runtime/vk_bridge/vk_bridge.dll`, x64, built cleanly with MSVC 14.51; no Vulkan SDK required).
+  `runtime/vk_bridge.py` loads the DLL and delegates every `vk*` call to `vkb_dispatch`, keeping
+  the existing pure-Python ctypes implementation as automatic fallback when the DLL is missing
+  or fails to load/init. `--enable-vk-bridge` remains off by default and `runtime/a64runtime.py`
+  is unchanged apart from the existing opt-in hook.
+- Added 17 translated entry points: the 8 instance/physical-device functions plus
+  `vkEnumerateDeviceExtensionProperties`, `vkGetPhysicalDeviceSurfaceSupportKHR`,
+  `vkGetPhysicalDeviceSurfaceCapabilitiesKHR`, `vkGetPhysicalDeviceSurfaceFormatsKHR`,
+  `vkGetPhysicalDeviceSurfacePresentModesKHR`, `vkCreateDevice`, `vkGetDeviceQueue`,
+  `vkGetDeviceProcAddr` and `vkGetInstanceProcAddr`. Proc-address queries return synthetic
+  guest-space trampolines routed back through `vk_bridge.py`, never host pointers. Guest
+  memory is accessed through Python read/write callbacks over the existing sparse Unicorn
+  regions; no Unicorn remapping was needed.
+- Flag-on run (`analysis/vk_bridge_run.log`): 20 `vk*` calls / 11 distinct functions. Engine
+  reached host `vkCreateDevice` (`VK_SUCCESS`), requested device extensions
+  `['VK_KHR_swapchain','VK_EXT_device_fault']`, queried queue families (5) and surface support
+  (family 0 supported), and asked `vkGetDeviceProcAddr` for `vkGetDeviceFaultInfoEXT` once
+  (synthetic trampoline `0x100024b0`).
+- First wall: `vkGetPhysicalDeviceFormatProperties` (first call LR `0x4016fc78`, format `0x7a`;
+  x4 total). Not implemented -> logs and returns void without writing `VkFormatProperties`;
+  engine then calls `ANDROID_ShowUnsupportedDevice(I)V` and enters the `sleep(1)` fatal loop.
+- Flag-off run: exit 0, 253 lines, no `[VKBRIDGE]`, `vkCreateInstance` still returns
+  `VK_ERROR_INCOMPATIBLE_DRIVER (-9)`. Normalised log matches the baseline; only
+  timing-dependent summary counts vary (84 distinct import symbols, 288-293 calls).
+- Native self-test with synthetic sparse guest memory passed all 17 handlers, `VK_INCOMPLETE`
+  short-buffer cases, pNext translation, synthetic proc addresses, unknown fallbacks, and the
+  missing-DLL fallback. Details: `analysis/vk-bridge.md`.
+
+AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · implemented and built the native x64 Vulkan bridge DLL, wired delegation with fallback, self-tested all handlers and documented both run modes
