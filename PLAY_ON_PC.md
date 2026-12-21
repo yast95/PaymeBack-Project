@@ -31,3 +31,11 @@ It boots the AVD, checks `ro.dalvik.vm.native.bridge`, installs the base + 19 co
 Options: `-Avd <name>`, `-Headless`, `-NoStart`, `-BootTimeoutSec 600`, `-ShowLog`.
 
 If the script exits with code 2, hardware acceleration is still missing: it prints the exact commands above.
+
+## Alternative: native user-mode prototype (experimental, not playable)
+
+`runtime/a64runtime.py` runs the title's real aarch64 engine code directly on the PC CPU with Unicorn 2.1.4
+(no emulator, no VM). It executes `.init_array`, `JNI_OnLoad`, `initializeNativeCode`, the GameActivity
+lifecycle and the engine's start-up (asset phrases, audio attempt) but stops at Vulkan: there is no Vulkan
+implementation, the engine reports `ANDROID_ShowUnsupportedDevice` and parks in `sleep(1)`. It is an analysis
+tool, not a way to play. Details: [`analysis/native-runtime.md`](analysis/native-runtime.md).

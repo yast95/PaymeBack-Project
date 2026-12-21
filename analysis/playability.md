@@ -119,6 +119,17 @@ realistic and is not the path taken.
 - Online features (Photon multiplayer, cloud save, Play Games, ads/IAP) depend on Google Play services and a
   network/account; offline play of the core game is the realistic target.
 
+## Native user-mode runtime prototype (no emulator): what runs and where it stops
+
+A second approach was prototyped after the emulator path was blocked: drive the title's real aarch64
+`libpayback3.so` directly on the PC CPU with a project-local user-mode runtime (`runtime/a64runtime.py`,
+Unicorn Engine 2.1.4). It does execute the engine and the Google GameActivity lifecycle, but it hits a hard
+wall at **Vulkan**: the engine is Vulkan-only, `vkCreateInstance` fails (no Vulkan implementation in the
+prototype), and the engine calls `ANDROID_ShowUnsupportedDevice(I)V` and parks in `while (1) sleep(1);`.
+The prototype therefore does not make the title playable; it documents exactly which platform services a
+no-emulator port would require (a full Vulkan translation layer first, then OpenSLES audio, input, Java
+callbacks). Full details, evidence and reproduction command: `analysis/native-runtime.md`.
+
 ## Artefacts written in this pass
 
 | Path | What |
@@ -129,7 +140,10 @@ realistic and is not the path taken.
 | `scripts/play_on_pc.ps1`, `play_on_pc.cmd` | one-command emulator install + launch pipeline |
 | `analysis/emulator_boot.out`, `analysis/emulator_boot.err` | evidence of the unaccelerated boot failure |
 | `analysis/playability.md`, `analysis/playability-log.md` | this verdict and its dated log |
+| `runtime/a64runtime.py`, `runtime/disasm.py` | user-mode aarch64 runtime prototype (Unicorn 2.1.4) and disassembly helper |
+| `analysis/native-runtime.md`, `analysis/native_runtime.log` | prototype report and log of the last full run |
 
-`decompiled/` and `extracted/` contain the title's own code/data and must never be committed (see `AGENTS.md`).
+`decompiled/`, `extracted/`, `.runtime-data/` and `tools/pylib/` contain the title's own code/data or local
+tooling and must never be committed (see `AGENTS.md`).
 
-AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · decompiled and fingerprinted the local package, wrote ELF report and the emulator install/launch pipeline
+AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · decompiled and fingerprinted the local package, wrote ELF report and the emulator install/launch pipeline; built the user-mode aarch64 runtime prototype and documented its Vulkan blocker

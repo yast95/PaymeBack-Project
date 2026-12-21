@@ -32,6 +32,7 @@ from unicorn.arm64_const import (  # noqa: E402
     UC_ARM64_REG_X4, UC_ARM64_REG_X5, UC_ARM64_REG_X6, UC_ARM64_REG_X7,
     UC_ARM64_REG_X8, UC_ARM64_REG_SP, UC_ARM64_REG_PC, UC_ARM64_REG_LR,
     UC_ARM64_REG_FP, UC_ARM64_REG_TPIDR_EL0, UC_ARM64_REG_D0,
+    UC_ARM64_REG_NZCV, UC_ARM64_REG_Q0,
 )
 
 UC_X = [UC_ARM64_REG_X0 + i for i in range(29)] + [UC_ARM64_REG_LR]
@@ -43,15 +44,17 @@ UC_D = [UC_ARM64_REG_D0 + i for i in range(8)]
 STUB_BASE = 0x1000_0000
 STUB_SIZE = 0x20_0000          # 131072 thunks x 16 bytes
 TLS_BASE = 0x2000_0000
-TLS_SIZE = 0x1_0000
+TLS_SIZE = 0x10_0000             # 1 MB: thread pointer blocks (4 KB per thread, 4 KB errno)
 FAKE_BASE = 0x3000_0000        # JVM / JNIEnv tables, tokens, data objects
 FAKE_SIZE = 0x10_0000
 IMAGE_BASE = 0x4000_0000
 HEAP_BASE = 0x5000_0000
 HEAP_SIZE = 0x1000_0000        # 256 MB
 STACK_BASE = 0x6000_0000
-STACK_SIZE = 0x80_0000         # 8 MB
+STACK_SIZE = 0x800_0000        # 128 MB shared region, 2 MB per thread
+THREAD_STACK = 0x20_0000
 SENTINEL = 0x7000_0000
+MASK64 = 0xFFFFFFFFFFFFFFFF
 
 RET_A64 = struct.pack("<I", 0xD65F03C0)
 NOP_A64 = struct.pack("<I", 0xD503201F)
@@ -150,6 +153,22 @@ class Elf:
                 for i in range(sz // entsz):
                     r_off, r_info, r_add = struct.unpack_from("<QQq", d, off + i * entsz)
                     self.rela.append((r_off, r_info & 0xFFFFFFFF, r_info >> 32, r_add))
+
+        # Android packed relative relocations: DT_ANDROID_RELR (0x6fffe000),
+        # DT_ANDROID_RELRSZ (0x6fffe001), DT_ANDROID_RELRENT (0x6fffe003).
+        self.relr: list[int] = []
+        if 0x6FFFE000 in self.dynamic and 0x6FFFE001 in self.dynamic:
+            relr_va = self.dynamic[0x6FFFE000][0]
+            relr_sz = self.dynamic[0x6FFFE001][0]
+            relr_off = self._va_to_off(relr_va)
+            n = relr_sz // 8
+            self.relr = list(struct.unpack_from(f"<{n}Q", d, relr_off))
+
+    def _va_to_off(self, va: int) -> int:
+        for vaddr, off, filesz, _ in self.segments():
+            if vaddr <= va < vaddr + filesz:
+                return off + (va - vaddr)
+        raise ValueError(f"vaddr 0x{va:x} not in any PT_LOAD")
 
     @staticmethod
     def _cstr(buf: bytes, o: int) -> bytes:
@@ -282,6 +301,34 @@ class Logger:
             self.fh.close()
 
 
+class Thread:
+    """A cooperative user-mode thread: saved aarch64 context + its own stack/TLS."""
+
+    def __init__(self, tid: int, handle: int, tls: int):
+        self.tid = tid
+        self.handle = handle
+        self.name = "main" if tid == 0 else f"t{tid}"
+        self.regs = [0] * 31          # x0..x30 (x30 = LR)
+        self.sp = 0
+        self.pc = 0
+        self.nzcv = 0
+        self.q = [0] * 32
+        self.tls = tls
+        self.state = "runnable"       # runnable | blocked | done
+        self.wait_kind = None
+        self.wait_obj = None
+        self.wait_mutex = None
+        self.pending_ret = 0
+        self.exit_sentinel = SENTINEL + 0x100 + tid * 8
+        self.retval = 0
+        self.on_exit = None
+        self.join_retval_ptr = 0
+        self.specific: dict[int, int] = {}
+        self.looper = 0
+        self.wake_time: float | None = None
+        self.looper_out: tuple[int, int, int] | None = None
+
+
 class Runtime:
     def __init__(self, log: Logger, verbose: bool = True):
         self.log = log
@@ -305,15 +352,35 @@ class Runtime:
         self.thunk_index: dict[tuple[str, str], int] = {}
         self.dlsym_cache: dict[str, int] = {}
         self.files: dict[int, dict] = {}
+        self.file_objs: dict[int, dict] = {}
         self.next_fd = 10
         self.jstrings: dict[int, str] = {}
         self.next_token = 0x1000
         self.jni_counts: dict[str, int] = {}
-        self.tls_values: dict[int, int] = {}
-        self.mutex_state: dict[int, int] = {}
+        self.jni_method_info: dict[int, tuple[str, str, str]] = {}
+        self.import_counts: dict[str, int] = {}
+        self.unimpl: set[str] = set()
+        self.class_tokens: dict[str, int] = {}
+        self.java_natives: dict[int, dict[str, tuple[str, int]]] = {}
+        # cooperative scheduler state
+        self.threads: dict[int, Thread] = {}
+        self.cur: Thread | None = None
+        self.next_tid = 1
+        self.last_tid = None
+        self.yielded = False
+        self.mutex_owner: dict[int, int] = {}
+        self.mutex_waiters: dict[int, list[Thread]] = {}
+        self.cond_waiters: dict[int, list[Thread]] = {}
+        self.join_waiters: dict[int, list[Thread]] = {}
+        self.once_waiters: dict[int, list[Thread]] = {}
+        self.sem_state: dict[int, int] = {}
+        self.sem_waiters: dict[int, list[Thread]] = {}
+        self.loopers: dict[int, dict] = {}
+        self._looper_log_count = 0
         self.lib = Elf(ROOT / "extracted" / "arm64" / "lib" / "arm64-v8a" / "libpayback3.so")
         self.base = IMAGE_BASE
         self.assets_root = ROOT / "extracted" / "assets"
+        self.files_dir = ROOT / ".runtime-data" / "files"
         self.load_elf(self.lib)
         self.setup_jni()
         uc.hook_add(UC_HOOK_CODE, self._hook_thunk, begin=STUB_BASE, end=STUB_BASE + STUB_SIZE - 1)
@@ -342,6 +409,25 @@ class Runtime:
             if filesz:
                 uc.mem_write(self.base + vaddr, elf.data[off:off + filesz])
 
+        # Apply Android RELR packed relative relocations (each listed word += load bias).
+        relr_count = 0
+        loc = None
+        for entry in elf.relr:
+            if (entry & 1) == 0:
+                loc = entry
+                if loc:
+                    w = struct.unpack("<Q", bytes(uc.mem_read(self.base + loc, 8)))[0]
+                    uc.mem_write(self.base + loc, struct.pack("<Q", (w + self.base) & MASK64))
+                    relr_count += 1
+            else:
+                for bit in range(1, 64):
+                    if entry & (1 << bit):
+                        wloc = loc + bit * 8
+                        w = struct.unpack("<Q", bytes(uc.mem_read(self.base + wloc, 8)))[0]
+                        uc.mem_write(self.base + wloc, struct.pack("<Q", (w + self.base) & MASK64))
+                        relr_count += 1
+                loc += 63 * 8
+
         def resolve(name: str) -> int:
             if name in elf.export:
                 return self.base + elf.export[name][0]
@@ -366,8 +452,8 @@ class Runtime:
                 uc.mem_write(where, struct.pack("<Q", val))
                 self.log.log("RELOC", f"IRELATIVE at 0x{where:x} -> resolver 0x{val:x} (not resolved, called directly)")
         self.log.log("LOAD", f"{elf.path.name}: mapped at 0x{self.base:x}, "
-                              f"{len(elf.rela)} relocations, {len(elf.export)} defined symbols, "
-                              f"{len(elf.undef)} undefined")
+                              f"{len(elf.rela)} RELA entries, {relr_count} RELR relative entries applied, "
+                              f"{len(elf.export)} defined symbols, {len(elf.undef)} undefined")
 
     def _data_import(self, name: str) -> int:
         if name not in self.data_imports:
@@ -402,6 +488,7 @@ class Runtime:
             elif kind == "jvm":
                 self._h_jvm(name)
             else:
+                self.import_counts[name] = self.import_counts.get(name, 0) + 1
                 self._h_import(name)
         except StopExecution:
             self.stopped = True
@@ -464,7 +551,9 @@ class Runtime:
         return struct.unpack("<f", struct.pack("<I", bits))[0]
 
     def ret_float(self, val: float) -> None:
-        self.uc.reg_write(UC_D[0], struct.unpack("<Q", struct.pack("<f", val))[0])
+        bits = struct.unpack("<I", struct.pack("<f", val))[0]
+        cur = self.uc.reg_read(UC_D[0])
+        self.uc.reg_write(UC_D[0], (cur & 0xFFFFFFFF00000000) | bits)
 
     def ret_double(self, val: float) -> None:
         self.uc.reg_write(UC_D[0], struct.unpack("<Q", struct.pack("<d", val))[0])
@@ -483,6 +572,12 @@ class Runtime:
         addr = self.alloc(len(data) + 1)
         self.wr(addr, data + b"\x00")
         return addr
+
+    def new_jstring(self, text: str) -> int:
+        self.next_token += 8
+        tok = self.next_token
+        self.jstrings[tok] = text
+        return tok
 
     # ------------------------------------------------------------ hooks
     def _hook_mem_invalid(self, uc, access, address, size, value, user_data):
@@ -562,10 +657,207 @@ class Runtime:
 
     # --------------------------------------------------------------- setup
     def setup_regs(self) -> None:
+        main = Thread(tid=0, handle=0x2000, tls=TLS_BASE + 0x1000)
+        main.sp = STACK_BASE + STACK_SIZE - 0x1000
+        main.regs[30] = SENTINEL
+        main.exit_sentinel = SENTINEL
+        main.state = "runnable"
+        self.threads[0] = main
+        self.cur = main
+        self.restore_context(main)
+
+    # ------------------------------------------------- cooperative scheduler
+    def save_context(self, t: Thread, pc: int | None = None) -> None:
         uc = self.uc
-        uc.reg_write(UC_ARM64_REG_SP, STACK_BASE + STACK_SIZE - 0x1000)
-        uc.reg_write(UC_ARM64_REG_TPIDR_EL0, TLS_BASE + 0x1000)
-        uc.reg_write(UC_ARM64_REG_LR, SENTINEL)
+        for i in range(29):
+            t.regs[i] = uc.reg_read(UC_ARM64_REG_X0 + i)
+        t.regs[29] = uc.reg_read(UC_ARM64_REG_FP)
+        t.regs[30] = uc.reg_read(UC_ARM64_REG_LR)
+        t.sp = uc.reg_read(UC_ARM64_REG_SP)
+        t.pc = uc.reg_read(UC_ARM64_REG_PC) if pc is None else pc
+        t.nzcv = uc.reg_read(UC_ARM64_REG_NZCV)
+        t.q = [uc.reg_read(UC_ARM64_REG_Q0 + i) for i in range(32)]
+
+    def restore_context(self, t: Thread) -> None:
+        uc = self.uc
+        for i in range(29):
+            uc.reg_write(UC_ARM64_REG_X0 + i, t.regs[i])
+        uc.reg_write(UC_ARM64_REG_FP, t.regs[29])
+        uc.reg_write(UC_ARM64_REG_LR, t.regs[30])
+        uc.reg_write(UC_ARM64_REG_SP, t.sp)
+        uc.reg_write(UC_ARM64_REG_NZCV, t.nzcv)
+        for i in range(32):
+            uc.reg_write(UC_ARM64_REG_Q0 + i, t.q[i])
+        uc.reg_write(UC_ARM64_REG_TPIDR_EL0, t.tls)
+        uc.reg_write(UC_ARM64_REG_PC, t.pc)
+        self.cur = t
+
+    def thread_by_handle(self, handle: int) -> Thread | None:
+        for t in self.threads.values():
+            if t.handle == handle:
+                return t
+        return None
+
+    def block_current(self, kind: str, obj: int, ret: int = 0, mutex_reacquire: int | None = None) -> None:
+        """Block the running thread as if the stub returned `ret`; stop emulation to reschedule."""
+        t = self.cur
+        lr = self.uc.reg_read(UC_ARM64_REG_LR)
+        self.save_context(t, pc=lr)
+        t.regs[0] = ret & MASK64
+        t.state = "blocked"
+        t.wait_kind = kind
+        t.wait_obj = obj
+        t.wait_mutex = mutex_reacquire
+        self.yielded = True
+        self.uc.emu_stop()
+
+    def yield_current(self, ret: int = 0) -> None:
+        """Let other runnable threads run, then resume this one with `ret` in x0."""
+        t = self.cur
+        lr = self.uc.reg_read(UC_ARM64_REG_LR)
+        self.save_context(t, pc=lr)
+        t.regs[0] = ret & MASK64
+        t.state = "runnable"
+        self.yielded = True
+        self.uc.emu_stop()
+
+    def _make_runnable(self, t: Thread, ret: int = 0) -> None:
+        t.wake_time = None
+        if t.wait_mutex is not None:
+            # A cond-wait (or mutex wait) only completes once the mutex is owned again.
+            m = t.wait_mutex
+            t.wait_mutex = None
+            if self.mutex_owner.get(m) in (None, t.handle):
+                self.mutex_owner[m] = t.handle
+                t.regs[0] = ret & MASK64
+                t.wait_kind = None
+                t.wait_obj = None
+                t.state = "runnable"
+            else:
+                t.pending_ret = ret
+                t.wait_kind = "mutex"
+                t.wait_obj = m
+                t.state = "blocked"
+                self.mutex_waiters.setdefault(m, []).append(t)
+            return
+        t.regs[0] = ret & MASK64
+        t.wait_kind = None
+        t.wait_obj = None
+        t.state = "runnable"
+
+    def new_thread(self, pc: int, arg: int = 0, on_exit=None, name: str | None = None) -> Thread:
+        tid = self.next_tid
+        self.next_tid += 1
+        tls = TLS_BASE + 0x1000 + tid * 0x4000
+        t = Thread(tid=tid, handle=0x2000 + tid, tls=tls)
+        t.pc = pc
+        t.regs[0] = arg & MASK64
+        t.regs[30] = t.exit_sentinel
+        t.sp = (STACK_BASE + STACK_SIZE - 0x1000 - tid * THREAD_STACK) & ~0xF
+        t.on_exit = on_exit
+        t.state = "runnable"
+        if name:
+            t.name = name
+        self.threads[tid] = t
+        return t
+
+    def _on_thread_exit(self, t: Thread) -> None:
+        t.retval = t.regs[0]
+        for j in self.join_waiters.pop(t.tid, []):
+            if j.join_retval_ptr:
+                try:
+                    self.wr64(j.join_retval_ptr, t.retval)
+                except UcError:
+                    pass
+            self._make_runnable(j, 0)
+        if t.on_exit:
+            try:
+                t.on_exit(t)
+            except Exception as exc:  # noqa: BLE001
+                self.log.log("ERROR", f"on_exit of {t.name}: {exc!r}")
+
+    def _pick_thread(self) -> Thread | None:
+        # Round-robin over runnable threads, starting after the last one scheduled.
+        tids = sorted(self.threads)
+        start = 0
+        if self.last_tid is not None:
+            start = self.last_tid + 1
+        order = [i for i in tids if i >= start] + [i for i in tids if i < start]
+        for tid in order:
+            t = self.threads[tid]
+            if t.state == "runnable":
+                return t
+        return None
+
+    def _timeout_timedwaits(self, now: float | None = None) -> bool:
+        now = time.time() if now is None else now
+        woke = False
+        for t in list(self.threads.values()):
+            if t.state != "blocked" or t.wake_time is None or t.wake_time > now:
+                continue
+            if t.wait_kind == "cond_timed":
+                lst = self.cond_waiters.get(t.wait_obj, [])
+                if t in lst:
+                    lst.remove(t)
+                t.wake_time = None
+                self._make_runnable(t, 110)  # ETIMEDOUT
+                woke = True
+            elif t.wait_kind == "sleep":
+                t.wake_time = None
+                self._make_runnable(t, 0)
+                woke = True
+            elif t.wait_kind == "looper":
+                lp = self.loopers.get(t.wait_obj)
+                if lp and t in lp["waiters"]:
+                    lp["waiters"].remove(t)
+                t.wake_time = None
+                t.looper_out = None
+                self._make_runnable(t, (-3) & MASK64)  # ALOOPER_POLL_TIMEOUT
+                woke = True
+        return woke
+
+    def _mutex_handoff(self, m: int) -> None:
+        """Give a just-released mutex to the first blocked waiter and make it runnable."""
+        waiters = self.mutex_waiters.get(m, [])
+        while waiters:
+            w = waiters.pop(0)
+            if w.state == "blocked" and w.wait_kind == "mutex":
+                self.mutex_owner[m] = w.handle
+                w.wait_kind = None
+                w.wait_obj = None
+                w.regs[0] = w.pending_ret & MASK64
+                w.state = "runnable"
+                return
+
+    def _next_deadline(self) -> float | None:
+        ds = [t.wake_time for t in self.threads.values()
+              if t.state == "blocked" and t.wake_time is not None]
+        return min(ds) if ds else None
+
+    def _wake_cond(self, cv: int, n: int) -> int:
+        lst = self.cond_waiters.get(cv, [])
+        woken = 0
+        while lst and woken < n:
+            t = lst.pop(0)
+            if t.state == "blocked" and t.wait_kind in ("cond", "cond_timed"):
+                self._make_runnable(t, 0)
+                woken += 1
+        return woken
+
+    def make_main_context(self, addr: int, args: list[int]) -> None:
+        main = self.threads[0]
+        main.regs = [0] * 31
+        for i, a in enumerate(args[:8]):
+            main.regs[i] = a & MASK64
+        main.regs[30] = SENTINEL
+        main.sp = STACK_BASE + STACK_SIZE - 0x1000
+        main.pc = addr
+        main.exit_sentinel = SENTINEL
+        main.state = "runnable"
+        main.tls = TLS_BASE + 0x1000
+        main.nzcv = 0
+        main.q = [0] * 32
+        self.cur = main
 
     def setup_jni(self) -> None:
         """Fake JavaVM, JNIEnv and JNINativeInterface tables built from thunks."""
@@ -574,9 +866,10 @@ class Runtime:
         self.jvm_vtable = FAKE_BASE + 0x200
         self.env_addr = FAKE_BASE + 0x400
         self.jni_table = FAKE_BASE + 0x1000
-        # JNIInvokeInterface: reserved0..3, DestroyJavaVM, AttachCurrentThread,
-        # DetachCurrentThread, GetEnv, AttachCurrentThreadAsDaemon
-        jvm_names = ["Reserved0", "Reserved1", "Reserved2", "Reserved3", "DestroyJavaVM",
+        # JNIInvokeInterface: 3 reserved slots, then DestroyJavaVM,
+        # AttachCurrentThread, DetachCurrentThread, GetEnv,
+        # AttachCurrentThreadAsDaemon (jni.h layout, 8 pointers).
+        jvm_names = ["Reserved0", "Reserved1", "Reserved2", "DestroyJavaVM",
                      "AttachCurrentThread", "DetachCurrentThread", "GetEnv",
                      "AttachCurrentThreadAsDaemon"]
         for i, nm in enumerate(jvm_names):
@@ -618,16 +911,23 @@ class Runtime:
             return
         if name == "FindClass":
             s = self.rd_cstr(args[0]).decode("utf-8", "replace")
-            self.next_token += 8
-            tok = self.next_token
-            if show:
-                self.log.log("JNI", f"FindClass('{s}') -> fake class 0x{tok:x}")
+            if s in self.class_tokens:
+                tok = self.class_tokens[s]
+                if show:
+                    self.log.log("JNI", f"FindClass('{s}') -> cached class 0x{tok:x}")
+            else:
+                self.next_token += 8
+                tok = self.next_token
+                self.class_tokens[s] = tok
+                if show:
+                    self.log.log("JNI", f"FindClass('{s}') -> fake class 0x{tok:x}")
             self.set_x0(tok)
             return
         if name in ("GetMethodID", "GetStaticMethodID", "GetFieldID", "GetStaticFieldID"):
             cls, nm, sig = args[0], self.rd_cstr(args[1]).decode("utf-8", "replace"), self.rd_cstr(args[2]).decode("utf-8", "replace")
             self.next_token += 8
             tok = self.next_token
+            self.jni_method_info[tok] = (nm, sig, name)
             if show:
                 self.log.log("JNI", f"{name}(cls=0x{cls:x}, '{nm}', '{sig}') -> fake id 0x{tok:x}")
             self.set_x0(tok)
@@ -686,7 +986,20 @@ class Runtime:
         if name == "ReleaseStringUTFChars":
             return
         if name == "RegisterNatives":
-            self.log.log("JNI", f"RegisterNatives(cls=0x{args[0]:x}, methods=0x{args[1]:x}, n={args[2]})")
+            cls_tok, methods, n = args[0], args[1], args[2]
+            reg = self.java_natives.setdefault(cls_tok, {})
+            for i in range(n):
+                b = methods + i * 24
+                try:
+                    nm = self.rd_cstr(self.rd64(b)).decode("utf-8", "replace")
+                    sg = self.rd_cstr(self.rd64(b + 8)).decode("utf-8", "replace")
+                    fn = self.rd64(b + 16)
+                except UcError:
+                    break
+                reg[nm] = (sg, fn)
+                if c <= 30:
+                    self.log.log("JNI", f"  RegisterNatives  {nm}{sg} -> 0x{fn:x} ({self.describe(fn)})")
+            self.log.log("JNI", f"RegisterNatives(cls=0x{cls_tok:x}, n={n}) recorded {len(reg)} method(s) for class")
             self.set_x0(0)
             return
         if name == "GetArrayLength":
@@ -694,7 +1007,9 @@ class Runtime:
             return
         if name.startswith("Call") or name.startswith("CallStatic") or name.startswith("CallNonvirtual"):
             if show:
-                self.log.log("JNI", f"{name}(obj/cls=0x{args[0]:x}, method=0x{args[1]:x}, ...)")
+                info = self.jni_method_info.get(args[1])
+                mi = f"{info[0]}{info[1]}" if info else "?"
+                self.log.log("JNI", f"{name}(obj/cls=0x{args[0]:x}, method=0x{args[1]:x} {mi}, ...)")
             if name.endswith("FloatMethod") or name.endswith("FloatMethodV") or name.endswith("FloatMethodA"):
                 self.ret_float(0.0)
             elif name.endswith("DoubleMethod") or name.endswith("DoubleMethodV") or name.endswith("DoubleMethodA"):
@@ -1035,7 +1350,7 @@ class Runtime:
             self.ret_float(val) if n == "strtof" else self.ret_double(val)
             return
         if n == "__errno":
-            self.set_x0(TLS_BASE + 0x2000)
+            self.set_x0(self.cur.tls + 0x1000)
             return
         if n in ("wcstol", "wcstoul", "wcstoll", "wcstoull", "wcstod", "wcstof", "wcstold"):
             self.set_x0(0)
@@ -1069,16 +1384,10 @@ class Runtime:
             self.set_x0(-1)
             return
         if n in ("fprintf", "vfprintf", "printf", "puts", "fwrite", "fread", "fopen", "fclose", "fflush",
-                 "fgets", "fputs", "fputc", "vfprintf", "setvbuf", "fileno", "fdopen"):
-            if n == "fprintf":
-                fmt = self.rd_cstr(x(1))
-                ints = [x(2), x(3), x(4), x(5), x(6), x(7)] + [self.rd64(uc.reg_read(UC_ARM64_REG_SP) + 8 * i) for i in range(6)]
-                fps = [self.d(i) for i in range(8)]
-                self.log.log("STDIO", self._fmt(fmt, ints, fps)[:400])
-                self.set_x0(0)
-                return
-            self.log.log("STDIO", f"{n}(...) -> neutral", 5, key=n)
-            self.set_x0(0)
+                 "fgets", "fputs", "fputc", "fgetc", "vfprintf", "setvbuf", "fileno", "fdopen",
+                 "funopen", "fseek", "fseeko", "ftell", "ftello", "ferror", "feof", "fsync",
+                 "ftruncate", "open_memstream", "fscanf"):
+            self._h_stdio(n)
             return
 
         # ---- time / system -------------------------------------------
@@ -1099,6 +1408,21 @@ class Runtime:
             self.set_x0(0)
             return
         if n in ("nanosleep", "usleep", "sleep"):
+            if n == "sleep" and not getattr(self, "_fatal_dumped", False) and \
+                    uc.reg_read(UC_ARM64_REG_LR) == self.base + 0x1131e8:
+                # Engine fatal path on graphics init failure: while (1) sleep(1); after
+                # calling its error reporter. Dump the reporter's message strings once.
+                self._fatal_dumped = True
+                try:
+                    mid = self.rd64(self.base + 0x5E2578)
+                    info = self.jni_method_info.get(mid)
+                    mn = f"{info[0]}{info[1]}" if info else "unknown"
+                    obj = self.rd64(self.rd64(self.rd64(self.base + 0x5E24D8) + 0x10) + 0x18)
+                    self.log.log("FATAL", "engine entered fatal sleep loop after graphics init failure; "
+                                          f"it calls Java method id {mid:#x} ({mn}) on object 0x{obj:x} via "
+                                          f"CallVoidMethodV(env=0x{self.rd64(self.base + 0x5E24C8):x})")
+                except Exception as exc:  # noqa: BLE001
+                    self.log.log("FATAL", f"engine entered fatal sleep loop (could not resolve reporter call: {exc!r})")
             if n == "nanosleep":
                 req = x(0)
                 secs = self.rd64(req) + self.rd64(req + 8) / 1e9 if req else 0
@@ -1106,8 +1430,12 @@ class Runtime:
                 secs = x(0) / 1e6
             else:
                 secs = x(0)
-            time.sleep(min(max(secs, 0), 0.05))
-            self.set_x0(0)
+            if secs > 0:
+                # Cooperative sleep: park this thread until its wake time, keep others running.
+                self.cur.wake_time = time.time() + min(secs, 5.0)
+                self.block_current("sleep", 0)
+            else:
+                self.yield_current(0)
             return
         if n == "time":
             if x(0):
@@ -1219,41 +1547,138 @@ class Runtime:
             return
 
         # ---- pthread ------------------------------------------------
-        if n in ("pthread_mutex_lock", "pthread_mutex_unlock", "pthread_mutex_trylock", "pthread_mutex_init",
-                 "pthread_mutex_destroy", "pthread_mutex_timedlock", "pthread_mutexattr_init",
-                 "pthread_mutexattr_destroy", "pthread_mutexattr_settype", "pthread_mutexattr_setpshared",
-                 "pthread_cond_init", "pthread_cond_destroy", "pthread_cond_signal", "pthread_cond_broadcast",
-                 "pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_timedwait_monotonic_np",
-                 "pthread_condattr_init", "pthread_condattr_destroy", "pthread_condattr_setclock",
-                 "pthread_condattr_setpshared", "pthread_rwlock_init", "pthread_rwlock_destroy",
-                 "pthread_rwlock_rdlock", "pthread_rwlock_wrlock", "pthread_rwlock_unlock",
-                 "pthread_rwlock_tryrdlock", "pthread_rwlock_trywrlock", "pthread_rwlockattr_init",
-                 "pthread_rwlockattr_destroy", "pthread_spin_init", "pthread_spin_destroy",
-                 "pthread_spin_lock", "pthread_spin_unlock", "pthread_barrier_init", "pthread_barrier_destroy",
-                 "pthread_barrier_wait", "pthread_detach", "pthread_join", "pthread_atfork",
-                 "pthread_attr_init", "pthread_attr_destroy", "pthread_attr_setdetachstate",
-                 "pthread_attr_setstacksize", "pthread_attr_setschedpolicy", "pthread_attr_setinheritsched",
-                 "pthread_attr_setschedparam", "pthread_getschedparam", "pthread_setschedparam",
-                 "pthread_setname_np", "pthread_sigmask", "sem_init", "sem_destroy", "sem_post", "sem_wait",
-                 "sem_trywait", "sem_timedwait", "sem_getvalue"):
-            if n == "sem_getvalue" and x(1):
-                self.wr32(x(1), 0)
-            if n == "pthread_join":
-                self.log.log("PTHREAD", f"pthread_join(thread=0x{x(0):x}) -> 0 (threads are not scheduled)", 20, key=n)
+        if n in ("pthread_mutex_lock", "pthread_mutex_timedlock"):
+            m = x(0)
+            if m:
+                owner = self.mutex_owner.get(m)
+                if owner is not None and owner != self.cur.handle:
+                    self.mutex_waiters.setdefault(m, []).append(self.cur)
+                    self.cur.pending_ret = 0
+                    self.block_current("mutex", m)
+                    return
+                self.mutex_owner[m] = self.cur.handle
             self.set_x0(0)
             return
+        if n == "pthread_mutex_trylock":
+            m = x(0)
+            if m:
+                owner = self.mutex_owner.get(m)
+                if owner is not None and owner != self.cur.handle:
+                    self.set_x0(16)  # EBUSY
+                    return
+                self.mutex_owner[m] = self.cur.handle
+            self.set_x0(0)
+            return
+        if n == "pthread_mutex_unlock":
+            m = x(0)
+            if m and self.mutex_owner.get(m) == self.cur.handle:
+                self.mutex_owner.pop(m, None)
+                self._mutex_handoff(m)
+            self.set_x0(0)
+            return
+        if n == "pthread_mutex_init":
+            m = x(0)
+            if m:
+                self.mutex_owner.pop(m, None)
+            self.set_x0(0)
+            return
+        if n in ("pthread_mutex_destroy", "pthread_mutexattr_init", "pthread_mutexattr_destroy",
+                 "pthread_mutexattr_settype", "pthread_mutexattr_setpshared", "pthread_condattr_init",
+                 "pthread_condattr_destroy", "pthread_condattr_setclock", "pthread_condattr_setpshared",
+                 "pthread_rwlockattr_init", "pthread_rwlockattr_destroy", "pthread_attr_init",
+                 "pthread_attr_destroy", "pthread_attr_setdetachstate", "pthread_attr_setstacksize",
+                 "pthread_attr_setschedpolicy", "pthread_attr_setinheritsched", "pthread_attr_setschedparam",
+                 "pthread_getschedparam", "pthread_setschedparam", "pthread_setname_np", "pthread_sigmask",
+                 "pthread_atfork", "pthread_cond_init", "pthread_cond_destroy", "pthread_rwlock_init",
+                 "pthread_rwlock_destroy", "pthread_spin_init", "pthread_spin_destroy",
+                 "pthread_barrier_init", "pthread_barrier_destroy"):
+            self.set_x0(0)
+            return
+        if n in ("pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_timedwait_monotonic_np"):
+            cv, m = x(0), x(1)
+            if m and self.mutex_owner.get(m) == self.cur.handle:
+                self.mutex_owner.pop(m, None)
+                self._mutex_handoff(m)
+            self.cond_waiters.setdefault(cv, []).append(self.cur)
+            kind = "cond" if n == "pthread_cond_wait" else "cond_timed"
+            if kind == "cond_timed":
+                abstime = x(2)
+                try:
+                    sec = self.rd64(abstime)
+                    nsec = self.rd64(abstime + 8)
+                    self.cur.wake_time = sec + nsec / 1e9 if sec else time.time() + 0.05
+                except UcError:
+                    self.cur.wake_time = time.time() + 0.05
+            self.log.log("PTHREAD", f"{n}(cv=0x{cv:x}, mutex=0x{m:x}) by {self.cur.name} -> block", 20)
+            self.block_current(kind, cv, 0, mutex_reacquire=m)
+            return
+        if n in ("pthread_cond_signal", "pthread_cond_broadcast"):
+            cv = x(0)
+            woken = self._wake_cond(cv, 1 if n == "pthread_cond_signal" else 1 << 30)
+            if woken:
+                self.log.log("PTHREAD", f"{n}(cv=0x{cv:x}) woke {woken} thread(s)", 20)
+            self.set_x0(0)
+            return
+        if n in ("pthread_rwlock_rdlock", "pthread_rwlock_wrlock", "pthread_rwlock_unlock",
+                 "pthread_rwlock_tryrdlock", "pthread_rwlock_trywrlock", "pthread_spin_lock",
+                 "pthread_spin_unlock", "pthread_barrier_wait"):
+            self.set_x0(0)
+            return
+        if n == "pthread_detach":
+            t = self.thread_by_handle(x(0))
+            if t is not None:
+                t.join_retval_ptr = 0
+            self.set_x0(0)
+            return
+        if n == "pthread_join":
+            target = self.thread_by_handle(x(0))
+            if target is None or target.state == "done":
+                if target is not None and x(1):
+                    try:
+                        self.wr64(x(1), target.retval)
+                    except UcError:
+                        pass
+                self.set_x0(0)
+                return
+            target.join_retval_ptr = x(1)
+            self.join_waiters.setdefault(target.tid, []).append(self.cur)
+            self.log.log("PTHREAD", f"pthread_join({target.name}) by {self.cur.name} -> block", 20)
+            self.block_current("join", target.tid)
+            return
         if n == "pthread_self":
-            self.set_x0(0x1000)
+            self.set_x0(self.cur.handle)
             return
         if n == "pthread_equal":
             self.set_x0(1 if x(0) == x(1) else 0)
             return
         if n == "pthread_once":
             ctl, fn = x(0), x(1)
-            self.log.log("PTHREAD", f"pthread_once(ctl=0x{ctl:x}, init=0x{fn:x} {self.describe(fn)}) -> NOT RUN (stub)", 20, key=n)
-            if ctl:
-                self.wr32(ctl, 2)
-            self.set_x0(0)
+            if not ctl:
+                self.set_x0(0)
+                return
+            try:
+                st = self.rd32(ctl)
+            except UcError:
+                st = 0
+            if st == 2:
+                self.set_x0(0)
+                return
+            if st == 1:
+                self.once_waiters.setdefault(ctl, []).append(self.cur)
+                self.block_current("once", ctl)
+                return
+            self.wr32(ctl, 1)
+
+            def _once_done(_t, _ctl=ctl):
+                self.wr32(_ctl, 2)
+                for w in self.once_waiters.pop(_ctl, []):
+                    self._make_runnable(w, 0)
+
+            self.log.log("PTHREAD", f"pthread_once(ctl=0x{ctl:x}, init=0x{fn:x} {self.describe(fn)}) "
+                                    f"-> helper thread runs init", 20)
+            self.new_thread(fn, 0, on_exit=_once_done, name="once")
+            self.once_waiters.setdefault(ctl, []).append(self.cur)
+            self.block_current("once", ctl)
             return
         if n == "pthread_key_create":
             self.next_token += 8
@@ -1266,25 +1691,75 @@ class Runtime:
             self.set_x0(0)
             return
         if n == "pthread_getspecific":
-            self.set_x0(self.tls_values.get(x(0), 0))
+            self.set_x0(self.cur.specific.get(x(0), 0))
             return
         if n == "pthread_setspecific":
-            self.tls_values[x(0)] = x(1)
+            self.cur.specific[x(0)] = x(1)
             self.set_x0(0)
             return
         if n == "pthread_create":
             start, arg = x(2), x(3)
-            self.log.log("PTHREAD", f"pthread_create(thread_out=0x{x(0):x}, attr=0x{x(1):x}, "
-                                    f"start=0x{start:x} {self.describe(start)}, arg=0x{arg:x}) -> 0 (NOT SCHEDULED)",
-                          50, key=n)
+            t = self.new_thread(start, arg)
             if x(0):
-                self.wr64(x(0), 0x2000)
+                self.wr64(x(0), t.handle)
+            self.log.log("PTHREAD", f"pthread_create(thread_out=0x{x(0):x}, start=0x{start:x} {self.describe(start)}, "
+                                    f"arg=0x{arg:x}) -> handle=0x{t.handle:x} ({t.name}, runnable)", 50, key=n)
             self.set_x0(0)
             return
         if n == "pthread_getname_np":
-            name = b"main"
+            name = self.cur.name.encode()
             if x(1) and x(2):
                 self.wr(x(1), name[:max(x(2) - 1, 0)] + b"\x00")
+            self.set_x0(0)
+            return
+        if n == "pthread_exit":
+            t = self.cur
+            t.regs[0] = x(0)
+            self.save_context(t, pc=t.exit_sentinel)
+            t.state = "done"
+            self.log.log("PTHREAD", f"{t.name} called pthread_exit(0x{x(0):x})")
+            self._on_thread_exit(t)
+            self.yielded = True
+            self.uc.emu_stop()
+            return
+        # ---- semaphores ----------------------------------------------
+        if n == "sem_init":
+            self.sem_state[x(0)] = x(2)
+            self.set_x0(0)
+            return
+        if n == "sem_destroy":
+            self.set_x0(0)
+            return
+        if n == "sem_post":
+            sem = x(0)
+            waiters = self.sem_waiters.get(sem, [])
+            woken = False
+            while waiters:
+                w = waiters.pop(0)
+                if w.state == "blocked" and w.wait_kind == "sem":
+                    self._make_runnable(w, 0)
+                    woken = True
+                    break
+            if not woken:
+                self.sem_state[sem] = self.sem_state.get(sem, 0) + 1
+            self.set_x0(0)
+            return
+        if n in ("sem_wait", "sem_trywait", "sem_timedwait"):
+            sem = x(0)
+            cnt = self.sem_state.get(sem, 0)
+            if cnt > 0:
+                self.sem_state[sem] = cnt - 1
+                self.set_x0(0)
+                return
+            if n == "sem_trywait":
+                self.set_x0(-1)
+                return
+            self.sem_waiters.setdefault(sem, []).append(self.cur)
+            self.block_current("sem", sem)
+            return
+        if n == "sem_getvalue":
+            if x(1):
+                self.wr32(x(1), self.sem_state.get(x(0), 0))
             self.set_x0(0)
             return
 
@@ -1542,16 +2017,30 @@ class Runtime:
             self.log.log("ASSET", f"{n}('{self.files.get(x(0), {}).get('name', '?')}') -> -1 (not supported)", 10, key=n)
             self.set_x0(-1)
             return
-        if n.startswith("AAsset") or n.startswith("AConfiguration") or n.startswith("ALooper") or \
+        if n.startswith("ALooper_"):
+            self._h_alooper(n)
+            return
+        if n.startswith("AAsset") or n.startswith("AConfiguration") or \
                 n.startswith("ANativeWindow") or n.startswith("ASensor") or n.startswith("AInput") or \
                 n.startswith("ASensorManager") or n.startswith("ASensorEventQueue") or \
-                n.startswith("ALooper") or n.startswith("AWindow"):
-            if n == "ALooper_pollOnce" or n == "ALooper_pollAll":
-                self.log.log("ANDROID", f"{n}(timeout={x(0)}, ...) -> ALOOPER_POLL_TIMEOUT(-3)", 10, key=n)
-                self.set_x0(-3)
+                n.startswith("AWindow"):
+            if n == "ANativeWindow_fromSurface":
+                # A real Surface has no host window here; hand back a non-null token
+                # so the SDK continues and reports its own surface state to the app.
+                w = self.fake_ptr
+                self.fake_ptr += 0x100
+                self.log.log("ANDROID", f"{n}(surface=0x{x(1):x}) -> fake ANativeWindow 0x{w:x}")
+                self.set_x0(w)
                 return
-            if n == "ALooper_prepare" or n == "ALooper_forThread":
-                self.set_x0(self.jvm_addr + 0x100)
+            if n in ("ANativeWindow_getWidth", "ANativeWindow_getHeight"):
+                self.log.log("ANDROID", f"{n}(window=0x{x(0):x}) -> 2400x1080 (fake)", 5, key=n)
+                self.set_x0(2400 if "Width" in n else 1080)
+                return
+            if n in ("ANativeWindow_acquire", "ANativeWindow_release"):
+                self.set_x0(0)
+                return
+            if n == "ASensorManager_getInstanceForPackage":
+                self.set_x0(0x3000_9000)
                 return
             self.log.log("ANDROID", f"{n}(x0=0x{x(0):x}, x1=0x{x(1):x}) -> 0", 3, key=n)
             self.set_x0(0)
@@ -1562,15 +2051,17 @@ class Runtime:
             self.set_x0(self._data_import(n))
             return
         if n in ("slCreateEngine",):
-            self.log.log("SLES", f"slCreateEngine(...) -> SL_RESULT_SUCCESS? returning 0 without engine (stub)", 10, key=n)
-            self.set_x0(0)
+            # Report the feature as unsupported (SL_RESULT_CONTENT_UNSUPPORTED=9) so the
+            # engine skips audio setup instead of calling through a NULL SLObjectItf.
+            self.log.log("SLES", "slCreateEngine(...) -> SL_RESULT_CONTENT_UNSUPPORTED (no OpenSLES implementation)", 10, key=n)
+            self.set_x0(9)
             return
         if n.startswith("SL"):
             self.log.log("SLES", f"{n}(...) -> 0 (stub)", 3, key=n)
             self.set_x0(0)
             return
         if n.startswith("vk"):
-            self.log.log("VULKAN", f"{n}(x0=0x{x(0):x}, x1=0x{x(1):x}, x2=0x{x(2):x}) -> VK_ERROR_INCOMPATIBLE_DRIVER(-9) [stub]", 5, key=n)
+            self.log.log("VULKAN", f"{n}(x0=0x{x(0):x}, x1=0x{x(1):x}, x2=0x{x(2):x}) lr=0x{uc.reg_read(UC_ARM64_REG_LR):x} -> VK_ERROR_INCOMPATIBLE_DRIVER(-9) (stub, no Vulkan implementation)", 5, key=n)
             self.set_x0(-9 & 0xFFFFFFFF)
             return
         if n.startswith("inflate") or n.startswith("deflate") or n == "zlibVersion" or n.startswith("crc32") or n.startswith("adler32") or n.startswith("compress"):
@@ -1590,7 +2081,344 @@ class Runtime:
                 raise StopExecution(f"unresolved C++ exception symbol {n}")
             self.set_x0(0)
             return
-        self.log.log("UNIMPL", f"{n}(x0=0x{x(0):x}, x1=0x{x(1):x}, x2=0x{x(2):x}, x3=0x{x(3):x}) -> 0", 10, key=n)
+        self.unimpl.add(n)
+        self.log.log("UNIMPL", f"{n}(x0=0x{x(0):x}, x1=0x{x(1):x}, x2=0x{x(2):x}, x3=0x{x(3):x}) -> 0 [from {self.describe(uc.reg_read(UC_ARM64_REG_LR))}]", 10, key=n)
+        self.set_x0(0)
+
+    # ---------------------------------------------------------- ALooper (NDK)
+    def _looper_log(self, msg: str) -> None:
+        self._looper_log_count += 1
+        if self._looper_log_count <= 80:
+            self.log.log("LOOPER", msg)
+            if self._looper_log_count == 80:
+                self.log.log("LOOPER", "(further looper lines suppressed)")
+
+    def _looper_for_thread(self, t: Thread | None = None) -> int:
+        t = t or self.cur
+        if not t.looper:
+            addr = self.fake_ptr
+            self.fake_ptr += 0x100
+            t.looper = addr
+            self.loopers[addr] = {"owner": t.handle, "fds": {}, "waiters": [], "wake": False}
+        return t.looper
+
+    def _fd_ready(self, fd: int) -> bool:
+        ent = self.files.get(fd)
+        if not ent:
+            return False
+        kind = ent.get("kind")
+        if kind == "pipe_r":
+            return len(ent["buf"]) > 0
+        if kind == "eventfd":
+            return ent.get("counter", 0) > 0
+        return False
+
+    def _notify_fd(self, fd: int) -> None:
+        need_wake = False
+        for lp in self.loopers.values():
+            if fd in lp["fds"] and lp["waiters"]:
+                need_wake = True
+        if need_wake:
+            for la in list(self.loopers):
+                lp = self.loopers[la]
+                if fd in lp["fds"] and lp["waiters"]:
+                    self._looper_wake(la)
+
+    def _looper_wake(self, la: int) -> None:
+        lp = self.loopers.get(la)
+        if not lp:
+            return
+        for t in list(lp["waiters"]):
+            if t.state != "blocked" or t.wait_kind != "looper":
+                lp["waiters"].remove(t)
+                continue
+            ready = None
+            for fd in sorted(lp["fds"]):
+                if self._fd_ready(fd):
+                    ready = fd
+                    break
+            lp["waiters"].remove(t)
+            t.wake_time = None
+            out = t.looper_out
+            t.looper_out = None
+            if ready is not None:
+                info = lp["fds"][ready]
+                if out:
+                    outfd, outevents, outdata = out
+                    if outfd:
+                        self.wr32(outfd, ready)
+                    if outevents:
+                        self.wr32(outevents, 1)  # ALOOPER_EVENT_INPUT
+                    if outdata:
+                        self.wr64(outdata, info["data"])
+                ret = info["ident"] if info["ident"] != 0 else ready
+                if info["callback"]:
+                    self._looper_log(f"fd {ready} ready with C callback 0x{info['callback']:x} (callback not invoked)")
+                self._looper_log(f"wake {t.name}: fd {ready} ready -> pollOnce returns {ret:#x}")
+                self._make_runnable(t, ret)
+            elif lp.get("wake"):
+                lp["wake"] = False
+                self._looper_log(f"wake {t.name}: ALooper_wake -> pollOnce returns WAKE")
+                self._make_runnable(t, (-1) & MASK64)  # ALOOPER_POLL_WAKE
+            else:
+                # Spurious wake: keep it blocked on the same looper.
+                t.state = "blocked"
+                t.wait_kind = "looper"
+                t.wait_obj = la
+                t.looper_out = out
+                lp["waiters"].append(t)
+
+    def _h_alooper(self, n: str) -> None:
+        x = self.x
+        if n == "ALooper_prepare":
+            self.set_x0(self._looper_for_thread())
+            return
+        if n == "ALooper_forThread":
+            # On Android every Java thread already has a main looper prepared.
+            self.set_x0(self._looper_for_thread())
+            return
+        if n in ("ALooper_acquire", "ALooper_release"):
+            self.set_x0(0)
+            return
+        if n == "ALooper_addFd":
+            looper, fd, ident, events, cb, data = x(0), x(1), x(2), x(3), x(4), x(5)
+            la = looper or self._looper_for_thread()
+            lp = self.loopers.setdefault(la, {"owner": self.cur.handle, "fds": {}, "waiters": [], "wake": False})
+            lp["fds"][fd] = {"ident": ident, "events": events, "callback": cb, "data": data}
+            self.log.log("LOOPER", f"addFd(looper=0x{la:x}, fd={fd}, ident=0x{ident:x}, events=0x{events:x}, "
+                                  f"cb=0x{cb:x}, data=0x{data:x})")
+            self.set_x0(1)
+            return
+        if n == "ALooper_removeFd":
+            la = x(0) or self._looper_for_thread()
+            lp = self.loopers.get(la)
+            if lp and x(1) in lp["fds"]:
+                del lp["fds"][x(1)]
+                self.set_x0(1)
+            else:
+                self.set_x0(0)
+            return
+        if n == "ALooper_wake":
+            la = x(0) or self._looper_for_thread()
+            lp = self.loopers.get(la)
+            if lp:
+                lp["wake"] = True
+                self._looper_wake(la)
+            return
+        if n in ("ALooper_pollOnce", "ALooper_pollAll"):
+            timeout_ms = x(0)
+            if timeout_ms >= 0x80000000:
+                timeout_ms -= 1 << 32
+            outfd, outevents, outdata = x(1), x(2), x(3)
+            la = self._looper_for_thread()
+            lp = self.loopers[la]
+            for fd in sorted(lp["fds"]):
+                if self._fd_ready(fd):
+                    info = lp["fds"][fd]
+                    if outfd:
+                        self.wr32(outfd, fd)
+                    if outevents:
+                        self.wr32(outevents, 1)
+                    if outdata:
+                        self.wr64(outdata, info["data"])
+                    ret = info["ident"] if info["ident"] != 0 else fd
+                    self._looper_log(f"{self.cur.name}: pollOnce({timeout_ms}) -> fd {fd} ident {ret:#x} "
+                                     f"data {info['data']:#x}")
+                    if info["callback"]:
+                        self.log.log("LOOPER", f"fd {fd} has C callback 0x{info['callback']:x}; not invoked", 5, key=None) if False else None
+                    self.set_x0(ret)
+                    return
+            if lp.get("wake"):
+                lp["wake"] = False
+                self._looper_log(f"{self.cur.name}: pollOnce({timeout_ms}) -> WAKE")
+                self.set_x0((-1) & MASK64)
+                return
+            if timeout_ms == 0:
+                self._looper_log(f"{self.cur.name}: pollOnce(0) -> TIMEOUT")
+                self.set_x0((-3) & MASK64)
+                return
+            self.cur.wake_time = time.time() + timeout_ms / 1000.0 if timeout_ms > 0 else None
+            self.cur.looper_out = (outfd, outevents, outdata)
+            lp["waiters"].append(self.cur)
+            self._looper_log(f"{self.cur.name}: pollOnce({timeout_ms}) -> block on looper 0x{la:x}")
+            self.block_current("looper", la)
+            return
+        self.log.log("LOOPER", f"{n}(...) -> 0 (stub)", 5, key=n)
+        self.set_x0(0)
+
+    # ---------------------------------------------------------- stdio FILE*
+    def _fh_read(self, ent: dict, cnt: int) -> bytes:
+        if ent.get("host") is not None:
+            try:
+                return ent["host"].read(cnt)
+            except Exception:  # noqa: BLE001
+                return b""
+        bk = ent.get("bk")
+        if not bk or bk.get("data") is None:
+            return b""
+        data = bk["data"]
+        off = ent["pos"]
+        chunk = data[off:off + cnt]
+        ent["pos"] += len(chunk)
+        bk["pos"] = ent["pos"]
+        return chunk
+
+    def _fh_seek(self, ent: dict, off: int, whence: int) -> int:
+        if ent.get("host") is not None:
+            try:
+                ent["host"].seek(off, whence)
+                ent["pos"] = ent["host"].tell()
+                return 0
+            except Exception:  # noqa: BLE001
+                return -1
+        bk = ent.get("bk")
+        size = len(bk["data"]) if bk and bk.get("data") is not None else 0
+        base = 0 if whence == 0 else (ent["pos"] if whence == 1 else size)
+        ent["pos"] = max(0, base + off)
+        if bk is not None:
+            bk["pos"] = ent["pos"]
+        return 0
+
+    def _h_stdio(self, n: str) -> None:
+        x = self.x
+        objs = self.file_objs
+        if n == "fprintf":
+            fmt = self.rd_cstr(x(1))
+            sp = self.uc.reg_read(UC_ARM64_REG_SP)
+            ints = [x(2), x(3), x(4), x(5), x(6), x(7)] + [self.rd64(sp + 8 * i) for i in range(6)]
+            fps = [self.d(i) for i in range(8)]
+            self.log.log("STDIO", self._fmt(fmt, ints, fps)[:400])
+            self.set_x0(0)
+            return
+        if n == "funopen":
+            cookie, rfn, wfn, sfn, cfn = x(0), x(1), x(2), x(3), x(4)
+            h = self.alloc(0x40)
+            ent = {"kind": "funopen", "cookie": cookie, "read": rfn, "write": wfn, "seek": sfn,
+                   "close": cfn, "pos": 0, "bk": None, "host": None}
+            asset = self.files.get(cookie)
+            if asset and asset.get("data") is not None:
+                ent["bk"] = asset
+            objs[h] = ent
+            self.log.log("STDIO", f"funopen(cookie=0x{cookie:x}, read=0x{rfn:x}, write=0x{wfn:x}, "
+                                  f"seek=0x{sfn:x}, close=0x{cfn:x}) -> FILE 0x{h:x} "
+                                  f"({'backed by asset ' + asset.get('name', '?') if ent['bk'] else 'no backing'})")
+            self.set_x0(h)
+            return
+        if n == "fopen":
+            path = self.rd_cstr(x(0)).decode("utf-8", "replace")
+            mode = self.rd_cstr(x(1)).decode("utf-8", "replace")
+            host = None
+            try:
+                p = Path(path)
+                if not p.is_absolute():
+                    p = (self.files_dir if getattr(self, "files_dir", None) else ROOT / ".runtime-data" / "files") / path
+                p = p.resolve()
+                if str(p).startswith(str(ROOT.resolve())):
+                    pm = ("r" if "+" in mode else mode.replace("t", "").replace("b", "")) or "r"
+                    pm = {"r": "rb", "w": "wb", "a": "ab", "r+": "r+b", "w+": "w+b", "a+": "a+b"}.get(pm, "rb")
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    host = open(p, pm)
+            except Exception:  # noqa: BLE001
+                host = None
+            if host is None:
+                self.log.log("STDIO", f"fopen('{path}', '{mode}') -> NULL")
+                self.set_x0(0)
+                return
+            h = self.alloc(0x40)
+            objs[h] = {"kind": "fopen", "pos": 0, "bk": None, "host": host}
+            self.log.log("STDIO", f"fopen('{path}', '{mode}') -> FILE 0x{h:x} (host file)")
+            self.set_x0(h)
+            return
+        if n == "fread":
+            ptr, size, nmemb, h = x(0), x(1), x(2), x(3)
+            ent = objs.get(h)
+            if ent is None or size == 0:
+                self.set_x0(0)
+                return
+            data = self._fh_read(ent, size * nmemb)
+            if data:
+                self.wr(ptr, data)
+            self.set_x0(len(data) // size)
+            return
+        if n == "fwrite":
+            ptr, size, nmemb, h = x(0), x(1), x(2), x(3)
+            ent = objs.get(h)
+            data = self.rd(ptr, size * nmemb) if ptr else b""
+            if ent is not None and ent.get("host") is not None:
+                try:
+                    ent["host"].write(data)
+                except Exception:  # noqa: BLE001
+                    pass
+            elif h in (1, 2):
+                try:
+                    sys.stdout.write(data.decode("utf-8", "replace"))
+                except Exception:  # noqa: BLE001
+                    pass
+            self.set_x0(nmemb)
+            return
+        if n in ("fseek", "fseeko"):
+            h, off, whence = x(0), x(1), x(2)
+            if off >= (1 << 63):
+                off -= 1 << 64
+            ent = objs.get(h)
+            if ent is None:
+                self.set_x0(-1)
+                return
+            self.set_x0(self._fh_seek(ent, off, whence))
+            return
+        if n in ("ftell", "ftello"):
+            ent = objs.get(x(0))
+            self.set_x0(ent["pos"] if ent is not None else -1)
+            return
+        if n == "fclose":
+            h = x(0)
+            ent = objs.pop(h, None)
+            if ent is not None and ent.get("host") is not None:
+                try:
+                    ent["host"].close()
+                except Exception:  # noqa: BLE001
+                    pass
+            self.set_x0(0)
+            return
+        if n in ("fflush", "ferror", "feof", "setvbuf", "fsync"):
+            self.set_x0(0)
+            return
+        if n == "fileno":
+            self.set_x0(-1)
+            return
+        if n == "fgets":
+            buf, size, h = x(0), x(1), x(2)
+            ent = objs.get(h)
+            if ent is None or size <= 1:
+                self.set_x0(0)
+                return
+            out = bytearray()
+            while len(out) < size - 1:
+                ch = self._fh_read(ent, 1)
+                if not ch:
+                    break
+                out += ch
+                if ch == b"\n":
+                    break
+            if not out:
+                self.set_x0(0)
+                return
+            self.wr(buf, bytes(out) + b"\x00")
+            self.set_x0(buf)
+            return
+        if n == "fgetc":
+            ent = objs.get(x(0))
+            ch = self._fh_read(ent, 1) if ent is not None else b""
+            self.set_x0(ch[0] if ch else -1)
+            return
+        if n == "fputc":
+            self.set_x0(x(0) & 0xFF)
+            return
+        if n in ("fputs", "puts", "printf", "vfprintf", "fdopen", "open_memstream", "fscanf"):
+            self.log.log("STDIO", f"{n}(...) -> neutral", 5, key=n)
+            self.set_x0(-1 if n == "fscanf" else 0)
+            return
+        self.log.log("STDIO", f"{n}(...) -> neutral", 5, key=n)
         self.set_x0(0)
 
     def _do_snprintf(self, buf: int, size: int, fmt_ptr: int, arg_start: int) -> None:
@@ -1605,6 +2433,125 @@ class Runtime:
 
     def _h_syscall_stub(self, n: str) -> None:
         x = self.x
+        if n in ("pipe", "pipe2"):
+            pfd = x(0)
+            if not pfd:
+                self.set_x0(-1)
+                return
+            rfd = self.next_fd
+            wfd = self.next_fd + 1
+            self.next_fd += 2
+            buf = bytearray()
+            self.files[rfd] = {"kind": "pipe_r", "buf": buf, "peer": wfd}
+            self.files[wfd] = {"kind": "pipe_w", "buf": buf, "peer": rfd}
+            self.wr32(pfd, rfd)
+            self.wr32(pfd + 4, wfd)
+            self.log.log("SYS", f"{n}(flags=0x{x(1):x}) -> rfd={rfd} wfd={wfd}")
+            self.set_x0(0)
+            return
+        if n == "eventfd":
+            fd = self.next_fd
+            self.next_fd += 1
+            self.files[fd] = {"kind": "eventfd", "counter": x(0) & 0xFFFFFFFF}
+            self.set_x0(fd)
+            return
+        if n in ("fcntl", "fcntl64"):
+            fd, cmd = x(0), x(1)
+            # F_GETFL=3, F_SETFL=4, F_GETFD=1, F_SETFD=2, F_DUPFD=0
+            if cmd == 3:
+                self.set_x0(0x800)  # O_NONBLOCK
+            elif cmd == 0:
+                nfd = self.next_fd
+                self.next_fd += 1
+                if fd in self.files:
+                    self.files[nfd] = self.files[fd]
+                self.set_x0(nfd)
+            else:
+                self.set_x0(0)
+            return
+        if n == "close":
+            fd = x(0)
+            ent = self.files.get(fd)
+            if ent and ent.get("kind") == "pipe_r":
+                peer = self.files.get(ent.get("peer"))
+                if peer:
+                    peer["peer"] = None
+            self.files.pop(fd, None)
+            self.set_x0(0)
+            return
+        if n == "write":
+            fd, buf, cnt = x(0), x(1), x(2)
+            ent = self.files.get(fd)
+            if ent and ent.get("kind") == "pipe_w":
+                ent["buf"] += self.rd(buf, cnt)
+                peer = ent.get("peer")
+                if peer is not None:
+                    self._notify_fd(peer)
+                self.set_x0(cnt)
+                return
+            if ent and ent.get("kind") == "eventfd":
+                val = struct.unpack("<Q", self.rd(buf, 8))[0]
+                ent["counter"] = ent.get("counter", 0) + val
+                self._notify_fd(fd)
+                self.set_x0(8)
+                return
+            if fd in (1, 2):
+                try:
+                    sys.stdout.write(self.rd(buf, cnt).decode("utf-8", "replace"))
+                except Exception:  # noqa: BLE001
+                    pass
+                self.set_x0(cnt)
+                return
+            self.set_x0(cnt)
+            return
+        if n == "read":
+            fd, buf, cnt = x(0), x(1), x(2)
+            ent = self.files.get(fd)
+            if ent and ent.get("kind") == "pipe_r":
+                data = bytes(ent["buf"][:cnt])
+                del ent["buf"][:len(data)]
+                if data:
+                    self.wr(buf, data)
+                    self.set_x0(len(data))
+                else:
+                    self.set_x0(-1)  # EAGAIN (no errno plumbing)
+                return
+            if ent and ent.get("kind") == "eventfd":
+                if ent.get("counter", 0) > 0:
+                    val = ent["counter"]
+                    ent["counter"] = 0
+                    self.wr(buf, struct.pack("<Q", val))
+                    self.set_x0(8)
+                else:
+                    self.set_x0(-1)
+                return
+            self.set_x0(-1)
+            return
+        if n in ("poll", "ppoll"):
+            fds, nfds = x(0), x(1)
+            ready = 0
+            for i in range(min(nfds, 64)):
+                base = fds + i * 8
+                fd = self.rd32(base)
+                if self._fd_ready(fd):
+                    self.wr32(base + 6, 0x001)  # POLLIN
+                    ready += 1
+                else:
+                    self.wr32(base + 6, 0)
+            self.set_x0(ready)
+            return
+        if n in ("epoll_create", "epoll_create1"):
+            fd = self.next_fd
+            self.next_fd += 1
+            self.files[fd] = {"kind": "epoll"}
+            self.set_x0(fd)
+            return
+        if n == "epoll_ctl":
+            self.set_x0(0)
+            return
+        if n == "epoll_wait":
+            self.set_x0(0)
+            return
         if n in ("open", "open64", "openat"):
             if n == "openat":
                 at, path_arg = x(0), x(1)
@@ -1651,29 +2598,99 @@ class Runtime:
         self.set_x0(-1)
 
     # ------------------------------------------------------------ call
+    def java_call(self, cls_name: str, method: str, *args: int,
+                  obj: int = 0x1002, timeout_s: float = 20.0, yield_after: bool = False) -> int:
+        """Emulate the Java side invoking a native method registered via RegisterNatives."""
+        cls_tok = self.class_tokens.get(cls_name)
+        entry = self.java_natives.get(cls_tok, {}).get(method) if cls_tok is not None else None
+        if entry is None:
+            self.log.log("JAVA", f"no registered native {cls_name}.{method}; skipping")
+            return 0
+        sig, fn = entry
+        self.log.log("JAVA", f"Java calls native {cls_name}.{method}{sig} -> 0x{fn:x}")
+        return self.call(fn, args=[self.env_addr, obj, *args], timeout_s=timeout_s)
+
     def call(self, addr: int, argc: int = 0, args: list[int] | None = None, timeout_s: float = 20.0) -> int:
         uc = self.uc
         args = args or []
-        # Fresh stack frame for each call.
-        sp = STACK_BASE + STACK_SIZE - 0x2000
-        uc.reg_write(UC_ARM64_REG_SP, sp)
-        uc.reg_write(UC_ARM64_REG_LR, SENTINEL)
-        for i, a in enumerate(args[:8]):
-            uc.reg_write(UC_X[i], a & 0xFFFFFFFFFFFFFFFF)
+        self.make_main_context(addr, args)
         self.stopped = False
+        self.yielded = False
         t0 = time.time()
-        try:
-            uc.emu_start(addr, SENTINEL, timeout=int(timeout_s * 1_000_000), count=200_000_000)
-        except UcError as exc:
+        deadline = t0 + timeout_s
+        main = self.threads[0]
+        main_done = False
+        stop_reason = "unknown"
+        while True:
+            t = self._pick_thread()
+            if t is None:
+                # Nothing runnable: let timed waits expire, otherwise deadlock.
+                now = time.time()
+                if self._timeout_timedwaits(now):
+                    continue
+                nxt = self._next_deadline()
+                if nxt is not None:
+                    time.sleep(max(0.0, min(nxt - now, 0.02)))
+                    if time.time() >= deadline:
+                        stop_reason = "timeout"
+                        break
+                    continue
+                blocked = ", ".join(f"{th.name}:{th.wait_kind}" for th in self.threads.values()
+                                    if th.state == "blocked")
+                stop_reason = f"all threads blocked ({blocked})"
+                self.log.log("SCHED", f"deadlock: {stop_reason}")
+                break
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                stop_reason = "timeout"
+                break
+            self.restore_context(t)
+            self.last_tid = t.tid
+            self.yielded = False
+            until = SENTINEL if t is main else t.exit_sentinel
+            try:
+                uc.emu_start(t.pc, until, timeout=int(max(remaining, 0.001) * 1_000_000))
+            except UcError as exc:
+                pc = uc.reg_read(UC_ARM64_REG_PC)
+                self.log.log("UCERR", f"{exc} at pc=0x{pc:x} ({self.describe(pc)}) in {t.name}")
+                self.stopped = True
+                stop_reason = f"fault in {t.name}"
+                break
             pc = uc.reg_read(UC_ARM64_REG_PC)
-            self.log.log("UCERR", f"{exc} at pc=0x{pc:x} ({self.describe(pc)})")
+            if self.stopped:
+                self.save_context(t, pc=pc)
+                stop_reason = f"stopped in {t.name}"
+                break
+            if self.yielded:
+                # Context already saved by the blocking/yielding stub.
+                continue
+            if pc == until:
+                self.save_context(t, pc=pc)
+                if t is main:
+                    main_done = True
+                    break
+                t.state = "done"
+                self.log.log("PTHREAD", f"{t.name} exited (retval=0x{t.regs[0]:x})")
+                self._on_thread_exit(t)
+                continue
+            # Wall-clock timeout inside a single thread slice.
+            self.save_context(t, pc=pc)
+            stop_reason = f"timeout in {t.name} at 0x{pc:x} ({self.describe(pc)})"
+            break
         dt = time.time() - t0
-        pc = uc.reg_read(UC_ARM64_REG_PC)
-        done = pc == SENTINEL
-        x0 = uc.reg_read(UC_ARM64_REG_X0)
-        self.log.log("RUN", f"call 0x{addr:x} ({self.describe(addr)}): "
-                            f"{'returned' if done else 'STOPPED at 0x%x (%s)' % (pc, self.describe(pc))}, "
-                            f"x0=0x{x0:x}, {dt:.2f}s")
+        if main_done:
+            status = "returned"
+            pc = SENTINEL
+            x0 = main.regs[0]
+        elif self.stopped:
+            pc = uc.reg_read(UC_ARM64_REG_PC)
+            x0 = uc.reg_read(UC_ARM64_REG_X0)
+            status = f"STOPPED at 0x{pc:x} ({self.describe(pc)})"
+        else:
+            pc = uc.reg_read(UC_ARM64_REG_PC)
+            x0 = uc.reg_read(UC_ARM64_REG_X0)
+            status = f"INCOMPLETE ({stop_reason}); pc=0x{pc:x} ({self.describe(pc)})"
+        self.log.log("RUN", f"call 0x{addr:x} ({self.describe(addr)}): {status}, x0=0x{x0:x}, {dt:.2f}s")
         return x0
 
 
@@ -1687,6 +2704,7 @@ def main() -> int:
     ap.add_argument("--timeout", type=float, default=20.0)
     ap.add_argument("--trace", action="store_true")
     ap.add_argument("--only", type=int, default=-1, help="only run .init_array[index]")
+    ap.add_argument("--no-lifecycle", action="store_true", help="stop after initializeNativeCode")
     args = ap.parse_args()
 
     log_path = ROOT / "analysis" / "native_runtime.log"
@@ -1710,7 +2728,7 @@ def main() -> int:
                 if rt.stopped:
                     log.log("INIT", "stopped during init_array; aborting")
                     return 2
-        if args.call in ("all", "JNI_OnLoad"):
+        if args.call in ("all", "JNI_OnLoad", "initializeNativeCode"):
             jni_onload = base + lib.export["JNI_OnLoad"][0]
             log.log("INIT", "calling JNI_OnLoad(JavaVM*, NULL)")
             rt.call(jni_onload, args=[rt.jvm_addr, 0], timeout_s=args.timeout)
@@ -1719,15 +2737,51 @@ def main() -> int:
                 return 2
         if args.call in ("initializeNativeCode", "all"):
             fn = base + lib.export["Java_com_google_androidgamesdk_GameActivity_initializeNativeCode"][0]
-            log.log("INIT", f"calling initializeNativeCode at 0x{fn:x} with fake env/class/vm/activity")
-            # JNIEnv*, jclass, JavaVM*, jobject activity, jstring internalDataPath,
-            # jstring obbPath, jstring assetPath? (signature varies; pass neutral args)
-            rt.call(fn, args=[rt.env_addr, 0x1001, rt.jvm_addr, 0x1002, 0, 0, 0], timeout_s=args.timeout)
+            data_dir = ROOT / ".runtime-data"
+            data_dir.mkdir(exist_ok=True)
+            (data_dir / "files").mkdir(exist_ok=True)
+            (data_dir / "obb").mkdir(exist_ok=True)
+            js_files = rt.new_jstring(str(data_dir / "files"))
+            js_obb = rt.new_jstring(str(data_dir / "obb"))
+            js_ext = rt.new_jstring(str(data_dir / "files"))
+            asset_mgr = 0x1005
+            config_obj = 0x1007
+            log.log("INIT", f"calling initializeNativeCode at 0x{fn:x} with fake env/activity/vm/activity, "
+                            f"paths='{data_dir / 'files'}'")
+            handle = rt.call(fn, args=[rt.env_addr, 0x1002, js_files, js_obb, js_ext,
+                                       asset_mgr, 0, config_obj], timeout_s=args.timeout)
+            if handle and not rt.stopped and not args.no_lifecycle:
+                ga = "com/google/androidgamesdk/GameActivity"
+                surface = 0x100A
+                steps = [
+                    ("setInputConnectionNative", handle, 0),
+                    ("onStartNative", handle),
+                    ("onResumeNative", handle),
+                    ("onSurfaceCreatedNative", handle, surface),
+                    ("onSurfaceChangedNative", handle, surface, 1, 2400, 1080),
+                    ("onWindowFocusChangedNative", handle, 1),
+                    ("onWindowInsetsChangedNative", handle),
+                ]
+                for m, *a in steps:
+                    log.log("LIFECYCLE", f"Java -> {m}{tuple(hex(v) for v in a)}")
+                    rt.java_call(ga, m, *a, timeout_s=args.timeout)
+                    if rt.stopped:
+                        log.log("LIFECYCLE", f"stopped during {m}")
+                        break
         if args.call == "GameActivity_onCreate":
             fn = base + lib.export["GameActivity_onCreate"][0]
             log.log("INIT", f"calling GameActivity_onCreate at 0x{fn:x} with zeroed fake android_app")
             app = rt.alloc(0x400)
             rt.call(fn, args=[app, 0, 0], timeout_s=args.timeout)
+        called = sorted(rt.import_counts.items(), key=lambda kv: -kv[1])
+        log.log("SUMMARY", f"import thunks called: {len(called)} distinct symbols, "
+                           f"{sum(rt.import_counts.values())} calls")
+        log.log("SUMMARY", "  top: " + ", ".join(f"{k} x{v}" for k, v in called[:25]))
+        jni_sorted = sorted(rt.jni_counts.items(), key=lambda kv: -kv[1])
+        log.log("SUMMARY", f"JNIEnv calls: {len(jni_sorted)} distinct, {sum(rt.jni_counts.values())} calls: "
+                           + ", ".join(f"{k} x{v}" for k, v in jni_sorted[:20]))
+        log.log("SUMMARY", f"imports that fell through to the default neutral-0 path ({len(rt.unimpl)}): "
+                           + ", ".join(sorted(rt.unimpl)[:80]))
         return 0
     finally:
         log.close()
