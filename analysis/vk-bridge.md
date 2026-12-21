@@ -8,19 +8,21 @@ Scope: `runtime/vk_bridge/vk_bridge.cpp` + `runtime/vk_bridge/build.bat` (new x6
 Evidence logs: `analysis/vk_bridge_run.log` (flag on, `--call all --timeout 25`) and
 `analysis/native_runtime.log` (flag off, last default run).
 
-> **Correction (2026-12-21 hygiene pass):** the run recorded below is the last *successful
-> Windows* run, from the 17-handler build. The code has since grown to **29 native handlers**
-> (see the extended table under "Implemented functions"), including
-> `vkGetPhysicalDeviceFormatProperties`. Both modes were re-attempted on 2026-12-21 in a
-> Linux sandbox (`python runtime/a64runtime.py --call all --timeout 25`, with and without
-> `--enable-vk-bridge`, pinned deps from `requirements.txt`): exit 1 in both cases with
-> `FileNotFoundError: extracted/arm64/lib/arm64-v8a/libpayback3.so` — no local game copy is
-> present there, and the bridge is Windows-only (`windows.h`, `vk_bridge.dll`,
-> `vulkan-1.dll`). The retained logs are therefore still the 17-handler Windows evidence
-> (absolute user paths redacted to `<project-root>`), **not** a run of the current 29-handler
-> code. The exact new first wall after the 29 handlers is **not yet determined**; see
-> "Limits and next increment" for the exact Windows rerun that will reveal it. Do not treat
-> `vkGetPhysicalDeviceFormatProperties` as the current wall — it is implemented now.
+> **Update (2026-12-21, Windows rerun of the 29-handler build):** `runtime/vk_bridge/vk_bridge.cpp`
+> was rebuilt with MSVC 14.51 x64 (`runtime/vk_bridge/build.bat`) and the documented command was
+> run on the Windows host with the local `extracted/` copy:
+> `python runtime/a64runtime.py --call all --timeout 25 --enable-vk-bridge` (exit 0, backend
+> `native vk_bridge.dll`). Result: **20 `vk*` calls through the bridge over 11 distinct
+> functions, 0 unimplemented `vk*` functions hit**; host `VkInstance`, hidden Win32 window,
+> 1 Win32 surface and 1 host `VkDevice` were created. The engine still takes its graphics-init
+> failure path after the four `vkGetPhysicalDeviceFormatProperties` queries (formats `0x7a`,
+> `0x26`, `0x41`, `0x40`): `[FATAL] engine entered fatal sleep loop ... ANDROID_ShowUnsupportedDevice(I)V`.
+> **No missing `vk*` entry point was reached.** The next wall is therefore *not* a missing
+> translation: it is the engine's own format/feature validation, which rejects the host's
+> answers (format `0x41` returns `linearTilingFeatures=0x0 optimalTilingFeatures=0x0`, and the
+> engine's check around `0x4016fe64`..`0x4016fe98` branches to the fatal path `0x401131b0`).
+> `analysis/vk_bridge_run.log` now holds this 29-handler run (paths redacted to
+> `<project-root>`); the 17-handler evidence it replaced is superseded.
 
 ## Result
 
@@ -38,8 +40,11 @@ Evidence logs: `analysis/vk_bridge_run.log` (flag on, `--call all --timeout 25`)
   writing `VkFormatProperties`. After four such queries the engine took its graphics-init
   failure path: `ANDROID_ShowUnsupportedDevice(I)V` on the activity, then
   `while (1) sleep(1);`. No rendering, no window output; the title is still not playable
-  through this prototype. That function — and 11 more — are implemented in the current code;
-  the next wall must be established by rerunning on Windows (see Correction note above).
+  through this prototype. That function — and 11 more — are implemented in the current code.
+  The 2026-12-21 Windows rerun of the 29-handler build hit **0 unimplemented `vk*`
+  functions**: the engine still takes the same failure path after the four format queries,
+  so the current wall is its own format/feature validation (see the Update note above and
+  "Limits and next increment").
 - Without the flag, behaviour is strictly unchanged: `vkCreateInstance` still returns
   `VK_ERROR_INCOMPATIBLE_DRIVER (-9)`, `vk_bridge.py` is never imported, and the flag-off log
   has 253 lines with no `[VKBRIDGE]` line. Functional lines match the pre-change baseline;
@@ -263,10 +268,19 @@ created, hidden window created, 1 Win32 surface, 1 host device, 1 synthetic proc
   views, render passes, framebuffers, pipelines, shaders, samplers, descriptor pools/sets,
   command pools/buffers and every `vkCmd*` recording call, fences/semaphores, query pools,
   and the submit/acquire/present path — so nothing is ever drawn or presented.
-- **The exact first wall after the 29 handlers is unknown.** `vkGetPhysicalDeviceFormatProperties`
-  (the recorded 17-handler wall) is implemented now. To find the new wall on the Windows host
-  (the Linux sandbox attempted on 2026-12-21 has no `extracted/` game copy, no `vulkan-1.dll`
-  and cannot build `vk_bridge.cpp`, which includes `windows.h`):
+- **The first wall after the 29 handlers is the engine's own validation, not a missing `vk*`
+  translation.** The 2026-12-21 Windows rerun (exit 0, `backend=native vk_bridge.dll`) made
+  20 `vk*` calls over 11 distinct functions and hit **0 unimplemented `vk*` functions**
+  (`[VKBRIDGE] SUMMARY: ... unimplemented vk* functions hit (0): []`). After the four
+  `vkGetPhysicalDeviceFormatProperties` queries (formats `0x7a`, `0x26`, `0x41`, `0x40`) the
+  engine takes its graphics-init failure path: `[FATAL] engine entered fatal sleep loop ...
+  ANDROID_ShowUnsupportedDevice(I)V`. Format `0x41` comes back from the host with
+  `linearTilingFeatures=0x0 optimalTilingFeatures=0x0`; the engine's check around
+  `0x4016fe64`..`0x4016fe98` branches to the fatal path `0x401131b0` when it is unsatisfied.
+  So the next increment is to find which format/feature answer the engine rejects (log the
+  values the engine compares, or return a supported substitute for `0x41`), not to add a new
+  `vk*` handler. The 17-handler wall `vkGetPhysicalDeviceFormatProperties` is implemented now.
+  To reproduce:
 
   ```
   pip install -r requirements.txt
@@ -277,10 +291,11 @@ created, hidden window created, 1 Win32 surface, 1 host device, 1 synthetic proc
   copy analysis\native_runtime.log analysis\vk_bridge_run.log
   ```
 
-  The new wall is the first `[VULKAN] ... (not implemented in vk_bridge)` line (full
-  `x0..x7`/`lr` for the first 20 calls per unknown name) and the
-  `[VKBRIDGE] SUMMARY: ... unimplemented vk* functions hit` line at shutdown. Implement that
-  function next, in `vk_bridge.cpp` only (the Python fallback stays frozen), then rerun.
+  If a future run does hit a missing entry point, it shows up as the first
+  `[VULKAN] ... (not implemented in vk_bridge)` line (full `x0..x7`/`lr` for the first 20
+  calls per unknown name) and in the `[VKBRIDGE] SUMMARY: ... unimplemented vk* functions hit`
+  line at shutdown. Implement that function next, in `vk_bridge.cpp` only (the Python fallback
+  stays frozen), then rerun.
 - The engine passed a device pNext structure (`VkPhysicalDeviceFaultFeaturesEXT`) that is
   currently dropped; enabling it would require translating that layout and checking host
   support.

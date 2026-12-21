@@ -141,14 +141,16 @@ callbacks over the existing sparse Unicorn regions, and `vkGetDeviceProcAddr` /
 
 The bridge now passes `vkCreateInstance`, `vkCreateAndroidSurfaceKHR`, physical-device and
 device-extension enumeration, queue-family and surface-support queries, `vkCreateDevice` and
-`vkGetDeviceProcAddr` (`vkGetDeviceFaultInfoEXT`). The first wall is
-`vkGetPhysicalDeviceFormatProperties` (first call at LR `0x4016fc78`, format `0x7a`), which is
-outside the implemented set: the DLL logs it and returns `void` without writing
-`VkFormatProperties`, after which the engine calls `ANDROID_ShowUnsupportedDevice` and parks in
-`sleep(1)`. If the DLL is absent or fails to load, `runtime/vk_bridge.py` logs the exact reason
-and falls back to the pure-Python ctypes implementation. Details, the full ordered call list and
-both run logs: `analysis/vk-bridge.md`, `analysis/vk_bridge_run.log`. Without the flag the
-runtime behaviour is unchanged.
+`vkGetDeviceProcAddr` (`vkGetDeviceFaultInfoEXT`). The 29-handler build also implements
+`vkGetPhysicalDeviceFormatProperties`; the 2026-12-21 Windows rerun made 20 `vk*` calls over
+11 distinct functions and hit **0 unimplemented `vk*` functions**. The engine still calls
+`ANDROID_ShowUnsupportedDevice` and parks in `sleep(1)` after the four format queries
+(`0x7a`, `0x26`, `0x41`, `0x40`), so the current wall is the engine's own format/feature
+validation, not a missing translation. If the DLL is absent or fails to load,
+`runtime/vk_bridge.py` logs the exact reason and falls back to the pure-Python ctypes
+implementation. Details, the full ordered call list and both run logs:
+`analysis/vk-bridge.md`, `analysis/vk_bridge_run.log`. Without the flag the runtime behaviour
+is unchanged.
 
 ## Artefacts added in this pass
 
