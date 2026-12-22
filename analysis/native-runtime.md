@@ -62,15 +62,18 @@ Options: `--call init_array|JNI_OnLoad|initializeNativeCode|all`, `--only N` (si
 `--hold S` (`0`/negative = until the window is closed or Ctrl+C; the hold loop pumps Win32 messages
 and injects input), `--autotouch` (synthetic tap every 5 s during the hold), `--surface-size WxH`
 (override the surface size reported to `onSurfaceChanged`; default is the bridge window client size,
-e.g. `1264x681`, or `2400x1080` without a bridge window).
+e.g. `1264x681`, or `2400x1080` without a bridge window), `--capture-dir DIR` (save every frame the
+engine presents as `DIR/vk_0001.bmp`, `vk_0002.bmp`, ... read back from the Vulkan swapchain by the
+bridge; at most `PB_CAPTURE_MAX` frames, default 60).
 
 Notes:
 - `python` in a PowerShell prompt on this PC resolves to a 0-byte Windows Store stub; use `py -3`,
   the launcher `play_native.cmd`, or an explicit interpreter path (e.g. `scripts\verify.ps1 -Python <path>`).
 - The run needs the local `extracted/` copy, `tools/pylib` (Unicorn/Capstone) and
   `runtime/vk_bridge/vk_bridge.dll` (built by `runtime/vk_bridge/build.bat`).
-- Start-up takes ~2.5 minutes under emulation; a hold needs roughly 150 s more before the engine
-  enters its render loop and frames appear in the window.
+- Start-up takes ~75 s with the default native stubs (it was ~135 s before them); the engine then
+  presents two clear frames, and a hold needs roughly 150 s more of asset streaming before the engine
+  enters its draw/present loop and drawn frames appear in the window.
 - Run outputs go to `analysis/native_runtime.log`; the run creates only `.runtime-data/files` and
   `.runtime-data/obb` inside the project (ignored by git). Disassembly helper:
   `python runtime\disasm.py <runtime_va_hex> [count] [before]`.
@@ -90,6 +93,27 @@ Notes:
   `ANativeWindow*`, `AConfiguration*`, OpenSLES, Vulkan, zlib, pthread, stdio, `APerformanceHint_*`
   no-ops). Every unhandled import logs `[UNIMPL] <name>` and returns 0; the latest full run reports
   **0 imports on that fallback path**.
+- **Native aarch64 stubs** (`runtime/arm64_stubs.py`): hand-assembled aarch64 routines mapped at
+  `0x11000000` (outside the hooked thunk page) that `load_elf` and `dlsym` bind directly, so those calls
+  run in Unicorn's TCG engine with no Python hook. Enabled by default: `expf` and `sincosf` (the
+  engine calls `expf` ~8 M times per session; these two were the start-up bottleneck — start-up went
+  from ~133 s to ~75 s). Also implemented and tested but opt-in via `PB_NATIVE_STUBS=all` or a
+  comma-separated list: `memcpy`, `memmove`, `memset`, `memcmp`, `strncmp`, `strlen`, `strcmp`; the
+  copy/set/compare stubs have a slow path (size ≥ 2 KB / 1 KB) that tail-calls the Python thunk through
+  a literal-pool slot patched by the runtime, because the host C copy beats a TCG byte loop and the
+  thunk call keeps the scheduler's yield tick alive. Binding the libc stubs for all sizes made the
+  asset-streaming phase ~4x slower (measured: run32/run35 vs run34), which is why they are not
+  default. `PB_NO_NATIVE_STUBS=1` disables every stub; `tools/native_stubs_selftest.py` checks the
+  semantics, callee-saved registers, slow path and relocation targets.
+- **Frame capture**: `--capture-dir DIR` sets `PB_CAPTURE_DIR`; the bridge copies each presented
+  swapchain image to a readback staging buffer before `vkQueuePresentKHR` and writes `vk_NNNN.bmp`
+  (the engine's real Vulkan output, independent of other windows on the desktop). Bridge diagnostics
+  `PB_VK_LOG_ALL=1`, `PB_DEBUG_CLEAR` (forced red clear), `PB_DEBUG_BLEND` (opaque pipelines) and
+  per-frame pixel stats help separate capture, vertex/draw and fragment/texture issues: with
+  `PB_DEBUG_CLEAR=1` frame 1 is fully red (`860784/860784`). The bridge scales the engine's fixed
+  2400x1080 viewport/scissor to the window (default on), so captured frames show the engine's own
+  loading screen (orange gradient bar + spinner); `PB_WINDOW_W`/`PB_WINDOW_H` and
+  `PB_SURFACE_W`/`PB_SURFACE_H` override window/surface size (see `analysis/vk-bridge.md`).
 - **Fake Java VM / JNIEnv**: 233-slot JNIEnv table plus an 8-slot JavaVM table; class/method/field tokens
   (method IDs are stable per class+name+signature), fake strings, `RegisterNatives` recording (the 21
   `PaybackActivity` natives plus 24 GameActivity natives), and a minimal **Java object model** for
@@ -146,7 +170,10 @@ Notes:
   drains mouse/key events and `vkb_client_size` reports the client area.
 - **Debug aids**: `PB_WATCH_ADDR`/`PB_WATCH_LEN` install a memory-write watch (guest and Python-side
   writes) that logs `[WATCH]` lines with the call stack; `[UNIMPL]`/`[STOP]`/`[UCERR]`/`[FAULT]`
-  diagnostics include the resolved symbol/offset and the faulting thread.
+  diagnostics include the resolved symbol/offset and the faulting thread; every 10 s of hold the
+  runtime logs `[HOLD]` counters plus a compact thread map (`name=R|B(kind)@pc`, e.g.
+  `t63=R@0x4023db9c t26=B(join)@0x405a8c88`) showing which guest threads are runnable and where the
+  others are blocked; `--capture-dir` saves presented frames as BMP.
 
 ## Observed execution (final `--call all --enable-vk-bridge --show-window --hold` run)
 
@@ -187,8 +214,8 @@ Notes:
 ## Limits and what is still missing
 
 - **Speed**: frames render and present, but at ≈0.1 fps (one frame per 10–20 s of wall time) because
-  every guest instruction is interpreted by Unicorn; start-up to the hold takes ~2.5 minutes and the
-  engine's first ~150 s of hold are spent streaming assets. Whether the title is interactively
+  every guest instruction is interpreted by Unicorn; start-up to the hold takes ~75 s with the default
+  native stubs and the engine's first ~150 s of hold are spent streaming assets. Whether the title is interactively
   playable at that speed (menu navigation, gameplay) has not been evaluated.
 - **Audio**: OpenSLES still returns `SL_RESULT_CONTENT_UNSUPPORTED`; the engine runs silently.
 - **Java-side services** beyond the lifecycle and input events return neutral values (cloud save, Play
@@ -207,7 +234,9 @@ Notes:
 
 | Path | What |
 |---|---|
-| `runtime/a64runtime.py` | user-mode aarch64 runtime (ELF load + RELR, import/JNI/POSIX/ALooper shims, free-list heap, cooperative scheduler, GameActivity lifecycle driver, Java event object model, input injection, `--show-window`/`--hold`/`--autotouch`) |
+| `runtime/a64runtime.py` | user-mode aarch64 runtime (ELF load + RELR, import/JNI/POSIX/ALooper shims, free-list heap, cooperative scheduler, GameActivity lifecycle driver, Java event object model, input injection, native stubs wiring, `--show-window`/`--hold`/`--autotouch`/`--capture-dir`) |
+| `runtime/arm64_stubs.py` | hand-assembled aarch64 stubs for hot imports (`expf`, `sincosf` by default; `memcpy`, `memmove`, `memset`, `memcmp`, `strncmp`, `strlen`, `strcmp` opt-in) with a large-size slow path to the Python thunk |
+| `tools/native_stubs_selftest.py` | semantic selftest for the native stubs (no local copy of the title required) |
 | `runtime/disasm.py` | small Capstone disassembly helper for runtime addresses in `libpayback3.so` |
 | `runtime/vk_bridge.py` | Vulkan bridge Python side: native DLL delegation with guest-memory callbacks and mirror allocator, window show/pump/input helpers, pure-Python fallback |
 | `runtime/vk_bridge/vk_bridge.cpp` | native x64 Vulkan bridge (98 entry points, ASTC→RGBA8 substitution, guest-heap mirrors, synthetic proc addresses, window + input queue) |

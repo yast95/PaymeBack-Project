@@ -195,3 +195,63 @@ AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · completed the Vulkan brid
   tick (at most 8 input events processed per tick) and the old 400-event session cap was lifted.
 - `runtime/vk_bridge/build.bat` now requires an initialised MSVC environment (`INCLUDE` defined) before
   taking `cl` from PATH; otherwise it falls through to vswhere/vcvars64.
+
+## 2026-12-22 - sixth pass: native aarch64 import stubs, frame capture, black-frame diagnosis
+
+- `runtime/arm64_stubs.py`: hand-assembled aarch64 implementations of the hottest imported
+  libc/libm entry points, mapped outside the hooked thunk page (`NATIVE_BASE=0x11000000`) and bound
+  directly by `load_elf.resolve`/`dlsym` so they execute in Unicorn's TCG engine with no Python
+  round-trip. `expf` and `sincosf` (libm hot spots: ~8 M `expf` calls per session) are bound by
+  default, cutting start-up (`onSurfaceChangedNative`) from ~133 s to ~75 s. Opt-in libc stubs
+  (`memcpy`/`memmove`/`memset`/`memcmp`/`strncmp`/`strlen`/`strcmp`, with a large-size slow path
+  that returns to the Python thunk) are selectable via `PB_NATIVE_STUBS=all|...` and
+  `PB_NO_NATIVE_STUBS=1|...`; binding all of them regressed asset streaming ~4x because the streamer
+  threads starved the cooperative yield tick (every 512th Python import call) that lets the
+  deferred-upload submitter run. `tools/native_stubs_selftest.py` validates all stubs in CI
+  (`NATIVE_STUBS_QUICK=1`) and `scripts/verify.ps1`.
+- Frame capture for evidence: `--capture-dir DIR` / `PB_CAPTURE_DIR` makes the bridge read back the
+  presented swapchain image before `vkQueuePresentKHR` and write a 24-bit BMP (`vk_0001.bmp`, ...).
+  The capture barrier sets `srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT` so render-pass colour
+  writes are flushed before `CmdCopyImageToBuffer`.
+- Diagnostic instrumentation in the bridge: image-view / render-pass / framebuffer records,
+  `PB_VK_LOG_ALL=1` (unthrottled call log), `PB_DEBUG_CLEAR` (forced opaque red clear), and
+  `PB_DEBUG_FRAG` (constant-red fragment shader) to separate capture, vertex/draw and fragment
+  paths. Capture lines report `renderPassesTargetingImage`, `lastFramebuffer`, `nonzeroPixels`,
+  `maxChannel`, `sumRgb`.
+- Findings from runs 36-41 (210-215 s holds, exit 0, 0 faults, 0 unimplemented imports):
+  the engine's render loop runs (9 presents / 8 captured frames, 17 draws, 5 draw calls per frame,
+  138 `bindPoint=0` graphics pipeline binds, 938 graphics + 34 compute pipelines all `VK_SUCCESS`);
+  render passes target the captured swapchain image (`renderPassesTargetingImage=1..6`, colour
+  attachment `loadOp=CLEAR` black, `storeOp=STORE`), yet every captured frame has
+  `nonzeroPixels=0/860784`. With `PB_DEBUG_CLEAR=1`, frame 1 is fully red
+  (`860784/860784`, `maxChannel=255`), proving the render-pass/capture readback path works.
+  The barrier fix alone did not make the game's own frames non-black, so the black output comes
+  from the game's fragment stage/textures, not from the capture path. Deferred ASTC copies
+  (41 in run37, source from a device-local compute-output buffer) read back non-ASTC block bytes
+  (`00180000...`), causing 5,102 rejected blocks out of 4.58 M decoded; those uploads are skipped.
+- Regressions re-run: `verify.ps1` (4/4, 3/3 CTest passed), `vk_coverage.py --check` (93/93),
+  `native_stubs_selftest.py` (quick, passed), `vk_native_selftest.py`, `input_selftest.py`,
+  `vk_deferred_selftest.py` (all passed).
+
+### Follow-up: visible frames via viewport scaling (run44, 46, 47)
+
+- Root cause of the all-black captured frames found: the engine sets a fixed **2400x1080** dynamic
+  viewport/scissor regardless of surface size, so with the default 1264x681 swapchain its UI was
+  cropped off-screen. With `PB_WINDOW_W=2400 PB_WINDOW_H=1080` (window clamped by the 1920x1080
+  desktop to 1924x1061) run44 showed the first non-black pixels (`maxChannel=9 -> 35 -> 56`, a
+  right-edge orange gradient strip). With `PB_SURFACE_W=2400 PB_SURFACE_H=1080` (forcing the
+  reported surface/surface-capability/swapchain extent to 2400x1080) run46 rendered the full
+  2400x1080 design-resolution image: an orange gradient bar at (1899..1950, 452..627) plus a small
+  spinner near the top-right corner, brightness rising over frames (`maxChannel=59 -> 112 -> 148`).
+- Fix: the bridge now scales any dynamic viewport/scissor larger than the swapchain down uniformly
+  (letterboxed) in `h_vk_cmd_set_viewport`/`h_vk_cmd_set_scissor`, recording the scaled values in
+  `state_ops` so continuation segments after deferred-ASTC splits replay the same state. Opt out with
+  `PB_NO_VIEWPORT_SCALE=1`.
+- Run47 (default 1264x681 window, 215 s hold, `--capture-dir`, exit 0, 0 faults, 0 unimplemented
+  imports): 12,543 `vk*` calls / 84 functions, 938 graphics + 34 compute pipelines, 9 presents /
+  7 captured frames; frames 4-7 now show non-black game content (`3081 -> 3175 -> 3210 -> 3210`
+  nonzero pixels, `maxChannel=59 -> 112 -> 148 -> 170`), with the orange gradient bar and spinner
+  fully inside the window. ASTC 49 images / 110 copies / 4,583,090 blocks / 5,062 decode failures
+  (all from the 41 deferred compute-output copies, skipped); heap peak 396.7 MB. The game is still on
+  its loading screen (~0.1 fps under emulation): full play needs streaming to finish and Java
+  gameplay services that currently return neutral values.

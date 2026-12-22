@@ -440,6 +440,19 @@ class VulkanBridge:
             self.log.log("VKBRIDGE", f"ERROR vkb_show_window failed: {exc!r}")
             return False
 
+    def capture_window(self, path: str) -> bool:
+        """Save the bridge window's client area to a 24-bit BMP (GDI screen capture)."""
+        dll = self.native_dll
+        if dll is None or not hasattr(dll, "vkb_capture_window"):
+            return False
+        try:
+            dll.vkb_capture_window.argtypes = [ctypes.c_char_p]
+            dll.vkb_capture_window.restype = ctypes.c_int
+            return bool(dll.vkb_capture_window(str(path).encode("utf-8")))
+        except Exception as exc:  # noqa: BLE001
+            self.log.log("VKBRIDGE", f"ERROR vkb_capture_window failed: {exc!r}")
+            return False
+
     def pump_messages(self) -> bool:
         """Pump pending Win32 messages; returns True when the window was closed."""
         dll = self.native_dll

@@ -11,7 +11,7 @@ assets. Supply your own legitimate local copy of the title under `extracted/`
 | Path | What it is | Reality check |
 |---|---|---|
 | `scripts/play_on_pc.ps1` (+ `play_on_pc.cmd`) | Android emulator (x86_64 AVD with ARM translation) install/launch pipeline | **The full-play route**: real Android framework, real Vulkan (gfxstream), audio and input. Requires emulator hardware acceleration (Windows Hypervisor Platform or AEHD, Administrator step) — see `PLAY_ON_PC.md`. Not yet verified end-to-end on a booted emulator on this PC. |
-| `runtime/a64runtime.py` + `runtime/vk_bridge/` (+ `play_native.cmd`) | User-mode aarch64 runtime (Unicorn) that executes the game's real native code directly on the PC CPU, plus the opt-in native Vulkan bridge (`vk_bridge.py` / `vk_bridge.dll`) | **Working interactive prototype.** Boots the engine (`.init_array`, `JNI_OnLoad`, GameActivity lifecycle, asset streaming), completes its whole Vulkan initialisation on the host GPU (98 handlers = 100% of the 93 imported `vk*` symbols, 938 graphics + 34 compute pipelines, ASTC→RGBA8 texture substitution, swapchain acquire/present), shows a real Win32 window (`--show-window`) that stays alive (`--hold 0`) and accepts mouse/keyboard input mapped to Android touch/key events. After ~150 s of asset streaming the engine enters its render loop and draws real frames (9 render passes / 9 presents with `vkCmdDraw`/`vkCmdDrawIndexed` in a clean 240 s hold with 40 synthetic taps, 0 faults, 0 unimplemented imports). Still missing for a full session: ~0.1 fps under emulation, audio degraded (OpenSLES unsupported), Java gameplay services return neutral values. Details: `analysis/native-runtime.md`, `analysis/vk-bridge.md`. |
+| `runtime/a64runtime.py` + `runtime/vk_bridge/` (+ `play_native.cmd`) | User-mode aarch64 runtime (Unicorn) that executes the game's real native code directly on the PC CPU, plus the opt-in native Vulkan bridge (`vk_bridge.py` / `vk_bridge.dll`) | **Working interactive prototype.** Boots the engine (`.init_array`, `JNI_OnLoad`, GameActivity lifecycle, asset streaming), completes its whole Vulkan initialisation on the host GPU (98 handlers = 100% of the 93 imported `vk*` symbols, 938 graphics + 34 compute pipelines, ASTC→RGBA8 texture substitution, swapchain acquire/present), shows a real Win32 window (`--show-window`) that stays alive (`--hold 0`) and accepts mouse/keyboard input mapped to Android touch/key events. Hand-written aarch64 import stubs for the hot `libm` calls (`runtime/arm64_stubs.py`, default `expf`/`sincosf`, configurable via `PB_NATIVE_STUBS` / `PB_NO_NATIVE_STUBS`) cut start-up from ~133 s to ~75 s; `--capture-dir DIR` records the presented frames as BMPs. After ~150 s of asset streaming the engine enters its render loop and draws real frames (9 render passes / 9 presents with `vkCmdDraw`/`vkCmdDrawIndexed` in a clean hold, 0 faults, 0 unimplemented imports). The bridge scales the engine's 2400x1080 dynamic viewport/scissor to the window so the whole UI fits; captured frames show the engine's own loading screen (orange gradient bar and spinner) on a black background. Still missing for a full session: ~0.1 fps under emulation, audio degraded (OpenSLES unsupported), Java gameplay services return neutral values, and some compute-generated ASTC textures are skipped. Details: `analysis/native-runtime.md`, `analysis/vk-bridge.md`. |
 | `loader/` + `shims/` (C, CMake) | Symbol-inventory / diagnostic harness: loads `analysis/deps.txt`, registers implemented shims and 435 `[UNIMPL]` trampolines, validates config/VFS | **Cannot run game code.** Its only translation backend is `unavailable` (`loader/backend.c`); it executes zero ARM64 instructions. Useful for symbol accounting and smoke tests, not a port. Don't measure progress by shim count here. |
 
 Evidence for every claim above is in `analysis/playability.md` (why a native
@@ -56,6 +56,7 @@ Run the native user-mode runtime with the Vulkan bridge and its window
 play_native.cmd                       window visible until you close it (or Ctrl+C)
 play_native.cmd --hold 60             run 60 seconds then exit
 play_native.cmd --autotouch           also inject a synthetic tap every 5 seconds
+play_native.cmd --capture-dir .tmp\caps  save presented frames as BMPs for inspection
 ```
 
 or directly (Python 3.11+, e.g. `py -3`):
@@ -83,7 +84,8 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1
 ```
 
 It byte-compiles the Python sources, reports Vulkan bridge coverage against
-`analysis/deps.txt` (`python tools\vk_coverage.py`), then configures, builds
+`analysis/deps.txt` (`python tools\vk_coverage.py`), runs the native aarch64 import-stub
+self-test (`tools\native_stubs_selftest.py`, quick mode), then configures, builds
 and runs the C harness tests. `-SkipC` skips the C part on non-Windows hosts.
 
 CI runs the same checks on every push and pull request (`.github/workflows/ci.yml`).

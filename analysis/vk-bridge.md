@@ -9,8 +9,8 @@ Evidence: `analysis/native_runtime.log` (last `--call all --enable-vk-bridge --s
 
 ## Current state
 
-- `runtime/vk_bridge/build.bat` builds `runtime/vk_bridge/vk_bridge.dll` (~780 KB) with MSVC 14.51 x64
-  (`/O2 /EHsc /std:c++17 /W3`). The DLL loads the host `vulkan-1.dll` dynamically with `LoadLibraryA` /
+- `runtime/vk_bridge/build.bat` builds `runtime/vk_bridge/vk_bridge.dll` (~850 KB) with MSVC 14.51 x64
+  (`/O2 /EHsc /std:c++17 /W3`, links `user32.lib gdi32.lib`). The DLL loads the host `vulkan-1.dll` dynamically with `LoadLibraryA` /
   `GetProcAddress`; no Vulkan SDK, emulator or system change is required. If the DLL is missing or fails
   to load/init, `runtime/vk_bridge.py` logs the exact reason and falls back to the minimal pure-Python
   ctypes implementation (8 early handlers, frozen as fallback-only).
@@ -33,9 +33,52 @@ Evidence: `analysis/native_runtime.log` (last `--call all --enable-vk-bridge --s
   ASTC LDR image or image view, the bridge keeps the guest-visible handle but backs it with an RGBA8
   host image of the matching size, reports the substitute format's real properties for ASTC format
   queries (logged with `[ASTC->RGBA8 substitute]`), and decodes the guest's ASTC blocks on the CPU with
-  the vendored `astc_dec` decoder when the engine copies data into the image. Latest full run:
-  `images substituted=49; views substituted=49; copies decoded=74; blocks decoded=4578016; decode
-  failures=0; staging bytes=978771964`.
+  the vendored `astc_dec` decoder when the engine copies data into the image. Latest full run (run37):
+  `images substituted=49; views substituted=49; copies decoded=115; copies deferred to submit=41;
+  deferred uploads completed=41; blocks decoded=4,583,130; decode failures=5,102; staging
+  bytes=979,566,576`.
+- **Deferred ASTC copies**: when the guest records `vkCmdCopyBufferToImage` into an ASTC-substituted
+  image while the command buffer is still being recorded, the bridge splits the guest command buffer at
+  that call (`split_for_deferred_astc`): the prefix is ended, a marker segment (`PendingAstcCopy`: source
+  buffer, span offset/size, regions, destination image/layout) is appended, and a bridge-owned
+  continuation command buffer is started with the recorded pipeline/descriptor/push-constant/vertex/
+  index/viewport/scissor state replayed (`replay_cmd_state`). At `vkQueueSubmit` the bridge submits the
+  prefix, reads the source span back to a host-visible buffer, decodes the ASTC blocks on the CPU and
+  copies the RGBA8 result into the substituted image (`execute_deferred_astc`), then submits the
+  continuation. In the full 215 s runs (run36/37/39) 41 copies from a device-local compute-output
+  buffer needed deferral during the draw phase; the read-back span began with non-ASTC bytes
+  (`00180000...`), so 5,102 blocks were rejected by the decoder and those uploads were skipped rather
+  than uploading garbage. The exact GPU-side source layout for those compute-generated ASTC blocks
+  remains an open gap.
+- **Frame capture for evidence**: `--capture-dir DIR` in the runtime sets `PB_CAPTURE_DIR`; before every
+  `vkQueuePresentKHR` the bridge copies the presented swapchain image to a readback staging buffer
+  (`PRESENT_SRC_KHR → TRANSFER_SRC_OPTIMAL`, `vkCmdCopyImageToBuffer`, barrier back, submit + wait) and
+  writes a 24-bit BMP `DIR\vk_0001.bmp`, `vk_0002.bmp`, ... (at most `PB_CAPTURE_MAX`, default 60;
+  `vkCreateSwapchainKHR` adds `VK_IMAGE_USAGE_TRANSFER_SRC_BIT` to the requested `imageUsage` so the
+  presented image can be copied back). The layout barrier before `CmdCopyImageToBuffer` sets
+  `srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT` so render-pass colour writes are flushed.
+  This is the engine's real Vulkan output, independent of whatever other windows cover the desktop.
+  Capture lines report `renderPassesTargetingImage`, `lastFramebuffer`, `nonzeroPixels`, `maxChannel`
+  and `sumRgb`. Diagnostic env toggles: `PB_VK_LOG_ALL=1` (unthrottled call log), `PB_DEBUG_CLEAR`
+  (forced opaque red clear; frame 1 is then fully red `860784/860784`, `maxChannel=255`, proving the
+  render-pass/capture readback path works), and `PB_DEBUG_BLEND` (opaque, no-cull, no-depth pipelines).
+- **Surface / window size overrides**: the default window is 1280x720 (client 1264x681), which crops
+  the engine's 2400x1080 viewport to the point where its UI is off-screen and the captured frames look
+  all black. `PB_WINDOW_W` / `PB_WINDOW_H` set the window client size, and `PB_SURFACE_W` /
+  `PB_SURFACE_H` override `VkSurfaceCapabilitiesKHR.currentExtent`/`maxImageExtent` and the
+  `vkCreateSwapchainKHR` extent so the game renders at its full 2400x1080 design resolution even on a
+  1920x1080 desktop (the compositor clips presentation to the window). With `PB_SURFACE_W=2400
+  PB_SURFACE_H=1080` run46 showed the full 2400x1080 loading screen (orange gradient bar + spinner).
+- **Viewport scaling (default on)**: `h_vk_cmd_set_viewport` / `h_vk_cmd_set_scissor` uniformly scale
+  a dynamic viewport/scissor larger than the swapchain down to fit (letterboxed; `PB_NO_VIEWPORT_SCALE=1`
+  disables it), and store the scaled values in `CmdStateOp` so continuation segments replay them.
+  With the default 1264x681 window, run47's captured frames show the engine's own loading screen
+  (orange gradient bar + spinner) fully inside the window, `maxChannel` rising `59 -> 112 -> 148 ->
+  170` over frames 4-7.
+  A separate GDI helper `vkb_capture_window(path)` (BitBlt of the bridge window's client area to a BMP)
+  exists for local diagnostics but is not used for evidence because it captures the desktop pixels,
+  not the swapchain.
+
 - **Graphics pipelines**: the guest passes `VkPipelineShaderStageCreateInfo` records whose layout differs
   from the host ABI (`stage_infos` fix-up); the bridge copies them into host-shaped records before
   calling host `vkCreateGraphicsPipelines`. The latest run created **938 graphics pipelines** and
@@ -86,6 +129,7 @@ host vulkan-1.dll  ->  NVIDIA GeForce GTX 1650 (driver on this PC)
 | `vkb_pump_messages()` | pump the Win32 message queue; returns 1 once the window was closed |
 | `vkb_poll_input(out, max)` | drain queued input events (4 ints each: type, x, y, extra) |
 | `vkb_client_size(w, h)` | report the window client area in pixels |
+| `vkb_capture_window(path)` | save the bridge window's client area (desktop pixels via BitBlt) to a 24-bit BMP; local diagnostics only |
 
 ### Guest mirrors for `vkMapMemory`
 

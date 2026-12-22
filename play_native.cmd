@@ -7,6 +7,10 @@ rem
 rem   play_native.cmd                 window stays open until you close it (or Ctrl+C)
 rem   play_native.cmd --hold 60       run 60 seconds then exit
 rem   play_native.cmd --autotouch     also inject a synthetic tap every 5 seconds
+rem   play_native.cmd --capture-dir .tmp caps  save presented frames as BMPs
+rem Optional environment variables:
+rem   PB_SURFACE_W=2400 PB_SURFACE_H=1080   render at the game's design resolution
+rem   PB_WINDOW_W=2400 PB_WINDOW_H=1080     set the window client size
 set "ROOT=%~dp0"
 set "PY="
 where py >nul 2>nul && set "PY=py -3"

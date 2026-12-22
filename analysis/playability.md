@@ -135,13 +135,18 @@ real Win32 window (`--show-window`, launcher `play_native.cmd`) and keeps the gu
 returns handled). A 75 s hold with synthetic taps ran clean (no fault, 0 unimplemented imports, 938
 graphics + 34 compute pipelines, 2 presents).
 
-After ~150 s of asset streaming the engine enters its render loop and draws real frames into the window
-(9 render passes / 9 presents with `vkCmdDraw`/`vkCmdDrawIndexed` in a clean 240 s hold with 40
-synthetic taps), at about one frame every 10-20 s of wall-clock time.
+Hand-written aarch64 import stubs for the hot `libm` calls (`runtime/arm64_stubs.py`, default
+`expf`/`sincosf`) cut start-up from ~133 s to ~75 s. After ~150 s of asset streaming the engine enters
+its render loop and draws real frames into the window (9 render passes / 9 presents with
+`vkCmdDraw`/`vkCmdDrawIndexed` in a clean 215 s hold), at about one frame every 10-20 s of wall-clock
+time. The bridge scales the engine's fixed 2400x1080 dynamic viewport/scissor to the window; swapchain
+readback (`--capture-dir`) shows the engine's own loading screen (orange gradient bar and spinner on a
+black background), confirming the draw/present path is functional.
 
 It is still not a complete playable session: rendering advances at ~0.1 fps under emulation, audio is
-degraded (OpenSLES unsupported) and most Java gameplay services return neutral values. Full details,
-evidence and reproduction commands: `analysis/native-runtime.md`, `analysis/vk-bridge.md`.
+degraded (OpenSLES unsupported), some compute-generated ASTC textures are skipped, and most Java
+gameplay services return neutral values. Full details, evidence and reproduction commands:
+`analysis/native-runtime.md`, `analysis/vk-bridge.md`.
 
 ## Artefacts written in this pass
 

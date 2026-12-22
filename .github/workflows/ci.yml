@@ -44,6 +44,11 @@ jobs:
       - name: Vulkan bridge coverage report
         run: python tools/vk_coverage.py --check
 
+      - name: Native aarch64 stubs selftest (quick)
+        env:
+          NATIVE_STUBS_QUICK: "1"
+        run: python tools/native_stubs_selftest.py
+
   hygiene:
     name: Repository hygiene
     runs-on: ubuntu-latest

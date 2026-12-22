@@ -55,14 +55,22 @@ py -3 runtime\a64runtime.py --call all --timeout 900 --enable-vk-bridge --show-w
 
 (`python` in a PowerShell prompt on this PC is a 0-byte Windows Store stub; use `py -3`, `play_native.cmd`
 or an explicit interpreter path.) Needs `runtime\vk_bridge\vk_bridge.dll` (built by
-`runtime\vk_bridge\build.bat`) and the local `extracted/` copy. Start-up takes about 2.5 minutes under
-emulation before the hold begins; the window then accepts mouse (touch) and keyboard input.
+`runtime\vk_bridge\build.bat`) and the local `extracted/` copy. Hand-written aarch64 import stubs for
+the hot `libm` entry points (`expf`, `sincosf`, `runtime/arm64_stubs.py`) cut start-up to about 75 s
+before the hold begins; the window then accepts mouse (touch) and keyboard input. To record what the
+engine actually renders, pass `--capture-dir DIR` (writes `vk_NNNN.bmp` from the presented swapchain
+image via readback).
 
 After ~150 s of streaming assets the engine enters its render loop and draws real frames into the
-window (9 render passes / 9 presents with `vkCmdDraw`/`vkCmdDrawIndexed` in a 240 s hold), at roughly
-one frame every 10-20 s of wall-clock time because every guest instruction is interpreted.
+window (9 render passes / 9 presents with `vkCmdDraw`/`vkCmdDrawIndexed` in a 215 s hold), at roughly
+one frame every 10-20 s of wall-clock time because every guest instruction is interpreted. The bridge
+scales the engine's 2400x1080 viewport/scissor to fit the window, so the captured frames show the
+engine's own loading screen (an orange gradient bar and spinner on a black background). `--capture-dir
+DIR` saves those frames as BMPs; `PB_WINDOW_W`/`PB_WINDOW_H` and `PB_SURFACE_W`/`PB_SURFACE_H` can
+override the window/surface size.
 
-What it does not do yet: audio (OpenSLES unsupported), and most Java gameplay services (cloud save,
+What it does not do yet: audio (OpenSLES unsupported), some compute-generated ASTC textures are
+skipped, and most Java gameplay services (cloud save,
 Play Games, billing, ads) return neutral values. So it is a working interactive prototype that renders
 the engine's own frames and accepts input, not a complete playable session. Details and the remaining gaps:
 [`analysis/native-runtime.md`](analysis/native-runtime.md), [`analysis/vk-bridge.md`](analysis/vk-bridge.md).

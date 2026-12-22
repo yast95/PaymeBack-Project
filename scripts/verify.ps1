@@ -6,7 +6,8 @@
     Runs every check the repository can run without a local copy of the title:
       1. byte-compiles the Python sources
       2. reports Vulkan bridge coverage against analysis/deps.txt
-      3. configures, builds and tests the C harness (Windows x64 only)
+      3. runs the native aarch64 import-stub self-test (Unicorn, quick mode)
+      4. configures, builds and tests the C harness (Windows x64 only)
 
     Exits non-zero on the first failure. Nothing under extracted/ is read.
 
@@ -32,20 +33,31 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
-    Write-Host "== 1/3 Python byte-compile ==" -ForegroundColor Cyan
+    Write-Host "== 1/4 Python byte-compile ==" -ForegroundColor Cyan
     & $Python -m compileall -q runtime tools
     if ($LASTEXITCODE -ne 0) { throw "compileall failed" }
 
-    Write-Host "== 2/3 Vulkan bridge coverage ==" -ForegroundColor Cyan
+    Write-Host "== 2/4 Vulkan bridge coverage ==" -ForegroundColor Cyan
     & $Python tools\vk_coverage.py --check
     if ($LASTEXITCODE -ne 0) { throw "vk_coverage failed" }
 
+    Write-Host "== 3/4 Native aarch64 stubs selftest ==" -ForegroundColor Cyan
+    $prevQuick = $env:NATIVE_STUBS_QUICK
+    $env:NATIVE_STUBS_QUICK = "1"
+    try {
+        & $Python tools\native_stubs_selftest.py
+        if ($LASTEXITCODE -ne 0) { throw "native_stubs_selftest failed" }
+    } finally {
+        if ($null -eq $prevQuick) { Remove-Item Env:NATIVE_STUBS_QUICK -ErrorAction SilentlyContinue }
+        else { $env:NATIVE_STUBS_QUICK = $prevQuick }
+    }
+
     if ($SkipC) {
-        Write-Host "== 3/3 C harness skipped (-SkipC) ==" -ForegroundColor Yellow
+        Write-Host "== 4/4 C harness skipped (-SkipC) ==" -ForegroundColor Yellow
         return
     }
 
-    Write-Host "== 3/3 C harness build and tests ==" -ForegroundColor Cyan
+    Write-Host "== 4/4 C harness build and tests ==" -ForegroundColor Cyan
     $cmake = Get-Command cmake -ErrorAction SilentlyContinue
     if (-not $cmake) {
         $candidates = @(

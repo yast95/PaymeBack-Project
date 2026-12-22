@@ -22,6 +22,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools" / "pylib"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from arm64_stubs import build_blob as _build_arm64_stubs  # noqa: E402
 
 from unicorn import (  # noqa: E402
     Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_HOOK_CODE, UC_HOOK_MEM_INVALID,
@@ -45,6 +48,8 @@ UC_D = [UC_ARM64_REG_D0 + i for i in range(8)]
 # --------------------------------------------------------------------------
 STUB_BASE = 0x1000_0000
 STUB_SIZE = 0x20_0000          # 131072 thunks x 16 bytes
+NATIVE_BASE = 0x1100_0000      # hand-assembled aarch64 stubs for hot imports (not hooked)
+NATIVE_SIZE = 0x1_0000
 TLS_BASE = 0x2000_0000
 TLS_SIZE = 0x40_0000             # 4 MB: thread pointer blocks (16 KB per thread, up to 255 threads)
 FAKE_BASE = 0x3000_0000        # JVM / JNIEnv tables, tokens, data objects
@@ -332,7 +337,7 @@ class Thread:
 
 
 class Runtime:
-    def __init__(self, log: Logger, verbose: bool = True):
+    def __init__(self, log: Logger, verbose: bool = True, load_lib: bool = True):
         self.log = log
         self.verbose = verbose
         self.trace = False
@@ -350,6 +355,42 @@ class Runtime:
         uc.mem_map(STACK_BASE, STACK_SIZE, UC_PROT_ALL)
         uc.mem_map(SENTINEL, 0x1000, UC_PROT_ALL)
         uc.mem_write(SENTINEL, NOP_A64)
+        # Native aarch64 stubs for the hottest imported libc/libm functions
+        # (expf, memcpy, memset, ...). They live outside the hooked thunk page,
+        # so calls run directly in Unicorn's TCG engine with no Python hook.
+        uc.mem_map(NATIVE_BASE, NATIVE_SIZE, UC_PROT_ALL)
+        self.native_stubs: dict[str, int] = {}
+        self.native_blob = b""
+        self._native_slow_slots: dict[str, int] = {}
+        # Native stubs are enabled for the libm hot spots only (expf is called
+        # ~8 M times per session, sincosf ~200 k). The libc routines stay on the
+        # Python thunk path on purpose: their host-side C copy is faster for
+        # large buffers than a TCG loop, and their calls are what drives the
+        # scheduler's cooperative yield tick (every 512th import call). With
+        # the libc stubs bound, texture-streaming workers stop yielding and the
+        # hold phase became ~4x slower in testing (run32/run35 vs run34).
+        # PB_NATIVE_STUBS=all binds every stub; PB_NATIVE_STUBS=name1,name2
+        # picks specific ones; PB_NO_NATIVE_STUBS=1 disables all (or a comma
+        # list to subtract names from the selection).
+        default_stubs = ("expf", "sincosf")
+        sel = os.environ.get("PB_NATIVE_STUBS", "").strip()
+        no = os.environ.get("PB_NO_NATIVE_STUBS", "").strip()
+        if no == "1" or sel in ("none", "0"):
+            enabled: set[str] = set()
+        else:
+            blob, offs, slots = _build_arm64_stubs()
+            uc.mem_write(NATIVE_BASE, blob)
+            self.native_blob = blob
+            if sel == "all":
+                enabled = set(offs)
+            elif sel:
+                enabled = {s.strip() for s in sel.split(",") if s.strip()}
+            else:
+                enabled = set(default_stubs)
+            if no:
+                enabled -= {s.strip() for s in no.split(",") if s.strip()}
+            self.native_stubs = {k: NATIVE_BASE + v for k, v in offs.items() if k in enabled}
+            self._native_slow_slots = {k: v for k, v in slots.items() if k in enabled}
         self.heap_ptr = HEAP_BASE + 0x1000
         self.alloc_sizes: dict[int, int] = {}
         # Free-list heap: blocks are tracked by start address; freed blocks are
@@ -367,6 +408,12 @@ class Runtime:
         self.data_imports: dict[str, int] = {}
         self.thunks: list[tuple[str, str]] = []  # (kind, name)
         self.thunk_index: dict[tuple[str, str], int] = {}
+        # Native stubs with a slow path (large memcpy/memset/...): write the
+        # address of their Python import thunk into the stub's literal pool so
+        # big calls tail-call the host implementation instead of the TCG loop.
+        for sname, slot in self._native_slow_slots.items():
+            thunk = self.new_thunk("import", sname)
+            uc.mem_write(NATIVE_BASE + slot, struct.pack("<Q", thunk))
         self.dlsym_cache: dict[str, int] = {}
         self.files: dict[int, dict] = {}
         self.file_objs: dict[int, dict] = {}
@@ -412,11 +459,13 @@ class Runtime:
         self.sem_waiters: dict[int, list[Thread]] = {}
         self.loopers: dict[int, dict] = {}
         self._looper_log_count = 0
-        self.lib = Elf(ROOT / "extracted" / "arm64" / "lib" / "arm64-v8a" / "libpayback3.so")
+        self.lib = None
         self.base = IMAGE_BASE
         self.assets_root = ROOT / "extracted" / "assets"
         self.files_dir = ROOT / ".runtime-data" / "files"
-        self.load_elf(self.lib)
+        if load_lib:
+            self.lib = Elf(ROOT / "extracted" / "arm64" / "lib" / "arm64-v8a" / "libpayback3.so")
+            self.load_elf(self.lib)
         self.setup_jni()
         uc.hook_add(UC_HOOK_CODE, self._hook_thunk, begin=STUB_BASE, end=STUB_BASE + STUB_SIZE - 1)
         uc.hook_add(UC_HOOK_MEM_INVALID, self._hook_mem_invalid)
@@ -476,6 +525,8 @@ class Runtime:
         def resolve(name: str) -> int:
             if name in elf.export:
                 return self.base + elf.export[name][0]
+            if name in self.native_stubs:
+                return self.native_stubs[name]
             typ = elf.undef.get(name, 2)
             if typ == 1:  # OBJECT
                 return self._data_import(name)
@@ -804,6 +855,11 @@ class Runtime:
                 idx = (addr - STUB_BASE) // 16
                 if idx < len(self.thunks):
                     return f"thunk {self.thunks[idx][0]}:{self.thunks[idx][1]}"
+            if NATIVE_BASE <= addr < NATIVE_BASE + len(self.native_blob):
+                for nm, ad in self.native_stubs.items():
+                    if ad == addr:
+                        return f"native stub {nm}"
+                return "native stub"
             return "-"
         off = addr - self.base
         best = None
@@ -2143,8 +2199,12 @@ class Runtime:
             if n == "dlsym":
                 sym = self.rd_cstr(x(1)).decode("utf-8", "replace")
                 if sym not in self.dlsym_cache:
-                    self.dlsym_cache[sym] = self.new_thunk("import", sym)
-                    self.log.log("DL", f"dlsym(handle=0x{x(0):x}, '{sym}') -> new thunk 0x{self.dlsym_cache[sym]:x}")
+                    if sym in self.native_stubs:
+                        self.dlsym_cache[sym] = self.native_stubs[sym]
+                        self.log.log("DL", f"dlsym(handle=0x{x(0):x}, '{sym}') -> native stub 0x{self.dlsym_cache[sym]:x}")
+                    else:
+                        self.dlsym_cache[sym] = self.new_thunk("import", sym)
+                        self.log.log("DL", f"dlsym(handle=0x{x(0):x}, '{sym}') -> new thunk 0x{self.dlsym_cache[sym]:x}")
                 else:
                     self.log.log("DL", f"dlsym(handle=0x{x(0):x}, '{sym}') -> cached 0x{self.dlsym_cache[sym]:x}")
                 self.set_x0(self.dlsym_cache[sym])
@@ -3524,7 +3584,14 @@ def main() -> int:
     ap.add_argument("--surface-size", default=None, metavar="WxH",
                     help="surface size reported to onSurfaceChanged (default: bridge window client size, "
                          "or 2400x1080 without a bridge window)")
+    ap.add_argument("--capture-dir", default=None, metavar="DIR",
+                    help="save every frame presented by the engine (read back from the Vulkan "
+                         "swapchain) as DIR/vk_0001.bmp, vk_0002.bmp, ... (at most PB_CAPTURE_MAX, default 60)")
     args = ap.parse_args()
+    if args.capture_dir:
+        cap_dir = Path(args.capture_dir)
+        cap_dir.mkdir(parents=True, exist_ok=True)
+        os.environ["PB_CAPTURE_DIR"] = str(cap_dir.resolve())
 
     log_path = ROOT / "analysis" / "native_runtime.log"
     log = Logger(log_path)
@@ -3710,6 +3777,13 @@ def main() -> int:
                             log.log("HOLD", f"t={now - start:.0f}s runnable_threads={runnable} "
                                             f"vk_calls={vk_calls} heap_live_mb={rt.heap_live / 1048576:.1f} "
                                             f"input_events={rt.input_event_count}")
+                            # Compact thread map: name=R|B(kind)@pc, to see who is busy or waiting.
+                            states = " ".join(
+                                f"{th.name}={'R' if th.state == 'runnable' else 'B'}"
+                                f"{'(' + th.wait_kind + ')' if th.state == 'blocked' and th.wait_kind else ''}"
+                                f"@0x{th.pc:x}"
+                                for th in sorted(rt.threads.values(), key=lambda x: x.tid))
+                            log.log("HOLD", f"  threads: {states}")
                         return True
 
                     try:

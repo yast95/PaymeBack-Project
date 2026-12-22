@@ -65,7 +65,7 @@ exit /b 1
 
 :msvc
 echo [vk_bridge] building with MSVC cl ^(x64^)
-cl /nologo /LD /O2 /EHsc /std:c++17 /W3 /D_HAS_EXCEPTIONS=1 /Fe:"%OUT%" /Fo:"%OBJ%" "%SRC%" user32.lib >"%LOG%" 2>&1
+cl /nologo /LD /O2 /EHsc /std:c++17 /W3 /D_HAS_EXCEPTIONS=1 /Fe:"%OUT%" /Fo:"%OBJ%" "%SRC%" user32.lib gdi32.lib >"%LOG%" 2>&1
 if errorlevel 1 goto :fail
 del /q "%DIR%vk_bridge.lib" "%DIR%vk_bridge.exp" >nul 2>nul
 goto :ok

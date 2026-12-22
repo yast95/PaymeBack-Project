@@ -9,6 +9,43 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
 ## Unreleased
 
 ### Added
+- `runtime/arm64_stubs.py`: hand-assembled aarch64 implementations of the hottest imported libc/libm
+  functions (`expf`, `sincosf`, plus opt-in `memcpy`, `memmove`, `memset`, `memcmp`, `strncmp`,
+  `strlen`, `strcmp`), mapped outside the hooked thunk page so calls run in Unicorn's TCG engine with
+  no Python round-trip. `Runtime.load_elf` and `dlsym` resolve those symbols straight to the native
+  code. By default only the libm hot spots (`expf`, `sincosf`) are bound: they were the start-up
+  bottleneck (~8 M `expf` calls per session), while the libc routines stay on the Python thunk path
+  because their host-side C copy beats a TCG loop for large buffers and their calls drive the
+  scheduler's cooperative yield tick. `PB_NATIVE_STUBS=all|name1,name2` and `PB_NO_NATIVE_STUBS=1`
+  select stubs for experiments. Start-up (`onSurfaceChangedNative`) dropped from ~133 s to ~75 s.
+- `tools/native_stubs_selftest.py`: semantic selftest for every native stub (20,000 random `expf`
+  values, 5,000 `sincosf` values, memory/string edge cases, AAPCS64 callee-saved register survival,
+  large-size slow path through the Python thunk, GOT relocation targets, default stub selection).
+- `--capture-dir DIR` (runtime) / `PB_CAPTURE_DIR` + `PB_CAPTURE_MAX` (bridge): before every present
+  the bridge reads the presented swapchain image back and writes a 24-bit BMP (`vk_0001.bmp`, ...) —
+  the engine's real Vulkan output for evidence. The layout barrier before `CmdCopyImageToBuffer`
+  now sets `srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT` so render-pass colour writes are flushed
+  (a zero source access mask left captured frames black on some drivers); `PB_DEBUG_CLEAR` forces
+  an opaque red clear for capture-path diagnostics. `vkb_capture_window(path)` (GDI BitBlt of the
+  bridge window) added for local diagnostics only.
+- Image-view, render-pass and framebuffer records in the bridge (`g_state.image_views`,
+  `render_passes`, `framebuffers`), plus per-image render-pass counters for capture diagnostics
+  (`renderPassesTargetingImage`, `lastFramebuffer`, `nonzeroPixels`, `maxChannel`, `sumRgb`);
+  `PB_VK_LOG_ALL=1` disables call-log throttling and `PB_DEBUG_BLEND` forces opaque, no-cull,
+  no-depth pipeline state for diagnosis.
+- `PB_WINDOW_W` / `PB_WINDOW_H` set the bridge window's client size, and `PB_SURFACE_W` /
+  `PB_SURFACE_H` override the reported surface and swapchain extent so the game can render at its
+  full 2400x1080 design resolution even on a smaller desktop (the compositor clips presentation).
+- Dynamic viewport/scissor scaling: the engine sets a fixed 2400x1080 viewport/scissor regardless of
+  the surface size, so with the default 1264x681 window its UI was cropped off-screen and captured
+  frames looked all black. The bridge now uniformly scales a viewport/scissor larger than the
+  swapchain down to fit (letterboxed; disable with `PB_NO_VIEWPORT_SCALE=1`). With this fix the
+  default window shows the engine's own loading screen (orange gradient bar and spinner on a black
+  background) in swapchain-readback captures, confirming the draw/present path is functional.
+- Deferred ASTC copies in the bridge: a `vkCmdCopyBufferToImage` into an ASTC-substituted image can be
+  split out of the guest command buffer, read back and decoded at `vkQueueSubmit` time
+  (`split_for_deferred_astc` / `execute_deferred_astc`, command-buffer segmentation and state replay).
+- `HOLD` log lines now include a compact thread map (`name=R|B(kind)@pc`) for the scheduler.
 - `LICENSE` (MIT, project source) and `NOTICE` (Unicorn GPLv2, Capstone BSD,
   host Vulkan driver loaded dynamically; third-party packages are not
   redistributed in this repo).
@@ -19,7 +56,8 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
 - `play_native.cmd`: one-command launcher for the native runtime + bridge window
   (`--hold`, `--autotouch` pass-through; finds `py -3` or `python`).
 - `scripts/verify.ps1`: one-shot local verification (Python byte-compile,
-  Vulkan coverage, C harness configure/build/ctest); `-SkipC` for non-Windows.
+  Vulkan coverage, native aarch64 stubs selftest in quick mode, C harness
+  configure/build/ctest); `-SkipC` for non-Windows.
 - `.github/workflows/ci.yml`: CI on push/PR running the C harness on Windows,
   the Python tools, and repository hygiene checks (no tracked binaries or
   local-only directories, no absolute user paths in tracked text).
