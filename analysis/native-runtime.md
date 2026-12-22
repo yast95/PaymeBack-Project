@@ -71,9 +71,10 @@ Notes:
   the launcher `play_native.cmd`, or an explicit interpreter path (e.g. `scripts\verify.ps1 -Python <path>`).
 - The run needs the local `extracted/` copy, `tools/pylib` (Unicorn/Capstone) and
   `runtime/vk_bridge/vk_bridge.dll` (built by `runtime/vk_bridge/build.bat`).
-- Start-up takes ~75 s with the default native stubs (it was ~135 s before them); the engine then
-  presents two clear frames, and a hold needs roughly 150 s more of asset streaming before the engine
-  enters its draw/present loop and drawn frames appear in the window.
+- Start-up takes ~43 s with the default yield-gated native stubs (it was ~75 s with the libm-only
+  set and ~135 s before native stubs); the engine then presents two clear frames, and a hold needs
+  roughly 150 s more of asset streaming before the engine enters its draw/present loop and drawn
+  frames appear in the window.
 - Run outputs go to `analysis/native_runtime.log`; the run creates only `.runtime-data/files` and
   `.runtime-data/obb` inside the project (ignored by git). Disassembly helper:
   `python runtime\disasm.py <runtime_va_hex> [count] [before]`.
@@ -95,16 +96,19 @@ Notes:
   **0 imports on that fallback path**.
 - **Native aarch64 stubs** (`runtime/arm64_stubs.py`): hand-assembled aarch64 routines mapped at
   `0x11000000` (outside the hooked thunk page) that `load_elf` and `dlsym` bind directly, so those calls
-  run in Unicorn's TCG engine with no Python hook. Enabled by default: `expf` and `sincosf` (the
-  engine calls `expf` ~8 M times per session; these two were the start-up bottleneck — start-up went
-  from ~133 s to ~75 s). Also implemented and tested but opt-in via `PB_NATIVE_STUBS=all` or a
-  comma-separated list: `memcpy`, `memmove`, `memset`, `memcmp`, `strncmp`, `strlen`, `strcmp`; the
-  copy/set/compare stubs have a slow path (size ≥ 2 KB / 1 KB) that tail-calls the Python thunk through
-  a literal-pool slot patched by the runtime, because the host C copy beats a TCG byte loop and the
-  thunk call keeps the scheduler's yield tick alive. Binding the libc stubs for all sizes made the
-  asset-streaming phase ~4x slower (measured: run32/run35 vs run34), which is why they are not
-  default. `PB_NO_NATIVE_STUBS=1` disables every stub; `tools/native_stubs_selftest.py` checks the
-  semantics, callee-saved registers, slow path and relocation targets.
+  run in Unicorn's TCG engine with no Python hook. All nine are enabled by default: `expf`, `sincosf`,
+  `memcpy`, `memmove`, `memset`, `memcmp`, `strncmp`, `strlen`, `strcmp`. The libc routines were earlier
+  left opt-in because bypassing the Python import hook stopped the scheduler's cooperative yield tick
+  and starved the asset-streamer threads (~4x slower, run32/run35 vs run34). They now carry a periodic
+  **yield gate**: a shared 32-bit counter at `YIELD_COUNTER_ADDR` (`0x11004000`) is decremented on each
+  call, and every 512th call tail-branches (`br x16`, leaving LR untouched) to a dedicated per-stub
+  thunk whose handler (`Runtime.yield_at`) saves the thread PC at the stub body and resumes with all
+  registers intact — no x0 clobber. Large copies (size ≥ 2 KB / 1 KB) still tail-call the host Python
+  thunk via a literal-pool slow-path slot. Measured A/B on the same PC (215 s hold, run47 vs runAB):
+  `initializeNativeCode` start-up 79.4 s → 43.3 s, import-hook calls 962,569 → 98,486 (~10x fewer),
+  same visible loading-screen frames, 0 faults / 0 unimplemented imports. `PB_NATIVE_STUBS=all|name1,name2`
+  and `PB_NO_NATIVE_STUBS=1` select stubs; `tools/native_stubs_selftest.py` checks the semantics,
+  callee-saved registers, slow path, yield gate and relocation targets.
 - **Frame capture**: `--capture-dir DIR` sets `PB_CAPTURE_DIR`; the bridge copies each presented
   swapchain image to a readback staging buffer before `vkQueuePresentKHR` and writes `vk_NNNN.bmp`
   (the engine's real Vulkan output, independent of other windows on the desktop). Bridge diagnostics
@@ -214,7 +218,7 @@ Notes:
 ## Limits and what is still missing
 
 - **Speed**: frames render and present, but at ≈0.1 fps (one frame per 10–20 s of wall time) because
-  every guest instruction is interpreted by Unicorn; start-up to the hold takes ~75 s with the default
+  every guest instruction is interpreted by Unicorn; start-up to the hold takes ~43 s with the default
   native stubs and the engine's first ~150 s of hold are spent streaming assets. Whether the title is interactively
   playable at that speed (menu navigation, gameplay) has not been evaluated.
 - **Audio**: OpenSLES still returns `SL_RESULT_CONTENT_UNSUPPORTED`; the engine runs silently.
@@ -235,7 +239,7 @@ Notes:
 | Path | What |
 |---|---|
 | `runtime/a64runtime.py` | user-mode aarch64 runtime (ELF load + RELR, import/JNI/POSIX/ALooper shims, free-list heap, cooperative scheduler, GameActivity lifecycle driver, Java event object model, input injection, native stubs wiring, `--show-window`/`--hold`/`--autotouch`/`--capture-dir`) |
-| `runtime/arm64_stubs.py` | hand-assembled aarch64 stubs for hot imports (`expf`, `sincosf` by default; `memcpy`, `memmove`, `memset`, `memcmp`, `strncmp`, `strlen`, `strcmp` opt-in) with a large-size slow path to the Python thunk |
+| `runtime/arm64_stubs.py` | hand-assembled aarch64 stubs for hot imports (all nine enabled by default), with a cooperative yield gate and a large-size slow path to the Python thunk |
 | `tools/native_stubs_selftest.py` | semantic selftest for the native stubs (no local copy of the title required) |
 | `runtime/disasm.py` | small Capstone disassembly helper for runtime addresses in `libpayback3.so` |
 | `runtime/vk_bridge.py` | Vulkan bridge Python side: native DLL delegation with guest-memory callbacks and mirror allocator, window show/pump/input helpers, pure-Python fallback |

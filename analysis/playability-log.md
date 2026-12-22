@@ -255,3 +255,24 @@ AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · completed the Vulkan brid
   (all from the 41 deferred compute-output copies, skipped); heap peak 396.7 MB. The game is still on
   its loading screen (~0.1 fps under emulation): full play needs streaming to finish and Java
   gameplay services that currently return neutral values.
+
+## 2026-12-22 - seventh pass: cooperative yield gate for native libc stubs
+
+- Profiled a short native run (`cProfile`, `.tmp/profile.out`, 91 s): ~81% of wall time is Unicorn TCG
+  executing guest ARM64 instructions, ~18% is Python import hooks (202,901 `_h_import` calls,
+  ~73 us each); 74% of import calls are `memset`/`memcpy`/`strncmp`. The native libc stubs were
+  disabled by default only because bypassing the Python import hook stopped the cooperative yield
+  tick (every 512th import call) and starved the asset-streamer threads (~4x slower, run32/run35).
+- Added a cooperative **yield gate** to all seven libc stubs in `runtime/arm64_stubs.py`: a shared
+  32-bit counter at `YIELD_COUNTER_ADDR` (`0x11004000`) is decremented per call; every 512th call
+  tail-branches (`br x16`, LR untouched) to a dedicated per-stub thunk whose handler
+  (`Runtime.yield_at`) saves the thread PC at the stub body and resumes with all registers intact
+  (no x0 clobber). Large copies still tail-call the host Python thunk via the slow-path slot.
+  All nine stubs are now enabled by default. `tools/native_stubs_selftest.py` covers the counter
+  reload, x0 survival and memcpy correctness across a yield.
+- A/B on the same PC (215 s hold, `--capture-dir`, default 1264x681 window, exit 0, 0 faults,
+  0 unimplemented imports, 0 vk upload failures): run47 (libm-only default) vs runAB (gated libc
+  default) — `initializeNativeCode` start-up **79.4 s -> 43.3 s** (~1.8x), Python import-hook calls
+  **962,569 -> 98,486** (~10x), same visible loading-screen progression (`maxChannel=59 -> 112 ->
+  148`), 12,335 `vk*` calls / 6 captured frames vs 12,543 / 7, ASTC 4,577,522 blocks decoded with
+  4,958 decode failures (blank sentinels), heap peak 388.6 MB. No scheduler starvation.

@@ -335,13 +335,38 @@ def main():
         call_expf(0.5)
     check(not any(k == "expf" for k in rt.import_counts), "expf still counted in import_counts")
 
-    # ---- default selection: libm hot spots only --------------------------
+    # ---- default selection: libm hot spots + gated libc -------------------
     os.environ.pop("PB_NATIVE_STUBS", None)
     rt_def = A.Runtime(QuietLog(), verbose=False, load_lib=False)
-    check(set(rt_def.native_stubs) == {"expf", "sincosf"},
+    expected_default = {"expf", "sincosf", "memset", "memcpy", "memmove",
+                        "strlen", "strcmp", "strncmp", "memcmp"}
+    check(set(rt_def.native_stubs) == expected_default,
           f"default native stub set is {sorted(rt_def.native_stubs)}")
-    # a large libc call must resolve to its Python thunk, not a native stub
-    check("memcpy" not in rt_def.native_stubs, "memcpy must not be bound by default")
+    # every default libc stub must carry a yield thunk whose resume PC is set
+    check(set(rt_def._native_yields) == expected_default - {"expf", "sincosf"},
+          f"yield-gated stubs are {sorted(rt_def._native_yields)}")
+    check(set(rt_def._yield_bodies) == expected_default - {"expf", "sincosf"},
+          "yield bodies not wired for all gated stubs")
+
+    # ---- yield gate: fires every 512 calls, preserves x0 and arguments ----
+    # Initialize the shared counter to 2 so the second call decrements it to 0
+    # and must yield; verify the counter reloads to 512 and memcpy still
+    # completes with x0 intact.
+    dst = rt.alloc(16)
+    src = rt.alloc(16)
+    rt.uc.mem_write(src, b"abcdefgh" * 2)
+    rt.uc.mem_write(A.YIELD_COUNTER_ADDR, struct.pack("<I", 2))
+    for _ in range(2):
+        rt.call(rt.native_stubs["memcpy"], args=[dst, src, 16], timeout_s=5)
+    yield_hits = [n for (k, n) in rt.thunks if k == "yield"]
+    check(rt.uc.mem_read(A.YIELD_COUNTER_ADDR, 4) == struct.pack("<I", 512),
+          "yield counter did not reload to 512")
+    check(rt.threads[0].regs[0] == dst, "yield gate clobbered x0 (dst)")
+    check(bytes(rt.uc.mem_read(dst, 16)) == b"abcdefgh" * 2,
+          "memcpy across a yield gate produced wrong data")
+    check(yield_hits, "no yield thunk was registered")
+    print("yield gate: counter reload, x0 survival and memcpy OK")
+
     os.environ["PB_NO_NATIVE_STUBS"] = "1"
     rt_off = A.Runtime(QuietLog(), verbose=False, load_lib=False)
     check(not rt_off.native_stubs, "PB_NO_NATIVE_STUBS=1 did not disable all stubs")

@@ -10,17 +10,20 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
 
 ### Added
 - `runtime/arm64_stubs.py`: hand-assembled aarch64 implementations of the hottest imported libc/libm
-  functions (`expf`, `sincosf`, plus opt-in `memcpy`, `memmove`, `memset`, `memcmp`, `strncmp`,
-  `strlen`, `strcmp`), mapped outside the hooked thunk page so calls run in Unicorn's TCG engine with
-  no Python round-trip. `Runtime.load_elf` and `dlsym` resolve those symbols straight to the native
-  code. By default only the libm hot spots (`expf`, `sincosf`) are bound: they were the start-up
-  bottleneck (~8 M `expf` calls per session), while the libc routines stay on the Python thunk path
-  because their host-side C copy beats a TCG loop for large buffers and their calls drive the
-  scheduler's cooperative yield tick. `PB_NATIVE_STUBS=all|name1,name2` and `PB_NO_NATIVE_STUBS=1`
-  select stubs for experiments. Start-up (`onSurfaceChangedNative`) dropped from ~133 s to ~75 s.
+  functions (`expf`, `sincosf`, `memcpy`, `memmove`, `memset`, `memcmp`, `strncmp`, `strlen`, `strcmp`),
+  mapped outside the hooked thunk page so calls run in Unicorn's TCG engine with no Python
+  round-trip. `Runtime.load_elf` and `dlsym` resolve those symbols straight to the native code.
+  The libc stubs carry a periodic yield gate (a shared 32-bit counter at `YIELD_COUNTER_ADDR`,
+  tail-branching to a dedicated per-stub thunk every 512 calls) so they keep the scheduler's
+  cooperative time-slicing tick without starving the asset-streamer threads; large copies still
+  tail-call the host Python thunk via their slow-path slot. `PB_NATIVE_STUBS=all|name1,name2` and
+  `PB_NO_NATIVE_STUBS=1` select stubs for experiments. Start-up (`onSurfaceChangedNative`) dropped
+  from ~133 s to ~75 s with the libm-only set, and to ~43 s with the yield-gated libc stubs enabled
+  by default (Python import hooks per session fell from ~962 k to ~98 k).
 - `tools/native_stubs_selftest.py`: semantic selftest for every native stub (20,000 random `expf`
   values, 5,000 `sincosf` values, memory/string edge cases, AAPCS64 callee-saved register survival,
-  large-size slow path through the Python thunk, GOT relocation targets, default stub selection).
+  large-size slow path through the Python thunk, GOT relocation targets, default stub selection,
+  and the yield gate's counter reload / x0 survival / memcpy correctness).
 - `--capture-dir DIR` (runtime) / `PB_CAPTURE_DIR` + `PB_CAPTURE_MAX` (bridge): before every present
   the bridge reads the presented swapchain image back and writes a 24-bit BMP (`vk_0001.bmp`, ...) —
   the engine's real Vulkan output for evidence. The layout barrier before `CmdCopyImageToBuffer`

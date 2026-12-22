@@ -135,8 +135,9 @@ real Win32 window (`--show-window`, launcher `play_native.cmd`) and keeps the gu
 returns handled). A 75 s hold with synthetic taps ran clean (no fault, 0 unimplemented imports, 938
 graphics + 34 compute pipelines, 2 presents).
 
-Hand-written aarch64 import stubs for the hot `libm` calls (`runtime/arm64_stubs.py`, default
-`expf`/`sincosf`) cut start-up from ~133 s to ~75 s. After ~150 s of asset streaming the engine enters
+Hand-written aarch64 import stubs for the hot `libm`/`libc` calls (`runtime/arm64_stubs.py`, all nine
+enabled by default with a cooperative yield gate) cut start-up from ~133 s to ~43 s and reduced Python
+import-hook calls ~10x. After ~150 s of asset streaming the engine enters
 its render loop and draws real frames into the window (9 render passes / 9 presents with
 `vkCmdDraw`/`vkCmdDrawIndexed` in a clean 215 s hold), at about one frame every 10-20 s of wall-clock
 time. The bridge scales the engine's fixed 2400x1080 dynamic viewport/scissor to the window; swapchain

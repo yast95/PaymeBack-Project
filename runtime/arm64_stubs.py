@@ -134,6 +134,9 @@ class Asm:
     def cmp_imm_x(self, rn: int, imm: int) -> None:  # SUBS XZR, Xn, #imm
         self.emit(0xF1000000 | ((imm & 0xFFF) << 10) | (rn << 5) | XZR)
 
+    def subs_w_imm(self, rd: int, rn: int, imm: int) -> None:  # SUBS Wd, Wn, #imm
+        self.emit(0x71000000 | ((imm & 0xFFF) << 10) | (rn << 5) | rd)
+
     def add_reg_x(self, rd: int, rn: int, rm: int) -> None:
         self.emit(0x8B000000 | (rm << 16) | (rn << 5) | rd)
 
@@ -338,8 +341,38 @@ def _slow_check(a: Asm, threshold: int) -> None:
     a.label("fast")
 
 
-def _emit_memset(a: Asm) -> None:
+def _yield_gate(a: Asm, body_label: str, counter_addr: int, threshold: int = 512) -> None:
+    """Cooperative-scheduler yield gate for TCG-native stubs.
+
+    Native stubs run entirely in Unicorn's TCG engine, bypassing the Python
+    import hook that drives the cooperative yield tick. Without a gate, a worker
+    looping over small libc calls starves the other threads (in particular the
+    asset streamer), stalling startup. This gate decrements a shared 32-bit
+    counter at ``counter_addr`` and every ``threshold`` calls tail-branches to a
+    per-stub Python thunk that yields the Unicorn thread.
+
+    The tail ``br`` leaves LR untouched (it still holds the caller's return
+    address), and the thunk saves the thread PC at ``body_label`` so resuming
+    re-runs the copy. x16/x17 are AAPCS64 intra-procedure-call scratch regs.
+    """
+    slot_cnt = a.pool_q(counter_addr)
+    slot_thunk = a.pool_q(0)
+    a.yield_thunk_slot = slot_thunk
+    a.yield_body_label = body_label
+    a.ldr_lit_x(17, slot_cnt)      # x17 = &counter
+    a.ldr_w(16, 17)                # w16 = counter
+    a.subs_w_imm(16, 16, 1)        # w16 = counter - 1
+    a.str_w(16, 17)                # store decremented counter
+    a.b_cond(NE, body_label)       # fast path: not due yet
+    a.movz_w(16, threshold)        # reload and yield
+    a.str_w(16, 17)
+    a.ldr_lit_x(16, slot_thunk)
+    a.br(16)                       # tail-call the yield thunk (never falls through)
+
+
+def _emit_memset(a: Asm, counter_addr: int) -> None:
     _slow_check(a, 2048)
+    _yield_gate(a, "memset", counter_addr)
     a.label("memset")
     a.mov_x(3, 0)                 # x3 = dst (running pointer)
     a.cbz_x(2, "done")
@@ -365,8 +398,9 @@ def _emit_memset(a: Asm) -> None:
     a.ret()
 
 
-def _emit_memmove(a: Asm) -> None:
+def _emit_memmove(a: Asm, counter_addr: int) -> None:
     _slow_check(a, 2048)
+    _yield_gate(a, "memmove", counter_addr)
     a.label("memmove")
     a.mov_x(3, 0)                 # x3 = dst
     a.cbz_x(2, "done")
@@ -410,7 +444,8 @@ def _emit_memmove(a: Asm) -> None:
     a.ret()
 
 
-def _emit_strlen(a: Asm) -> None:
+def _emit_strlen(a: Asm, counter_addr: int) -> None:
+    _yield_gate(a, "strlen", counter_addr)
     a.label("strlen")
     a.mov_x(2, 0)
     a.label("loop")
@@ -423,7 +458,8 @@ def _emit_strlen(a: Asm) -> None:
     a.ret()
 
 
-def _emit_strcmp(a: Asm) -> None:
+def _emit_strcmp(a: Asm, counter_addr: int) -> None:
+    _yield_gate(a, "strcmp", counter_addr)
     a.label("strcmp")
     a.label("loop")
     a.ldrb_w_post(2, 0, 1)
@@ -438,8 +474,9 @@ def _emit_strcmp(a: Asm) -> None:
     a.ret()
 
 
-def _emit_strncmp(a: Asm) -> None:
+def _emit_strncmp(a: Asm, counter_addr: int) -> None:
     _slow_check(a, 1024)
+    _yield_gate(a, "strncmp", counter_addr)
     a.label("strncmp")
     a.cbz_x(2, "eq")
     a.label("loop")
@@ -458,8 +495,9 @@ def _emit_strncmp(a: Asm) -> None:
     a.ret()
 
 
-def _emit_memcmp(a: Asm) -> None:
+def _emit_memcmp(a: Asm, counter_addr: int) -> None:
     _slow_check(a, 1024)
+    _yield_gate(a, "memcmp", counter_addr)
     a.label("memcmp")
     a.cbz_x(2, "eq")
     a.label("loop")
@@ -477,7 +515,7 @@ def _emit_memcmp(a: Asm) -> None:
     a.ret()
 
 
-def _emit_expf(a: Asm) -> None:
+def _emit_expf(a: Asm, counter_addr: int = 0) -> None:
     """float expf(float x): double-precision 2^(x*log2e) with Cody-Waite-free scaling."""
     log2e = 1.0 / math.log(2.0)
     # Round-to-nearest overflow threshold: 2^128 * (1 - 2^-25)
@@ -532,7 +570,7 @@ def _emit_expf(a: Asm) -> None:
     a.ret()
 
 
-def _emit_sincosf(a: Asm) -> None:
+def _emit_sincosf(a: Asm, counter_addr: int = 0) -> None:
     """void sincosf(float x, float *sin, float *cos) (x0=sin, x1=cos, s0=x).
 
     Only d0-d7/d16-d31 are touched: d8-d15 are callee-saved in AAPCS64 and the
@@ -635,7 +673,7 @@ _STUB_BUILDERS = [
 ]
 
 
-def build_stubs() -> dict[str, tuple[bytes, int, dict[str, int]]]:
+def build_stubs(counter_addr: int = 0) -> dict[str, tuple[bytes, int, dict[str, int]]]:
     """Assemble every stub into one blob.
 
     Returns ``{name: (code_bytes, offset_in_blob, labels)}``; labels are byte
@@ -644,27 +682,33 @@ def build_stubs() -> dict[str, tuple[bytes, int, dict[str, int]]]:
     out: dict[str, tuple[bytes, int, dict[str, int]]] = {}
     for name, builder in _STUB_BUILDERS:
         a = Asm()
-        builder(a)
+        builder(a, counter_addr)
         blob = a.assemble()
         labels = {k: v * 4 for k, v in a.labels.items()}
         out[name] = (blob, 0, labels)
     return out
 
 
-def build_blob() -> tuple[bytes, dict[str, int], dict[str, int]]:
+def build_blob(counter_addr: int = 0) -> tuple[bytes, dict[str, int], dict[str, int], dict[str, tuple[int, int]]]:
     """Assemble every stub separately and concatenate them.
 
-    Returns ``(bytes, name->offset, name->slow_slot_offset)``. A stub with a
-    slow-path slot expects the runtime to write the address of its Python
-    import thunk (8-byte little-endian) at that blob offset before use.
+    Returns ``(bytes, name->offset, name->slow_slot_offset, name->(yield_slot_offset, body_offset))``.
+    A stub with a slow-path slot expects the runtime to write the address of its
+    Python import thunk (8-byte little-endian) at that blob offset before use.
+    A stub with a yield gate expects the runtime to write the address of its
+    dedicated Python yield thunk at ``yield_slot_offset``; ``body_offset`` is the
+    guest address (offset from the blob base) where the stub resumes after the
+    cooperative yield. ``counter_addr`` is patched directly into the gate's
+    literal pool.
     """
     out = bytearray()
     offs: dict[str, int] = {}
     slots: dict[str, int] = {}
+    yields: dict[str, tuple[int, int]] = {}
     nop = b"\x1f\x20\x03\xd5"
     for name, builder in _STUB_BUILDERS:
         a = Asm()
-        builder(a)
+        builder(a, counter_addr)
         blob = a.assemble()
         while len(out) % 8:
             out += nop
@@ -672,5 +716,9 @@ def build_blob() -> tuple[bytes, dict[str, int], dict[str, int]]:
         slot = getattr(a, "slow_slot", None)
         if slot is not None:
             slots[name] = offs[name] + a.labels[slot] * 4
+        yslot = getattr(a, "yield_thunk_slot", None)
+        if yslot is not None:
+            body = a.labels[a.yield_body_label] * 4
+            yields[name] = (offs[name] + a.labels[yslot] * 4, offs[name] + body)
         out += blob
-    return bytes(out), offs, slots
+    return bytes(out), offs, slots, yields

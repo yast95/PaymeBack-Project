@@ -50,6 +50,7 @@ STUB_BASE = 0x1000_0000
 STUB_SIZE = 0x20_0000          # 131072 thunks x 16 bytes
 NATIVE_BASE = 0x1100_0000      # hand-assembled aarch64 stubs for hot imports (not hooked)
 NATIVE_SIZE = 0x1_0000
+YIELD_COUNTER_ADDR = NATIVE_BASE + 0x4000  # shared 32-bit cooperative yield counter
 TLS_BASE = 0x2000_0000
 TLS_SIZE = 0x40_0000             # 4 MB: thread pointer blocks (16 KB per thread, up to 255 threads)
 FAKE_BASE = 0x3000_0000        # JVM / JNIEnv tables, tokens, data objects
@@ -362,25 +363,27 @@ class Runtime:
         self.native_stubs: dict[str, int] = {}
         self.native_blob = b""
         self._native_slow_slots: dict[str, int] = {}
-        # Native stubs are enabled for the libm hot spots only (expf is called
-        # ~8 M times per session, sincosf ~200 k). The libc routines stay on the
-        # Python thunk path on purpose: their host-side C copy is faster for
-        # large buffers than a TCG loop, and their calls are what drives the
-        # scheduler's cooperative yield tick (every 512th import call). With
-        # the libc stubs bound, texture-streaming workers stop yielding and the
-        # hold phase became ~4x slower in testing (run32/run35 vs run34).
+        self._native_yields: dict[str, tuple[int, int]] = {}
+        # Native stubs run directly in Unicorn's TCG engine with no Python
+        # round-trip. The libc routines (memset/memcpy/memmove/str*/memcmp) now
+        # carry a periodic yield gate so they keep the cooperative scheduler
+        # ticking; large copies still tail-call the host Python thunk via their
+        # slow-path slot. Without that gate, texture-streaming workers starved
+        # the submitter thread and the hold phase became ~4x slower (run32/35).
         # PB_NATIVE_STUBS=all binds every stub; PB_NATIVE_STUBS=name1,name2
         # picks specific ones; PB_NO_NATIVE_STUBS=1 disables all (or a comma
         # list to subtract names from the selection).
-        default_stubs = ("expf", "sincosf")
+        default_stubs = ("expf", "sincosf", "memset", "memcpy", "memmove",
+                         "strlen", "strcmp", "strncmp", "memcmp")
         sel = os.environ.get("PB_NATIVE_STUBS", "").strip()
         no = os.environ.get("PB_NO_NATIVE_STUBS", "").strip()
         if no == "1" or sel in ("none", "0"):
             enabled: set[str] = set()
         else:
-            blob, offs, slots = _build_arm64_stubs()
+            blob, offs, slots, yields = _build_arm64_stubs(YIELD_COUNTER_ADDR)
             uc.mem_write(NATIVE_BASE, blob)
             self.native_blob = blob
+            uc.mem_write(YIELD_COUNTER_ADDR, struct.pack("<I", 512))
             if sel == "all":
                 enabled = set(offs)
             elif sel:
@@ -391,6 +394,7 @@ class Runtime:
                 enabled -= {s.strip() for s in no.split(",") if s.strip()}
             self.native_stubs = {k: NATIVE_BASE + v for k, v in offs.items() if k in enabled}
             self._native_slow_slots = {k: v for k, v in slots.items() if k in enabled}
+            self._native_yields = {k: v for k, v in yields.items() if k in enabled}
         self.heap_ptr = HEAP_BASE + 0x1000
         self.alloc_sizes: dict[int, int] = {}
         # Free-list heap: blocks are tracked by start address; freed blocks are
@@ -414,6 +418,13 @@ class Runtime:
         for sname, slot in self._native_slow_slots.items():
             thunk = self.new_thunk("import", sname)
             uc.mem_write(NATIVE_BASE + slot, struct.pack("<Q", thunk))
+        # Native stubs with a yield gate tail-branch to a dedicated thunk whose
+        # handler yields and resumes at the stub body with all registers intact.
+        self._yield_bodies: dict[str, int] = {}
+        for sname, (slot, body_off) in self._native_yields.items():
+            thunk = self.new_thunk("yield", sname)
+            uc.mem_write(NATIVE_BASE + slot, struct.pack("<Q", thunk))
+            self._yield_bodies[sname] = NATIVE_BASE + body_off
         self.dlsym_cache: dict[str, int] = {}
         self.files: dict[int, dict] = {}
         self.file_objs: dict[int, dict] = {}
@@ -583,6 +594,8 @@ class Runtime:
                 self._h_jni(name)
             elif kind == "jvm":
                 self._h_jvm(name)
+            elif kind == "yield":
+                self.yield_at(self._yield_bodies[name])
             else:
                 self.import_counts[name] = self.import_counts.get(name, 0) + 1
                 if name == "expf":
@@ -958,6 +971,19 @@ class Runtime:
         lr = self.uc.reg_read(UC_ARM64_REG_LR)
         self.save_context(t, pc=lr)
         t.regs[0] = ret & MASK64
+        t.state = "runnable"
+        self.yielded = True
+        self.uc.emu_stop()
+
+    def yield_at(self, pc: int) -> None:
+        """Yield from a TCG-native stub, resuming at `pc` with all regs intact.
+
+        Unlike ``yield_current``, this does not overwrite x0 (which holds a live
+        argument in a native memcpy/memset/strcmp) and resumes at the stub body
+        rather than LR, because the gate reached this thunk via a tail ``br``.
+        """
+        t = self.cur
+        self.save_context(t, pc=pc)
         t.state = "runnable"
         self.yielded = True
         self.uc.emu_stop()
