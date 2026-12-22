@@ -57,11 +57,11 @@ FAKE_BASE = 0x3000_0000        # JVM / JNIEnv tables, tokens, data objects
 FAKE_SIZE = 0x10_0000
 IMAGE_BASE = 0x4000_0000
 HEAP_BASE = 0x5000_0000
-HEAP_SIZE = 0x2000_0000        # 512 MB guest heap (lazily committed by the host)
-STACK_BASE = 0x7000_0000
+HEAP_SIZE = 0x8000_0000        # 2 GB guest heap (lazily committed; engine requests 150 MB blocks)
+STACK_BASE = 0xD000_0000
 STACK_SIZE = 0x2000_0000        # 512 MB shared region, 2 MB per thread (up to 255 threads)
 THREAD_STACK = 0x20_0000
-SENTINEL = 0x9000_0000
+SENTINEL = 0xF000_0000
 MASK64 = 0xFFFFFFFFFFFFFFFF
 
 RET_A64 = struct.pack("<I", 0xD65F03C0)
@@ -373,7 +373,8 @@ class Runtime:
         # PB_NATIVE_STUBS=all binds every stub; PB_NATIVE_STUBS=name1,name2
         # picks specific ones; PB_NO_NATIVE_STUBS=1 disables all (or a comma
         # list to subtract names from the selection).
-        default_stubs = ("expf", "sincosf", "memset", "memcpy", "memmove",
+        default_stubs = ("expf", "sincosf", "sinf", "cosf", "powf",
+                         "memset", "memcpy", "memmove",
                          "strlen", "strcmp", "strncmp", "memcmp")
         sel = os.environ.get("PB_NATIVE_STUBS", "").strip()
         no = os.environ.get("PB_NO_NATIVE_STUBS", "").strip()

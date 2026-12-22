@@ -338,14 +338,16 @@ def main():
     # ---- default selection: libm hot spots + gated libc -------------------
     os.environ.pop("PB_NATIVE_STUBS", None)
     rt_def = A.Runtime(QuietLog(), verbose=False, load_lib=False)
-    expected_default = {"expf", "sincosf", "memset", "memcpy", "memmove",
-                        "strlen", "strcmp", "strncmp", "memcmp"}
+    expected_default = {"expf", "sincosf", "sinf", "cosf", "powf",
+                        "memset", "memcpy", "memmove", "strlen", "strcmp",
+                        "strncmp", "memcmp"}
     check(set(rt_def.native_stubs) == expected_default,
           f"default native stub set is {sorted(rt_def.native_stubs)}")
     # every default libc stub must carry a yield thunk whose resume PC is set
-    check(set(rt_def._native_yields) == expected_default - {"expf", "sincosf"},
+    libm = {"expf", "sincosf", "sinf", "cosf", "powf"}
+    check(set(rt_def._native_yields) == expected_default - libm,
           f"yield-gated stubs are {sorted(rt_def._native_yields)}")
-    check(set(rt_def._yield_bodies) == expected_default - {"expf", "sincosf"},
+    check(set(rt_def._yield_bodies) == expected_default - libm,
           "yield bodies not wired for all gated stubs")
 
     # ---- yield gate: fires every 512 calls, preserves x0 and arguments ----

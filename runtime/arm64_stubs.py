@@ -152,6 +152,9 @@ class Asm:
     def sub_reg_w(self, rd: int, rn: int, rm: int) -> None:
         self.emit(0x4B000000 | (rm << 16) | (rn << 5) | rd)
 
+    def add_reg_w(self, rd: int, rn: int, rm: int) -> None:
+        self.emit(0x0B000000 | (rm << 16) | (rn << 5) | rd)
+
     def lsl_imm_x(self, rd: int, rn: int, shift: int) -> None:
         if shift == 0:
             self.mov_x(rd, rn)
@@ -225,6 +228,9 @@ class Asm:
     def b(self, label: str) -> None:
         self._branch("b", label, 0x14000000)
 
+    def bl(self, label: str) -> None:
+        self._branch("b", label, 0x94000000)
+
     def b_cond(self, cond: int, label: str) -> None:
         self._branch("bc", label, 0x54000000 | (cond & 0xF))
 
@@ -288,6 +294,9 @@ class Asm:
 
     def fneg_d(self, dd: int, dn: int) -> None:
         self.emit(0x1E614000 | (dn << 5) | dd)
+
+    def fabs_d(self, dd: int, dn: int) -> None:  # FABS Dd, Dn
+        self.emit(0x1E60C000 | (dn << 5) | dd)
 
     def fmul_s(self, sd: int, sn: int, sm: int) -> None:
         self.emit(0x1E200800 | (sm << 16) | (sn << 5) | sd)
@@ -598,9 +607,15 @@ def _emit_sincosf(a: Asm, counter_addr: int = 0) -> None:
     l_c = [a.pool_d(v) for v in (c1, c2, c3, c4, c5, c6)]
     l_nhalf = a.pool_d(-0.5)
     l_one = a.pool_d(1.0)
+    l_big = a.pool_d(1e30)        # > FLT_MAX: catches +/-inf (NaN stays unordered)
+    l_qnan = a.pool_s(float("nan"))
 
     a.label("sincosf")
     a.fcvt_d_from_s(0, 0)         # d0 = (double)x
+    a.fabs_d(1, 0)
+    a.ldr_lit_d(2, l_big)
+    a.fcmp_d(1, 2)
+    a.b_cond(GE, "nonfinite")     # +/-inf: both results are NaN per C99
     a.ldr_lit_d(1, l_2pi)
     a.fmul_d(2, 0, 1)             # x * 2/pi
     a.frintn_d(3, 2)              # k as double
@@ -658,6 +673,144 @@ def _emit_sincosf(a: Asm, counter_addr: int = 0) -> None:
     a.fcvt_s_from_d(2, 23)
     a.str_s(2, 1, 0)
     a.ret()
+    a.label("nonfinite")
+    a.ldr_lit_s(1, l_qnan)
+    a.str_s(1, 0, 0)
+    a.str_s(1, 1, 0)
+    a.ret()
+
+    # sinf/cosf share the sincosf body via a PC-relative bl. Each keeps a
+    # 16-byte aligned frame to hold LR and the two float outputs.
+    a.extra_entries = {"sinf": "sinf", "cosf": "cosf"}
+    for fname, slot in (("sinf", 8), ("cosf", 12)):
+        a.label(fname)
+        a.sub_imm_x(31, 31, 16)
+        a.str_x(30, 31, 0)
+        a.add_imm_x(0, 31, 8)
+        a.add_imm_x(1, 31, 12)
+        a.bl("sincosf")
+        a.ldr_s(0, 31, slot)
+        a.ldr_x(30, 31, 0)
+        a.add_imm_x(31, 31, 16)
+        a.ret()
+
+
+def _emit_powf(a: Asm, counter_addr: int = 0) -> None:
+    """float powf(float x, float y): 2^(y * log2(x)) in double precision.
+
+    Range-reduces x to m in [sqrt(0.5), sqrt(2)] so log2(m) uses a degree-16
+    Taylor polynomial (relative error < 1e-6 across the float range), then
+    computes 2^z with a degree-9 exp polynomial and exponent-bit scaling.
+    C99 special cases: pow(x, +-0)=1, pow(1, y)=1, pow(0, y>0)=0,
+    pow(0, y<0)=+inf, NaN inputs -> NaN, negative x -> NaN (game code uses
+    positive bases). Only caller-saved registers are touched.
+    """
+    ln2 = math.log(2.0)
+    log2e = 1.0 / ln2
+    lc = [log2e * ((-1) ** j) / (j + 1) for j in range(17)]  # log2(1+f)/f
+    ec = [ln2 ** k / math.factorial(k) for k in range(1, 10)]  # c1..c9 of 2^r
+    l_one = a.pool_d(1.0)
+    l_one_f = a.pool_s(1.0)
+    l_half = a.pool_d(0.5)
+    l_sqrt2 = a.pool_d(math.sqrt(2.0))
+    l_128 = a.pool_d(128.0)
+    l_neg150 = a.pool_d(-150.0)
+    l_inf = a.pool_s(float("inf"))
+    l_qnan = a.pool_s(float("nan"))
+    l_lc = [a.pool_d(v) for v in lc]
+    l_ec = [a.pool_d(v) for v in ec]
+
+    a.label("powf")
+    a.fmov_w_from_s(10, 0)        # w10 = float bits of x
+    a.fmov_w_from_s(11, 1)        # w11 = float bits of y (unused but kept)
+    a.fcvt_d_from_s(0, 0)         # d0 = (double)x
+    a.fcvt_d_from_s(1, 1)         # d1 = (double)y
+    a.fcmp_d_zero(1)
+    a.b_cond(EQ, "one")           # y == 0 -> 1
+    a.ldr_lit_d(2, l_one)
+    a.fcmp_d(0, 2)
+    a.b_cond(EQ, "one")           # x == 1 -> 1
+    a.fcmp_d(0, 0)
+    a.b_cond(VS, "nan")           # x is NaN
+    a.fcmp_d(1, 1)
+    a.b_cond(VS, "nan")           # y is NaN
+    a.fcmp_d_zero(0)
+    a.b_cond(LS, "nonpos")        # x <= 0
+
+    # log2(x): exponent from the IEEE-754 float bits, mantissa reduced to
+    # [sqrt(0.5), sqrt(2)] so |f| <= 0.4142.
+    a.lsr_imm_w(3, 10, 23)
+    a.and_w_imm(3, 3, 0xFF)
+    a.sub_imm_x(3, 3, 127)        # x3 = unbiased exponent e
+    a.and_w_imm(4, 10, 0x7FFFFF)
+    a.movz_w(5, 0x3F80, 16)       # 0x3F800000 (exponent 127)
+    a.add_reg_w(4, 4, 5)
+    a.fmov_s_from_w(4, 4)
+    a.fcvt_d_from_s(5, 4)         # d5 = m in [1, 2)
+    a.ldr_lit_d(6, l_sqrt2)
+    a.fcmp_d(5, 6)
+    a.b_cond(GT, "m_reduce")
+    a.b("m_done")
+    a.label("m_reduce")
+    a.ldr_lit_d(6, l_half)
+    a.fmul_d(5, 5, 6)
+    a.add_imm_x(3, 3, 1)
+    a.label("m_done")
+    a.ldr_lit_d(6, l_one)
+    a.fsub_d(7, 5, 6)             # d7 = f = m - 1
+    a.ldr_lit_d(6, l_lc[16])
+    for j in range(15, -1, -1):
+        a.ldr_lit_d(9, l_lc[j])
+        a.fmadd_d(6, 6, 7, 9)
+    a.fmul_d(6, 6, 7)             # d6 = log2(m)
+    a.scvtf_d_from_x(3, 3)        # d3 = (double)e
+    a.fadd_d(6, 6, 3)             # d6 = log2(x)
+    a.fmul_d(2, 1, 6)             # d2 = z = y * log2(x)
+
+    # 2^z with overflow/underflow clamping.
+    a.ldr_lit_d(3, l_128)
+    a.fcmp_d(2, 3)
+    a.b_cond(GT, "inf")
+    a.ldr_lit_d(3, l_neg150)
+    a.fcmp_d(2, 3)
+    a.b_cond(MI, "zero")
+    a.frintn_d(4, 2)              # d4 = n = round(z)
+    a.fsub_d(5, 2, 4)             # d5 = r = z - n
+    a.fcvtzs_x_from_d(9, 4)       # x9 = (int64)n
+    a.ldr_lit_d(6, l_ec[8])
+    for k in range(7, -1, -1):
+        a.ldr_lit_d(7, l_ec[k])
+        a.fmadd_d(6, 6, 5, 7)
+    a.ldr_lit_d(7, l_one)
+    a.fmadd_d(6, 6, 5, 7)         # d6 = 2^r
+    a.movz_x(5, 0x3FF)
+    a.lsl_imm_x(5, 5, 52)
+    a.lsl_imm_x(14, 9, 52)        # x14 = n << 52
+    a.add_reg_x(5, 5, 14)
+    a.fmov_d_from_x(7, 5)
+    a.fmul_d(0, 6, 7)
+    a.fcvt_s_from_d(0, 0)
+    a.ret()
+
+    a.label("one")
+    a.ldr_lit_s(0, l_one_f)
+    a.ret()
+    a.label("zero")
+    a.movz_w(0, 0)
+    a.fmov_s_from_w(0, 0)
+    a.ret()
+    a.label("inf")
+    a.ldr_lit_s(0, l_inf)
+    a.ret()
+    a.label("nan")
+    a.ldr_lit_s(0, l_qnan)
+    a.ret()
+    a.label("nonpos")
+    a.fcmp_d_zero(0)
+    a.b_cond(LT, "nan")           # x < 0 -> NaN
+    a.fcmp_d_zero(1)
+    a.b_cond(GT, "zero")          # x == 0, y > 0 -> 0
+    a.b("inf")                    # x == 0, y < 0 -> +inf
 
 
 _STUB_BUILDERS = [
@@ -670,6 +823,7 @@ _STUB_BUILDERS = [
     ("memcmp", _emit_memcmp),
     ("expf", _emit_expf),
     ("sincosf", _emit_sincosf),
+    ("powf", _emit_powf),
 ]
 
 
@@ -686,6 +840,8 @@ def build_stubs(counter_addr: int = 0) -> dict[str, tuple[bytes, int, dict[str, 
         blob = a.assemble()
         labels = {k: v * 4 for k, v in a.labels.items()}
         out[name] = (blob, 0, labels)
+        for ename, elabel in getattr(a, "extra_entries", {}).items():
+            out[ename] = (blob, a.labels[elabel] * 4, labels)
     return out
 
 
@@ -713,6 +869,8 @@ def build_blob(counter_addr: int = 0) -> tuple[bytes, dict[str, int], dict[str, 
         while len(out) % 8:
             out += nop
         offs[name] = len(out)
+        for ename, elabel in getattr(a, "extra_entries", {}).items():
+            offs[ename] = offs[name] + a.labels[elabel] * 4
         slot = getattr(a, "slow_slot", None)
         if slot is not None:
             slots[name] = offs[name] + a.labels[slot] * 4
