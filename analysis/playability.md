@@ -135,18 +135,20 @@ real Win32 window (`--show-window`, launcher `play_native.cmd`) and keeps the gu
 returns handled). A 75 s hold with synthetic taps ran clean (no fault, 0 unimplemented imports, 938
 graphics + 34 compute pipelines, 2 presents).
 
-Hand-written aarch64 import stubs for the hot `libm`/`libc` calls (`runtime/arm64_stubs.py`, all nine
+Hand-written aarch64 import stubs for the hot `libm`/`libc` calls (`runtime/arm64_stubs.py`, all twelve
 enabled by default with a cooperative yield gate) cut start-up from ~133 s to ~43 s and reduced Python
-import-hook calls ~10x. After ~150 s of asset streaming the engine enters
-its render loop and draws real frames into the window (9 render passes / 9 presents with
-`vkCmdDraw`/`vkCmdDrawIndexed` in a clean 215 s hold), at about one frame every 10-20 s of wall-clock
-time. The bridge scales the engine's fixed 2400x1080 dynamic viewport/scissor to the window; swapchain
-readback (`--capture-dir`) shows the engine's own loading screen (orange gradient bar and spinner on a
-black background), confirming the draw/present path is functional.
+import-hook calls ~10x. With a 2 GB guest heap the engine runs a clean **900 s** hold: 2,510,619 import
+calls, 239 presents / 60 captured frames, 1,184 `vkCmdDraw` + 237 `vkCmdDrawIndexed`, 269 deferred ASTC
+uploads, heap peak 607 MB, 0 faults / 0 unimplemented imports. Real mouse input clicked on the window
+during a hold is delivered end-to-end as Android touch events. The bridge scales the engine's fixed
+2400x1080 dynamic viewport/scissor to the window; swapchain readback (`--capture-dir`) shows the
+engine's own loading screen (progress bar and spinner filling steadily across captured frames),
+confirming the draw/present path is functional.
 
-It is still not a complete playable session: rendering advances at ~0.1 fps under emulation, audio is
-degraded (OpenSLES unsupported), some compute-generated ASTC textures are skipped, and most Java
-gameplay services return neutral values. Full details, evidence and reproduction commands:
+It is still not a complete playable session: the engine remains on its loading screen at ~0.08 fps
+under Unicorn emulation, audio is degraded (OpenSLES unsupported), some compute-generated ASTC
+textures are zero-filled because their source blocks are invalid sentinels, and most Java gameplay
+services return neutral values. Full details, evidence and reproduction commands:
 `analysis/native-runtime.md`, `analysis/vk-bridge.md`.
 
 ## Artefacts written in this pass

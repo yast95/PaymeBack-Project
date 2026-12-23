@@ -7,7 +7,8 @@
       1. byte-compiles the Python sources
       2. reports Vulkan bridge coverage against analysis/deps.txt
       3. runs the native aarch64 import-stub self-test (Unicorn, quick mode)
-      4. configures, builds and tests the C harness (Windows x64 only)
+      4. runs the differential stub fuzz harness (quick sweep)
+      5. configures, builds and tests the C harness (Windows x64 only)
 
     Exits non-zero on the first failure. Nothing under extracted/ is read.
 
@@ -33,15 +34,15 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
-    Write-Host "== 1/4 Python byte-compile ==" -ForegroundColor Cyan
+    Write-Host "== 1/5 Python byte-compile ==" -ForegroundColor Cyan
     & $Python -m compileall -q runtime tools
     if ($LASTEXITCODE -ne 0) { throw "compileall failed" }
 
-    Write-Host "== 2/4 Vulkan bridge coverage ==" -ForegroundColor Cyan
+    Write-Host "== 2/5 Vulkan bridge coverage ==" -ForegroundColor Cyan
     & $Python tools\vk_coverage.py --check
     if ($LASTEXITCODE -ne 0) { throw "vk_coverage failed" }
 
-    Write-Host "== 3/4 Native aarch64 stubs selftest ==" -ForegroundColor Cyan
+    Write-Host "== 3/5 Native aarch64 stubs selftest ==" -ForegroundColor Cyan
     $prevQuick = $env:NATIVE_STUBS_QUICK
     $env:NATIVE_STUBS_QUICK = "1"
     try {
@@ -52,12 +53,16 @@ try {
         else { $env:NATIVE_STUBS_QUICK = $prevQuick }
     }
 
+    Write-Host "== 4/5 Native stub differential fuzz ==" -ForegroundColor Cyan
+    & $Python tools\stub_fuzz.py 40
+    if ($LASTEXITCODE -ne 0) { throw "stub_fuzz failed" }
+
     if ($SkipC) {
-        Write-Host "== 4/4 C harness skipped (-SkipC) ==" -ForegroundColor Yellow
+        Write-Host "== 5/5 C harness skipped (-SkipC) ==" -ForegroundColor Yellow
         return
     }
 
-    Write-Host "== 4/4 C harness build and tests ==" -ForegroundColor Cyan
+    Write-Host "== 5/5 C harness build and tests ==" -ForegroundColor Cyan
     $cmake = Get-Command cmake -ErrorAction SilentlyContinue
     if (-not $cmake) {
         $candidates = @(

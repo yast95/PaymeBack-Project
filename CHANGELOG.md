@@ -10,20 +10,32 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
 
 ### Added
 - `runtime/arm64_stubs.py`: hand-assembled aarch64 implementations of the hottest imported libc/libm
-  functions (`expf`, `sincosf`, `memcpy`, `memmove`, `memset`, `memcmp`, `strncmp`, `strlen`, `strcmp`),
-  mapped outside the hooked thunk page so calls run in Unicorn's TCG engine with no Python
-  round-trip. `Runtime.load_elf` and `dlsym` resolve those symbols straight to the native code.
-  The libc stubs carry a periodic yield gate (a shared 32-bit counter at `YIELD_COUNTER_ADDR`,
+  functions (`expf`, `sincosf`, `sinf`, `cosf`, `powf`, `memcpy`, `memmove`, `memset`, `memcmp`,
+  `strncmp`, `strlen`, `strcmp`), mapped outside the hooked thunk page so calls run in Unicorn's
+  TCG engine with no Python round-trip. `Runtime.load_elf` and `dlsym` resolve those symbols
+  straight to the native code. `sinf`/`cosf` share the `sincosf` body via a PC-relative `bl` with
+  a 16-byte aligned frame; `powf` uses double-precision `2^(y*log2(x))` with a degree-16 log2
+  Taylor polynomial, degree-9 exp2 polynomial, C99 special cases and odd/even sign for negative
+  bases. The libc stubs carry a periodic yield gate (a shared 32-bit counter at `YIELD_COUNTER_ADDR`,
   tail-branching to a dedicated per-stub thunk every 512 calls) so they keep the scheduler's
   cooperative time-slicing tick without starving the asset-streamer threads; large copies still
   tail-call the host Python thunk via their slow-path slot. `PB_NATIVE_STUBS=all|name1,name2` and
   `PB_NO_NATIVE_STUBS=1` select stubs for experiments. Start-up (`onSurfaceChangedNative`) dropped
   from ~133 s to ~75 s with the libm-only set, and to ~43 s with the yield-gated libc stubs enabled
-  by default (Python import hooks per session fell from ~962 k to ~98 k).
+  by default (Python import hooks per session fell from ~962 k to ~98 k). In a 240 s hold the
+  game's ~2.2 M `powf`/`sinf` calls from the 900 s run no longer appear in Python import counts.
 - `tools/native_stubs_selftest.py`: semantic selftest for every native stub (20,000 random `expf`
-  values, 5,000 `sincosf` values, memory/string edge cases, AAPCS64 callee-saved register survival,
-  large-size slow path through the Python thunk, GOT relocation targets, default stub selection,
-  and the yield gate's counter reload / x0 survival / memcpy correctness).
+  values, 5,000 `sincosf` values, `sinf`/`cosf`/`powf` sweeps, memory/string edge cases, AAPCS64
+  callee-saved register survival, large-size slow path through the Python thunk, GOT relocation
+  targets, default stub selection, and the yield gate's counter reload / x0 survival / memcpy
+  correctness).
+- `tools/stub_fuzz.py`: differential fuzz harness comparing every native stub against Python
+  reference semantics with randomized callee-saved registers, overlapping `memmove`, slow-path
+  boundary sizes and randomized yield-counter sequences (2,796 checks in the default sweep).
+  Wired into `scripts/verify.ps1` (step 4) and CI.
+- `tools/astc_fuzz.cpp`: standalone stress/fuzz harness for `runtime/vk_bridge/astc/astc_decomp.cpp`
+  (structured + random 128-bit blocks across all block dimensions and both sRGB modes, canary
+  overrun check). 300,000 blocks: 0 crashes, 0 overruns, blank sentinel always rejected.
 - `--capture-dir DIR` (runtime) / `PB_CAPTURE_DIR` + `PB_CAPTURE_MAX` (bridge): before every present
   the bridge reads the presented swapchain image back and writes a 24-bit BMP (`vk_0001.bmp`, ...) —
   the engine's real Vulkan output for evidence. The layout barrier before `CmdCopyImageToBuffer`
@@ -68,6 +80,15 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
   binaries, byte-for-byte preservation of `analysis/*.log`.
 
 ### Changed
+- Native runtime guest heap enlarged from 512 MB to **2 GB** (`HEAP_SIZE=0x8000_0000`,
+  stack region moved to `0xD000_0000`, exit sentinel to `0xF000_0000`): a 900 s hold previously
+  died at ~440 s with `[HEAP] heap exhausted: need 157270944 bytes`; with 2 GB it runs the full
+  900 s, peaks at 607 MB heap, presents 239 frames (60 captured), issues 1,184 `vkCmdDraw` /
+  237 `vkCmdDrawIndexed`, completes 269 deferred ASTC uploads and reports 0 faults / 0
+  unimplemented imports. `verify.ps1` is now a 5-step suite (stub fuzz added) and CI runs the
+  stub fuzz too.
+- `runtime/arm64_stubs.py`: `sincosf` now returns NaN for both components on ±inf input (C99);
+  found by the new fuzz harness.
 - `tools/pylib/` untracked (`git rm -r --cached`): downloaded Python packages
   and native binaries are now installed via `requirements.txt` and the
   directory is gitignored. Local copies on disk are unaffected.
@@ -122,14 +143,18 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
 - Native runtime path: boots the title's real arm64 engine to full graphics
   initialisation through the Vulkan bridge (98 handlers, 100% of imported `vk*`
   symbols; 938 graphics + 34 compute pipelines; ASTC→RGBA8 texture
-  substitution; swapchain acquire/present), shows a real Win32 window and runs
-  a clean 240 s hold with input injection working (`onTouchEventNative` returns
-  handled); after ~150 s of asset streaming the engine enters its render loop
-  and draws real frames (9 render passes / 9 presents with
-  `vkCmdDraw`/`vkCmdDrawIndexed` in the latest run). Not a full playable session
-  yet: ~0.1 fps under emulation, OpenSLES audio still unsupported, most Java
-  gameplay services return neutral values. Long-session stability and the
+  substitution; swapchain acquire/present), shows a real Win32 window, accepts
+  real mouse/keyboard input (`onTouchEventNative`/`onKeyDownNative` return
+  handled), and completes a clean **900 s** hold: 2,510,619 import calls,
+  239 presents / 60 captured frames, 1,184 `vkCmdDraw` + 237 `vkCmdDrawIndexed`,
+  269 deferred ASTC uploads, heap peak 607 MB of 2 GB, 0 faults / 0
+  unimplemented imports. It is still on the loading screen (progress bar +
+  spinner filling steadily across captured frames) at roughly 0.08 fps under
+  Unicorn emulation; OpenSLES audio is unsupported and most Java gameplay
+  services return neutral values. Long-session stability beyond 900 s and the
   earlier stale-`VkDevice` assert after swapchain recreation are not proven
-  fixed.
+  fixed. The 366,586 rejected ASTC blocks in the 900 s run are blank sentinel
+  blocks in compute-generated textures (zero-filled, no crash) and their visual
+  impact is not yet verified.
 - Emulator path (`play_on_pc.cmd`) remains the full-play route; it still needs
   the one-time Administrator hypervisor step (`PLAY_ON_PC.md`).

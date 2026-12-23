@@ -1,4 +1,4 @@
-[INIT] native_runtime prototype start, log=C:\Users\law\Documents\GitHub\PaymeBack-Project\analysis\native_runtime.log
+[INIT] native_runtime prototype start, log=<project-root>\analysis\native_runtime.log
 [IMPORT] data object 'SL_IID_ANDROIDSIMPLEBUFFERQUEUE' -> 0x30002000
 [IMPORT] data object 'SL_IID_ANDROIDCONFIGURATION' -> 0x30003000
 [IMPORT] data object 'SL_IID_ENGINE' -> 0x30004000
@@ -84,7 +84,7 @@
 [JNI]   RegisterNatives  GAME_CloudSaveComplete()V -> 0x4011a098 (Java_net_apex_1designs_pb3_PaybackActivity_GAME_1CloudSaveComplete+0x0)
 [JNI] RegisterNatives(cls=0x1008, n=1) recorded 21 method(s) for class
 [RUN] call 0x40115a7c (JNI_OnLoad+0x0): returned, x0=0x10006, 0.01s
-[INIT] calling initializeNativeCode at 0x4056f930 with fake env/activity/vm/activity, paths='C:\Users\law\Documents\GitHub\PaymeBack-Project\.runtime-data\files'
+[INIT] calling initializeNativeCode at 0x4056f930 with fake env/activity/vm/activity, paths='<project-root>\.runtime-data\files'
 [ALOG] (3) GameActivity: GameActivity_register
 [JNI] FindClass('com/google/androidgamesdk/GameActivity') -> fake class 0x1028
 [JNI] GetMethodID(cls=0x1028, 'finish', '()V') -> fake id 0x1030
@@ -125,9 +125,9 @@
 [ALOG] (3) GameActivity: SDK version: 33
 [SYS] pipe(flags=0x400617c5) -> rfd=10 wfd=11
 [LOOPER] addFd(looper=0x3000a000, fd=10, ident=0x0, events=0x1, cb=0x4057196c, data=0x50003c70)
-[JNI] GetStringUTFChars(0x1010) -> 'C:\Users\law\Documents\GitHub\PaymeBack-Project\.runtime-data\files' @0x50003ef0
-[JNI] GetStringUTFChars(0x1020) -> 'C:\Users\law\Documents\GitHub\PaymeBack-Project\.runtime-data\files' @0x50003f90
-[JNI] GetStringUTFChars(0x1018) -> 'C:\Users\law\Documents\GitHub\PaymeBack-Project\.runtime-data\obb' @0x50004030
+[JNI] GetStringUTFChars(0x1010) -> '<project-root>\.runtime-data\files' @0x50003ef0
+[JNI] GetStringUTFChars(0x1020) -> '<project-root>\.runtime-data\files' @0x50003f90
+[JNI] GetStringUTFChars(0x1018) -> '<project-root>\.runtime-data\obb' @0x50004030
 [JNI] GetIntField(x1=0x1007, x2=0x1088, x3=0x500040c1) -> 0 (default)
 [JNI] GetIntField(x1=0x1007, x2=0x1090, x3=0x500040c1) -> 0 (default)
 [JNI] GetFloatField(x1=0x1007, x2=0x1098, x3=0x500040c1) -> 0 (default)
@@ -206,7 +206,7 @@
 [ANDROID] ANativeWindow_getHeight(window=0x3000a200) -> 2400x1080 (fake)
 [JNI] CallObjectMethodV(obj/cls=0x1002, method=0x13f0 getCacheDir()Ljava/io/File;, ...)
 [JNI] CallObjectMethodV(obj/cls=0x1002, method=0x13f8 getPackageCodePath()Ljava/lang/String;, ...)
-[STDIO] fopen('C:\Users\law\Documents\GitHub\PaymeBack-Project\.runtime-data\files/device_id', 'rb') -> FILE 0x50022190 (host file)
+[STDIO] fopen('<project-root>\.runtime-data\files/device_id', 'rb') -> FILE 0x50022190 (host file)
 [JNI] CallStaticBooleanMethodV(obj/cls=0x1418, method=0x1420 is24HourFormat(Landroid/content/Context;)Z, ...)
 [JNI] CallIntMethodV(obj/cls=0x1002, method=0x1328 ANDROID_GetLargestScreen()I, ...)
 [JNI] CallVoidMethodV(obj/cls=0x1002, method=0x1428 ANDROID_ResetState()V, ...)
@@ -222,7 +222,7 @@
 [RUN] call 0x40570368 (Java_com_google_androidgamesdk_GameActivity_initializeNativeCode+0xa38): returned, x0=0x0, 0.17s
 [LIFECYCLE] Java -> onSurfaceChangedNative('0x50003c70', '0x100a', '0x1', '0x4f0', '0x2a9')
 [JAVA] Java calls native com/google/androidgamesdk/GameActivity.onSurfaceChangedNative(JLandroid/view/Surface;III)V -> 0x405703d0
-[STDIO] fopen('C:\Users\law\Documents\GitHub\PaymeBack-Project\.runtime-data\files/receivedURL.dat', 'rb') -> NULL
+[STDIO] fopen('<project-root>\.runtime-data\files/receivedURL.dat', 'rb') -> NULL
 [JNI] CallVoidMethodV(obj/cls=0x1002, method=0x1450 ANDROID_ResetPhrases(I)V, ...)
 [JNI] NewStringUTF('void') -> 0x1460
 [JNI] CallVoidMethodV(obj/cls=0x1002, method=0x1458 ANDROID_StorePhrase(ILjava/lang/String;)V, ...)
@@ -2355,7 +2355,7 @@
 [VULKAN] vkCreateSemaphore(x0=0x22efc4000d0, x1=0xefdfe320, x2=0x0, x3=0x42c10bc8, x4=0x0, x5=0x42a03ea0) lr=0x4017f8b4 -> VK_SUCCESS(0); VkSemaphore=0x22efd11ca10 flags=0x0 [bridge]
 [VULKAN] vkQueueSubmit(x0=0x22efc140fd0, x1=0x1, x2=0xefdfe190, x3=0x22efd11ad50, x4=0x0, x5=0x42a03ea0) lr=0x4016355c -> VK_SUCCESS(0); queue=0x22efc140fd0 submits=[{waits=1, cmds=1, signals=1}] fence=0x22efd11ad50 [bridge]
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11b4d0, x2=0xefdfe190, x3=0x22efd11ad50, x4=0x0, x5=0x42a03ea0) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11b4d0 [bridge]
-[VKBRIDGE] captured swapchain frame 1 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=1 lastFramebuffer=0x22efd119310 nonzeroPixels=0/860784 maxChannel=0 sumRgb=0 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0001.bmp
+[VKBRIDGE] captured swapchain frame 1 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=1 lastFramebuffer=0x22efd119310 nonzeroPixels=0/860784 maxChannel=0 sumRgb=0 -> <project-root>\.tmp\vkcapsBig\vk_0001.bmp
 [VULKAN] vkQueuePresentKHR(x0=0x22efc140fd0, x1=0xefdfe320, x2=0xefdfe190, x3=0x22efd11ad50, x4=0x0, x5=0x42a03ea0) lr=0x401806b0 -> VK_SUCCESS(0); queue=0x22efc140fd0 waits=1 swapchains=0x22efcbaf0d0 imageIndices=[0] [bridge]
 [VULKAN] vkWaitForFences(x0=0x22efc4000d0, x1=0x1, x2=0x425957d0, x3=0x1, x4=0xffffffffffffffff, x5=0x42a03ea0) lr=0x4016a788 -> VK_SUCCESS(0); fences=1 waitAll=1 timeout=18446744073709551615 [bridge]
 [VULKAN] vkResetFences(x0=0x22efc4000d0, x1=0x1, x2=0x425957d0, x3=0x1, x4=0xffffffffffffffff, x5=0x42a03ea0) lr=0x4016b328 -> VK_SUCCESS(0); fences=1 [bridge]
@@ -4271,7 +4271,7 @@
 [ASSET] AAssetManager_open('Data/Speech/TALK_NEWSVOLCANO02.ama', mode=1) -> NULL (NOT FOUND)
 [ASSET] AAssetManager_open('Data/Speech/TALK_NEWSVOLCANO03.ama', mode=1) -> NULL (NOT FOUND)
 [STDIO] fopen('/proc/sys/kernel/random/boot_id', 'r') -> NULL
-[STDIO] fopen('C:\Users\law\Documents\GitHub\PaymeBack-Project\.runtime-data\files/Backup.sav', 'rb') -> FILE 0x5003b8e0 (host file)
+[STDIO] fopen('<project-root>\.runtime-data\files/Backup.sav', 'rb') -> FILE 0x5003b8e0 (host file)
 [JNI] CallBooleanMethodV(obj/cls=0x1002, method=0x12e0 GMS_isSignedIn()Z, ...)
 [ASSET] AAssetManager_open('Data/Additional/SoundData.dat', mode=1) -> 0x5003b920 (FOUND 2027060 bytes)
 [STDIO] funopen(cookie=0x5003b920, read=0x4011dd14, write=0x0, seek=0x4011dd1c, close=0x4011dd20) -> FILE 0x5003b950 (backed by asset Data/Additional/SoundData.dat)
@@ -4327,10 +4327,10 @@
 [VULKAN] vkGetPhysicalDeviceMemoryProperties(x0=0x22e19a41520, x1=0xeb3fe088, x2=0xeb3fdff8, x3=0xeb3fe570, x4=0x4011dd20, x5=0x1) lr=0x401626d4 -> void; copied 520 bytes: memoryTypeCount=6 memoryHeapCount=3 types=[{flags=0x0 heapIndex=1}, {flags=0x1 heapIndex=0}, {flags=0x1 heapIndex=0}, {flags=0x6 heapIndex=1}, {flags=0xe heapIndex=1}, {flags=0x7 heapIndex=2}] heaps=[{size=4126146560 bytes flags=0x1}, {size=8479608832 bytes flags=0x0}, {size=224395264 bytes flags=0x1}] [bridge]
 [PTHREAD] t47 exited (retval=0x0)
 [PTHREAD] t48 exited (retval=0x0)
-[SYS] remove('C:\Users\law\Documents\GitHub\PaymeBack-Project\.runtime-data\files/_Resume_.sav') -> -1
-[STDIO] fopen('C:\Users\law\Documents\GitHub\PaymeBack-Project\.runtime-data\files/Resume_.sav', 'rb') -> NULL
-[STDIO] fopen('C:\Users\law\Documents\GitHub\PaymeBack-Project\.runtime-data\files/PreEvent.sav', 'rb') -> NULL
-[STDIO] fopen('C:\Users\law\Documents\GitHub\PaymeBack-Project\.runtime-data\files/Resume_.sav', 'rb') -> NULL
+[SYS] remove('<project-root>\.runtime-data\files/_Resume_.sav') -> -1
+[STDIO] fopen('<project-root>\.runtime-data\files/Resume_.sav', 'rb') -> NULL
+[STDIO] fopen('<project-root>\.runtime-data\files/PreEvent.sav', 'rb') -> NULL
+[STDIO] fopen('<project-root>\.runtime-data\files/Resume_.sav', 'rb') -> NULL
 [VULKAN] vkAcquireNextImageKHR(x0=0x22efc4000d0, x1=0x22efcbaf0d0, x2=0xffffffffffffffff, x3=0x22efd11ae90, x4=0x0, x5=0x42a03ea0) lr=0x4016c020 -> VK_SUCCESS(0); swapchain=0x22efcbaf0d0 timeout=18446744073709551615 semaphore=0x22efd11ae90 fence=0x0 imageIndex=0 [bridge]
 [VULKAN] vkCmdBeginRenderPass(x0=0x22efc5aa8d0, x1=0xefdfe560, x2=0x0, x3=0x22efd11ae90, x4=0x0, x5=0x42a03ea0) lr=0x4016bf54 -> void; cmd=0x22efc5aa8d0 renderPass=0x22efd1a90d0 framebuffer=0x22efd119310 area={0,0 1264x681} clearValues=2 contents=0 [bridge]
 [VKBRIDGE] render pass begin: cmd=0x22efc5aa8d0 rp=0x22efd1a90d0 fb=0x22efd119310 att0={view=0x22efc0cce50 image=0x22efcbd2ad0} fmt=43 loadOp=1 storeOp=0 layout=0->1000001002 clear={0, 0, 0, 1} att1={view=0x22efd1a8f50 image=0x22efd1b1ed0} fmt=127 loadOp=1 storeOp=1 layout=0->3 clear={0, 0, 124.9, 0}
@@ -4341,7 +4341,7 @@
 [VULKAN] vkQueueSubmit(x0=0x22efc140fd0, x1=0x1, x2=0xefdfdfa0, x3=0x0, x4=0x0, x5=0x42a03ea0) lr=0x4016355c -> VK_SUCCESS(0); queue=0x22efc140fd0 submits=[{waits=0, cmds=1, signals=0}] fence=0x0 [bridge]
 [VULKAN] vkQueueSubmit(x0=0x22efc140fd0, x1=0x1, x2=0xefdfdfa0, x3=0x22efd11b110, x4=0x0, x5=0x42a03ea0) lr=0x4016355c -> VK_SUCCESS(0); queue=0x22efc140fd0 submits=[{waits=1, cmds=1, signals=1}] fence=0x22efd11b110 [bridge]  (further 'vkQueueSubmit' lines suppressed)
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11ad50, x2=0xefdfdfa0, x3=0x22efd11b110, x4=0x0, x5=0x42a03ea0) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11ad50 [bridge]
-[VKBRIDGE] captured swapchain frame 2 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=2 lastFramebuffer=0x22efd119310 nonzeroPixels=0/860784 maxChannel=0 sumRgb=0 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0002.bmp
+[VKBRIDGE] captured swapchain frame 2 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=2 lastFramebuffer=0x22efd119310 nonzeroPixels=0/860784 maxChannel=0 sumRgb=0 -> <project-root>\.tmp\vkcapsBig\vk_0002.bmp
 [VULKAN] vkQueuePresentKHR(x0=0x22efc140fd0, x1=0xefdfe130, x2=0xefdfdfa0, x3=0x22efd11b110, x4=0x0, x5=0x42a03ea0) lr=0x401806b0 -> VK_SUCCESS(0); queue=0x22efc140fd0 waits=1 swapchains=0x22efcbaf0d0 imageIndices=[0] [bridge]
 [VULKAN] vkWaitForFences(x0=0x22efc4000d0, x1=0x1, x2=0x425957d8, x3=0x1, x4=0xffffffffffffffff, x5=0x42a03ea0) lr=0x4016a788 -> VK_SUCCESS(0); fences=1 waitAll=1 timeout=18446744073709551615 [bridge]
 [ASSET] AAssetManager_open('Shaders_SPIRV/ObjAltEmissiveNoClip_vert.spv', mode=1) -> NULL (NOT FOUND)
@@ -5598,7 +5598,7 @@
 [VKBRIDGE] deferred ASTC decode: 1 block(s) rejected by decoder for dst=0x22efd6266d0
 [VKBRIDGE] deferred ASTC readback: src=0x22f008c36d0 dst=0x22efd6266d0 span=0+16 first=fcfdffffffffffffebebebebebebffff regions=1
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11b110, x2=0xefdfdde0, x3=0x22efd11b4d0, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11b110 [bridge]
-[VKBRIDGE] captured swapchain frame 3 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=3 lastFramebuffer=0x22efd49e090 nonzeroPixels=0/860784 maxChannel=0 sumRgb=0 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0003.bmp
+[VKBRIDGE] captured swapchain frame 3 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=3 lastFramebuffer=0x22efd49e090 nonzeroPixels=0/860784 maxChannel=0 sumRgb=0 -> <project-root>\.tmp\vkcapsBig\vk_0003.bmp
 [VULKAN] vkQueuePresentKHR(x0=0x22efc140fd0, x1=0xefdfdf70, x2=0xefdfdde0, x3=0x22efd11b4d0, x4=0x0, x5=0xefdfdf90) lr=0x401806b0 -> VK_SUCCESS(0); queue=0x22efc140fd0 waits=1 swapchains=0x22efcbaf0d0 imageIndices=[0] [bridge]
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c3550, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_NOT_READY(1); pool=0x22efd1c3550 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkCmdResetQueryPool(x0=0x22efc5f08d0, x1=0x22efd1c3550, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b538 -> void; cmd=0x22efc5f08d0 queryPool=0x22efd1c3550 firstQuery=0 queryCount=3 [bridge]
@@ -5712,7 +5712,7 @@
 [VKBRIDGE] deferred ASTC readback: src=0x22f008c36d0 dst=0x22efd626cd0 span=0+29584 first=0018000000000000000000000000000000180000000000000000000000000000 regions=1
 [VKBRIDGE] deferred ASTC decode: 1849 block(s) rejected by decoder for dst=0x22efd626cd0
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11b4d0, x2=0xefdfdde0, x3=0x22efd11ad50, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11b4d0 [bridge]
-[VKBRIDGE] captured swapchain frame 4 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=4 lastFramebuffer=0x22efd49e090 nonzeroPixels=3080/860784 maxChannel=59 sumRgb=26348 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0004.bmp
+[VKBRIDGE] captured swapchain frame 4 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=4 lastFramebuffer=0x22efd49e090 nonzeroPixels=3080/860784 maxChannel=59 sumRgb=26348 -> <project-root>\.tmp\vkcapsBig\vk_0004.bmp
 [VULKAN] vkQueuePresentKHR(x0=0x22efc140fd0, x1=0xefdfdf70, x2=0xefdfdde0, x3=0x22efd11ad50, x4=0x0, x5=0xefdfdf90) lr=0x401806b0 -> VK_SUCCESS(0); queue=0x22efc140fd0 waits=1 swapchains=0x22efcbaf0d0 imageIndices=[0] [bridge]
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c38d0, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_NOT_READY(1); pool=0x22efd1c38d0 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkCmdResetQueryPool(x0=0x22efc5f40d0, x1=0x22efd1c38d0, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b538 -> void; cmd=0x22efc5f40d0 queryPool=0x22efd1c38d0 firstQuery=0 queryCount=3 [bridge]
@@ -5854,7 +5854,7 @@
 [VKBRIDGE] deferred ASTC readback: src=0x22f008c36d0 dst=0x22efd626cd0 span=0+16 first=fcfdffffffffffff7f7f7f7ff7f7ffff regions=1
 [VKBRIDGE] deferred ASTC readback: src=0x22f008c36d0 dst=0x22efd626cd0 span=0+16 first=fcfdffffffffffff80808080f7f7ffff regions=1
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11ad50, x2=0xefdfdde0, x3=0x22efd11b110, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11ad50 [bridge]
-[VKBRIDGE] captured swapchain frame 5 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=5 lastFramebuffer=0x22efd49e090 nonzeroPixels=3174/860784 maxChannel=112 sumRgb=112672 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0005.bmp
+[VKBRIDGE] captured swapchain frame 5 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=5 lastFramebuffer=0x22efd49e090 nonzeroPixels=3174/860784 maxChannel=112 sumRgb=112672 -> <project-root>\.tmp\vkcapsBig\vk_0005.bmp
 [VULKAN] vkQueuePresentKHR(x0=0x22efc140fd0, x1=0xefdfdf70, x2=0xefdfdde0, x3=0x22efd11b110, x4=0x0, x5=0xefdfdf90) lr=0x401806b0 -> VK_SUCCESS(0); queue=0x22efc140fd0 waits=1 swapchains=0x22efcbaf0d0 imageIndices=[0] [bridge]
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c3c50, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c3c50 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkDestroyBuffer(x0=0x22efc4000d0, x1=0x22efd449250, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x40162ff4 -> void; destroyed VkBuffer=0x22efd449250 [bridge]
@@ -5961,7 +5961,7 @@
 [VKBRIDGE] deferred ASTC readback: src=0x22f008c36d0 dst=0x22efd6272d0 span=0+6656 first=0018000000000000000000000000000000180000000000000000000000000000 regions=1
 [VKBRIDGE] deferred ASTC decode: 416 block(s) rejected by decoder for dst=0x22efd6272d0
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11b110, x2=0xefdfdde0, x3=0x22efd11b4d0, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11b110 [bridge]
-[VKBRIDGE] captured swapchain frame 6 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=6 lastFramebuffer=0x22efd49e090 nonzeroPixels=3211/860784 maxChannel=148 sumRgb=207835 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0006.bmp
+[VKBRIDGE] captured swapchain frame 6 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=6 lastFramebuffer=0x22efd49e090 nonzeroPixels=3211/860784 maxChannel=148 sumRgb=207835 -> <project-root>\.tmp\vkcapsBig\vk_0006.bmp
 [VULKAN] vkQueuePresentKHR(x0=0x22efc140fd0, x1=0xefdfdf70, x2=0xefdfdde0, x3=0x22efd11b4d0, x4=0x0, x5=0xefdfdf90) lr=0x401806b0 -> VK_SUCCESS(0); queue=0x22efc140fd0 waits=1 swapchains=0x22efcbaf0d0 imageIndices=[0] [bridge]
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c3550, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c3550 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkCmdResetQueryPool(x0=0x22efc5f08d0, x1=0x22efd1c3550, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b538 -> void; cmd=0x22efc5f08d0 queryPool=0x22efd1c3550 firstQuery=0 queryCount=3 [bridge]
@@ -6028,7 +6028,7 @@
 [VKBRIDGE] deferred ASTC readback: src=0x22f008c36d0 dst=0x22efd6272d0 span=0+1664 first=0018000000000000000000000000000000180000000000000000000000000000 regions=1
 [VKBRIDGE] deferred ASTC decode: 104 block(s) rejected by decoder for dst=0x22efd6272d0
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11b4d0, x2=0xefdfdde0, x3=0x22efd11ad50, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11b4d0 [bridge]
-[VKBRIDGE] captured swapchain frame 7 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=7 lastFramebuffer=0x22efd49e090 nonzeroPixels=3212/860784 maxChannel=170 sumRgb=271723 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0007.bmp
+[VKBRIDGE] captured swapchain frame 7 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=7 lastFramebuffer=0x22efd49e090 nonzeroPixels=3212/860784 maxChannel=170 sumRgb=271723 -> <project-root>\.tmp\vkcapsBig\vk_0007.bmp
 [VULKAN] vkQueuePresentKHR(x0=0x22efc140fd0, x1=0xefdfdf70, x2=0xefdfdde0, x3=0x22efd11ad50, x4=0x0, x5=0xefdfdf90) lr=0x401806b0 -> VK_SUCCESS(0); queue=0x22efc140fd0 waits=1 swapchains=0x22efcbaf0d0 imageIndices=[0] [bridge]
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c38d0, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c38d0 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkCmdResetQueryPool(x0=0x22efc5f40d0, x1=0x22efd1c38d0, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b538 -> void; cmd=0x22efc5f40d0 queryPool=0x22efd1c38d0 firstQuery=0 queryCount=3 [bridge]
@@ -6128,7 +6128,7 @@
 [VKBRIDGE] deferred ASTC readback: src=0x22f008c36d0 dst=0x22efd6272d0 span=0+16 first=00180000000000000000000000000000 regions=1
 [VKBRIDGE] deferred ASTC decode: 1 block(s) rejected by decoder for dst=0x22efd6272d0
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11ad50, x2=0xefdfdde0, x3=0x22efd11b110, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11ad50 [bridge]
-[VKBRIDGE] captured swapchain frame 8 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=8 lastFramebuffer=0x22efd49e090 nonzeroPixels=3151/860784 maxChannel=187 sumRgb=331768 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0008.bmp
+[VKBRIDGE] captured swapchain frame 8 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=8 lastFramebuffer=0x22efd49e090 nonzeroPixels=3151/860784 maxChannel=187 sumRgb=331768 -> <project-root>\.tmp\vkcapsBig\vk_0008.bmp
 [VULKAN] vkQueuePresentKHR(x0=0x22efc140fd0, x1=0xefdfdf70, x2=0xefdfdde0, x3=0x22efd11b110, x4=0x0, x5=0xefdfdf90) lr=0x401806b0 -> VK_SUCCESS(0); queue=0x22efc140fd0 waits=1 swapchains=0x22efcbaf0d0 imageIndices=[0] [bridge]
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c3c50, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c3c50 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkCmdResetQueryPool(x0=0x22efc5f78d0, x1=0x22efd1c3c50, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b538 -> void; cmd=0x22efc5f78d0 queryPool=0x22efd1c3c50 firstQuery=0 queryCount=3 [bridge]
@@ -6233,7 +6233,7 @@
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5ae0d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5ae0d0 [bridge]
 [VULKAN] vkCmdWriteTimestamp(x0=0x22efc5ae0d0, x1=0x2000, x2=0x22efd1c3c50, x3=0x2, x4=0x0, x5=0xefdfdf90) lr=0x4017f620 -> void; cmd=0x22efc5ae0d0 pipelineStage=0x2000 queryPool=0x22efd1c3c50 query=2 [bridge]
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11b110, x2=0xefdfdde0, x3=0x22efd11b4d0, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11b110 [bridge]
-[VKBRIDGE] captured swapchain frame 9 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=9 lastFramebuffer=0x22efd49e090 nonzeroPixels=3338/860784 maxChannel=187 sumRgb=389631 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0009.bmp
+[VKBRIDGE] captured swapchain frame 9 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=9 lastFramebuffer=0x22efd49e090 nonzeroPixels=3338/860784 maxChannel=187 sumRgb=389631 -> <project-root>\.tmp\vkcapsBig\vk_0009.bmp
 [VULKAN] vkQueuePresentKHR(x0=0x22efc140fd0, x1=0xefdfdf70, x2=0xefdfdde0, x3=0x22efd11b4d0, x4=0x0, x5=0xefdfdf90) lr=0x401806b0 -> VK_SUCCESS(0); queue=0x22efc140fd0 waits=1 swapchains=0x22efcbaf0d0 imageIndices=[0] [bridge]
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c3550, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c3550 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkCmdResetQueryPool(x0=0x22efc5f08d0, x1=0x22efd1c3550, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b538 -> void; cmd=0x22efc5f08d0 queryPool=0x22efd1c3550 firstQuery=0 queryCount=3 [bridge]
@@ -6330,7 +6330,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5a70d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5a70d0 [bridge]
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11b4d0, x2=0xefdfdde0, x3=0x22efd11ad50, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11b4d0 [bridge]
-[VKBRIDGE] captured swapchain frame 10 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=10 lastFramebuffer=0x22efd49e090 nonzeroPixels=3341/860784 maxChannel=187 sumRgb=431193 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0010.bmp
+[VKBRIDGE] captured swapchain frame 10 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=10 lastFramebuffer=0x22efd49e090 nonzeroPixels=3341/860784 maxChannel=187 sumRgb=431193 -> <project-root>\.tmp\vkcapsBig\vk_0010.bmp
 [VULKAN] vkQueuePresentKHR(x0=0x22efc140fd0, x1=0xefdfdf70, x2=0xefdfdde0, x3=0x22efd11ad50, x4=0x0, x5=0xefdfdf90) lr=0x401806b0 -> VK_SUCCESS(0); queue=0x22efc140fd0 waits=1 swapchains=0x22efcbaf0d0 imageIndices=[0] [bridge]
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c38d0, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c38d0 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkCmdResetQueryPool(x0=0x22efc5f40d0, x1=0x22efd1c38d0, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b538 -> void; cmd=0x22efc5f40d0 queryPool=0x22efd1c38d0 firstQuery=0 queryCount=3 [bridge]
@@ -6414,7 +6414,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=144384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5aa8d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5aa8d0 [bridge]
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11ad50, x2=0xefdfdde0, x3=0x22efd11b110, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11ad50 [bridge]
-[VKBRIDGE] captured swapchain frame 11 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=11 lastFramebuffer=0x22efd49e090 nonzeroPixels=3375/860784 maxChannel=187 sumRgb=467412 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0011.bmp
+[VKBRIDGE] captured swapchain frame 11 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=11 lastFramebuffer=0x22efd49e090 nonzeroPixels=3375/860784 maxChannel=187 sumRgb=467412 -> <project-root>\.tmp\vkcapsBig\vk_0011.bmp
 [VULKAN] vkQueuePresentKHR(x0=0x22efc140fd0, x1=0xefdfdf70, x2=0xefdfdde0, x3=0x22efd11b110, x4=0x0, x5=0xefdfdf90) lr=0x401806b0 -> VK_SUCCESS(0); queue=0x22efc140fd0 waits=1 swapchains=0x22efcbaf0d0 imageIndices=[0] [bridge]
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c3c50, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c3c50 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkCmdResetQueryPool(x0=0x22efc5f78d0, x1=0x22efd1c3c50, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b538 -> void; cmd=0x22efc5f78d0 queryPool=0x22efd1c3c50 firstQuery=0 queryCount=3 [bridge]
@@ -6454,7 +6454,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=288384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5ae0d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5ae0d0 [bridge]
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11b110, x2=0xefdfdde0, x3=0x22efd11b4d0, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11b110 [bridge]
-[VKBRIDGE] captured swapchain frame 12 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=12 lastFramebuffer=0x22efd49e090 nonzeroPixels=3410/860784 maxChannel=187 sumRgb=496985 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0012.bmp
+[VKBRIDGE] captured swapchain frame 12 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=12 lastFramebuffer=0x22efd49e090 nonzeroPixels=3410/860784 maxChannel=187 sumRgb=496985 -> <project-root>\.tmp\vkcapsBig\vk_0012.bmp
 [VULKAN] vkQueuePresentKHR(x0=0x22efc140fd0, x1=0xefdfdf70, x2=0xefdfdde0, x3=0x22efd11b4d0, x4=0x0, x5=0xefdfdf90) lr=0x401806b0 -> VK_SUCCESS(0); queue=0x22efc140fd0 waits=1 swapchains=0x22efcbaf0d0 imageIndices=[0] [bridge]
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c3550, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c3550 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkCmdResetQueryPool(x0=0x22efc5f08d0, x1=0x22efd1c3550, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b538 -> void; cmd=0x22efc5f08d0 queryPool=0x22efd1c3550 firstQuery=0 queryCount=3 [bridge]
@@ -6502,7 +6502,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5a70d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5a70d0 [bridge]
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11b4d0, x2=0xefdfdde0, x3=0x22efd11ad50, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11b4d0 [bridge]
-[VKBRIDGE] captured swapchain frame 13 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=13 lastFramebuffer=0x22efd49e090 nonzeroPixels=3407/860784 maxChannel=187 sumRgb=498830 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0013.bmp
+[VKBRIDGE] captured swapchain frame 13 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=13 lastFramebuffer=0x22efd49e090 nonzeroPixels=3407/860784 maxChannel=187 sumRgb=498830 -> <project-root>\.tmp\vkcapsBig\vk_0013.bmp
 [VULKAN] vkQueuePresentKHR(x0=0x22efc140fd0, x1=0xefdfdf70, x2=0xefdfdde0, x3=0x22efd11ad50, x4=0x0, x5=0xefdfdf90) lr=0x401806b0 -> VK_SUCCESS(0); queue=0x22efc140fd0 waits=1 swapchains=0x22efcbaf0d0 imageIndices=[0] [bridge]
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c38d0, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c38d0 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkCmdResetQueryPool(x0=0x22efc5f40d0, x1=0x22efd1c38d0, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b538 -> void; cmd=0x22efc5f40d0 queryPool=0x22efd1c38d0 firstQuery=0 queryCount=3 [bridge]
@@ -6564,7 +6564,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=144384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5aa8d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5aa8d0 [bridge]
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11ad50, x2=0xefdfdde0, x3=0x22efd11b110, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11ad50 [bridge]
-[VKBRIDGE] captured swapchain frame 14 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=14 lastFramebuffer=0x22efd49e090 nonzeroPixels=3408/860784 maxChannel=187 sumRgb=502318 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0014.bmp
+[VKBRIDGE] captured swapchain frame 14 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=14 lastFramebuffer=0x22efd49e090 nonzeroPixels=3408/860784 maxChannel=187 sumRgb=502318 -> <project-root>\.tmp\vkcapsBig\vk_0014.bmp
 [VULKAN] vkQueuePresentKHR(x0=0x22efc140fd0, x1=0xefdfdf70, x2=0xefdfdde0, x3=0x22efd11b110, x4=0x0, x5=0xefdfdf90) lr=0x401806b0 -> VK_SUCCESS(0); queue=0x22efc140fd0 waits=1 swapchains=0x22efcbaf0d0 imageIndices=[0] [bridge]
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c3c50, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c3c50 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkCmdResetQueryPool(x0=0x22efc5f78d0, x1=0x22efd1c3c50, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b538 -> void; cmd=0x22efc5f78d0 queryPool=0x22efd1c3c50 firstQuery=0 queryCount=3 [bridge]
@@ -6616,7 +6616,7 @@
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t7 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11b110, x2=0xefdfdde0, x3=0x22efd11b4d0, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11b110 [bridge]
-[VKBRIDGE] captured swapchain frame 15 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=15 lastFramebuffer=0x22efd49e090 nonzeroPixels=3442/860784 maxChannel=187 sumRgb=509474 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0015.bmp
+[VKBRIDGE] captured swapchain frame 15 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=15 lastFramebuffer=0x22efd49e090 nonzeroPixels=3442/860784 maxChannel=187 sumRgb=509474 -> <project-root>\.tmp\vkcapsBig\vk_0015.bmp
 [VULKAN] vkQueuePresentKHR(x0=0x22efc140fd0, x1=0xefdfdf70, x2=0xefdfdde0, x3=0x22efd11b4d0, x4=0x0, x5=0xefdfdf90) lr=0x401806b0 -> VK_SUCCESS(0); queue=0x22efc140fd0 waits=1 swapchains=0x22efcbaf0d0 imageIndices=[0] [bridge]
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c3550, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c3550 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkCmdResetQueryPool(x0=0x22efc5f08d0, x1=0x22efd1c3550, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b538 -> void; cmd=0x22efc5f08d0 queryPool=0x22efd1c3550 firstQuery=0 queryCount=3 [bridge]
@@ -6660,7 +6660,7 @@
 [VKBRIDGE] deferred ASTC readback: src=0x22f008c36d0 dst=0x22efd627ed0 span=0+65536 first=0018000000000000000000000000000000180000000000000000000000000000 regions=1
 [VKBRIDGE] deferred ASTC decode: 4096 block(s) rejected by decoder for dst=0x22efd627ed0
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11b4d0, x2=0xefdfdde0, x3=0x22efd11ad50, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11b4d0 [bridge]
-[VKBRIDGE] captured swapchain frame 16 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=16 lastFramebuffer=0x22efd49e090 nonzeroPixels=3575/860784 maxChannel=187 sumRgb=516745 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0016.bmp
+[VKBRIDGE] captured swapchain frame 16 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=16 lastFramebuffer=0x22efd49e090 nonzeroPixels=3575/860784 maxChannel=187 sumRgb=516745 -> <project-root>\.tmp\vkcapsBig\vk_0016.bmp
 [VULKAN] vkQueuePresentKHR(x0=0x22efc140fd0, x1=0xefdfdf70, x2=0xefdfdde0, x3=0x22efd11ad50, x4=0x0, x5=0xefdfdf90) lr=0x401806b0 -> VK_SUCCESS(0); queue=0x22efc140fd0 waits=1 swapchains=0x22efcbaf0d0 imageIndices=[0] [bridge]
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c38d0, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c38d0 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkCmdResetQueryPool(x0=0x22efc5f40d0, x1=0x22efd1c38d0, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b538 -> void; cmd=0x22efc5f40d0 queryPool=0x22efd1c38d0 firstQuery=0 queryCount=3 [bridge]
@@ -6702,7 +6702,7 @@
 [VKBRIDGE] deferred ASTC readback: src=0x22f008c36d0 dst=0x22efd627ed0 span=0+16384 first=0018000000000000000000000000000000180000000000000000000000000000 regions=1
 [VKBRIDGE] deferred ASTC decode: 1024 block(s) rejected by decoder for dst=0x22efd627ed0
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11ad50, x2=0xefdfdde0, x3=0x22efd11b110, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11ad50 [bridge]
-[VKBRIDGE] captured swapchain frame 17 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=17 lastFramebuffer=0x22efd49e090 nonzeroPixels=3481/860784 maxChannel=187 sumRgb=512428 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0017.bmp
+[VKBRIDGE] captured swapchain frame 17 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=17 lastFramebuffer=0x22efd49e090 nonzeroPixels=3481/860784 maxChannel=187 sumRgb=512428 -> <project-root>\.tmp\vkcapsBig\vk_0017.bmp
 [VULKAN] vkQueuePresentKHR(x0=0x22efc140fd0, x1=0xefdfdf70, x2=0xefdfdde0, x3=0x22efd11b110, x4=0x0, x5=0xefdfdf90) lr=0x401806b0 -> VK_SUCCESS(0); queue=0x22efc140fd0 waits=1 swapchains=0x22efcbaf0d0 imageIndices=[0] [bridge]
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c3c50, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c3c50 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkCmdResetQueryPool(x0=0x22efc5f78d0, x1=0x22efd1c3c50, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b538 -> void; cmd=0x22efc5f78d0 queryPool=0x22efd1c3c50 firstQuery=0 queryCount=3 [bridge]
@@ -6778,7 +6778,7 @@
 [VKBRIDGE] deferred ASTC decode: 1 block(s) rejected by decoder for dst=0x22efd627ed0
 [VKBRIDGE] deferred ASTC readback: src=0x22f008c36d0 dst=0x22efd627ed0 span=0+16 first=fcfdffffffffffff8c8c93939090ffff regions=1
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11b110, x2=0xefdfdde0, x3=0x22efd11b4d0, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11b110 [bridge]
-[VKBRIDGE] captured swapchain frame 18 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=18 lastFramebuffer=0x22efd49e090 nonzeroPixels=3574/860784 maxChannel=187 sumRgb=518414 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0018.bmp
+[VKBRIDGE] captured swapchain frame 18 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=18 lastFramebuffer=0x22efd49e090 nonzeroPixels=3574/860784 maxChannel=187 sumRgb=518414 -> <project-root>\.tmp\vkcapsBig\vk_0018.bmp
 [VULKAN] vkQueuePresentKHR(x0=0x22efc140fd0, x1=0xefdfdf70, x2=0xefdfdde0, x3=0x22efd11b4d0, x4=0x0, x5=0xefdfdf90) lr=0x401806b0 -> VK_SUCCESS(0); queue=0x22efc140fd0 waits=1 swapchains=0x22efcbaf0d0 imageIndices=[0] [bridge]
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c3550, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c3550 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkCmdResetQueryPool(x0=0x22efc5f08d0, x1=0x22efd1c3550, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b538 -> void; cmd=0x22efc5f08d0 queryPool=0x22efd1c3550 firstQuery=0 queryCount=3 [bridge]
@@ -6838,7 +6838,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5a70d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5a70d0 [bridge]
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11b4d0, x2=0xefdfdde0, x3=0x22efd11ad50, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11b4d0 [bridge]
-[VKBRIDGE] captured swapchain frame 19 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=19 lastFramebuffer=0x22efd49e090 nonzeroPixels=3613/860784 maxChannel=187 sumRgb=530437 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0019.bmp
+[VKBRIDGE] captured swapchain frame 19 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=19 lastFramebuffer=0x22efd49e090 nonzeroPixels=3613/860784 maxChannel=187 sumRgb=530437 -> <project-root>\.tmp\vkcapsBig\vk_0019.bmp
 [VULKAN] vkQueuePresentKHR(x0=0x22efc140fd0, x1=0xefdfdf70, x2=0xefdfdde0, x3=0x22efd11ad50, x4=0x0, x5=0xefdfdf90) lr=0x401806b0 -> VK_SUCCESS(0); queue=0x22efc140fd0 waits=1 swapchains=0x22efcbaf0d0 imageIndices=[0] [bridge]
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c38d0, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c38d0 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkCmdResetQueryPool(x0=0x22efc5f40d0, x1=0x22efd1c38d0, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b538 -> void; cmd=0x22efc5f40d0 queryPool=0x22efd1c38d0 firstQuery=0 queryCount=3 [bridge]
@@ -6884,7 +6884,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=144384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5aa8d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5aa8d0 [bridge]
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11ad50, x2=0xefdfdde0, x3=0x22efd11b110, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11ad50 [bridge]
-[VKBRIDGE] captured swapchain frame 20 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=20 lastFramebuffer=0x22efd49e090 nonzeroPixels=3712/860784 maxChannel=187 sumRgb=537923 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0020.bmp
+[VKBRIDGE] captured swapchain frame 20 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=20 lastFramebuffer=0x22efd49e090 nonzeroPixels=3712/860784 maxChannel=187 sumRgb=537923 -> <project-root>\.tmp\vkcapsBig\vk_0020.bmp
 [VULKAN] vkQueuePresentKHR(x0=0x22efc140fd0, x1=0xefdfdf70, x2=0xefdfdde0, x3=0x22efd11b110, x4=0x0, x5=0xefdfdf90) lr=0x401806b0 -> VK_SUCCESS(0); queue=0x22efc140fd0 waits=1 swapchains=0x22efcbaf0d0 imageIndices=[0] [bridge]  (further 'vkQueuePresentKHR' lines suppressed)
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c3c50, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c3c50 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkCmdResetQueryPool(x0=0x22efc5f78d0, x1=0x22efd1c3c50, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b538 -> void; cmd=0x22efc5f78d0 queryPool=0x22efd1c3c50 firstQuery=0 queryCount=3 [bridge]
@@ -6928,7 +6928,7 @@
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5ae0d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5ae0d0 [bridge]
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11b110, x2=0xefdfdde0, x3=0x22efd11b4d0, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11b110 [bridge]
-[VKBRIDGE] captured swapchain frame 21 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=21 lastFramebuffer=0x22efd49e090 nonzeroPixels=3713/860784 maxChannel=187 sumRgb=526734 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0021.bmp
+[VKBRIDGE] captured swapchain frame 21 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=21 lastFramebuffer=0x22efd49e090 nonzeroPixels=3713/860784 maxChannel=187 sumRgb=526734 -> <project-root>\.tmp\vkcapsBig\vk_0021.bmp
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c3550, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c3550 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkCmdResetQueryPool(x0=0x22efc5f08d0, x1=0x22efd1c3550, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b538 -> void; cmd=0x22efc5f08d0 queryPool=0x22efd1c3550 firstQuery=0 queryCount=3 [bridge]
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
@@ -6968,7 +6968,7 @@
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t7 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11b4d0, x2=0xefdfdde0, x3=0x22efd11ad50, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11b4d0 [bridge]
-[VKBRIDGE] captured swapchain frame 22 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=22 lastFramebuffer=0x22efd49e090 nonzeroPixels=3748/860784 maxChannel=187 sumRgb=537377 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0022.bmp
+[VKBRIDGE] captured swapchain frame 22 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=22 lastFramebuffer=0x22efd49e090 nonzeroPixels=3748/860784 maxChannel=187 sumRgb=537377 -> <project-root>\.tmp\vkcapsBig\vk_0022.bmp
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c38d0, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c38d0 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkCmdResetQueryPool(x0=0x22efc5f40d0, x1=0x22efd1c38d0, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b538 -> void; cmd=0x22efc5f40d0 queryPool=0x22efd1c38d0 firstQuery=0 queryCount=3 [bridge]
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
@@ -7005,7 +7005,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=144384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5aa8d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5aa8d0 [bridge]
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11ad50, x2=0xefdfdde0, x3=0x22efd11b110, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11ad50 [bridge]
-[VKBRIDGE] captured swapchain frame 23 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=23 lastFramebuffer=0x22efd49e090 nonzeroPixels=3683/860784 maxChannel=187 sumRgb=541059 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0023.bmp
+[VKBRIDGE] captured swapchain frame 23 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=23 lastFramebuffer=0x22efd49e090 nonzeroPixels=3683/860784 maxChannel=187 sumRgb=541059 -> <project-root>\.tmp\vkcapsBig\vk_0023.bmp
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t9 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c3c50, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c3c50 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
@@ -7091,7 +7091,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=288384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5ae0d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5ae0d0 [bridge]
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11b110, x2=0xefdfdde0, x3=0x22efd11b4d0, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11b110 [bridge]
-[VKBRIDGE] captured swapchain frame 24 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=24 lastFramebuffer=0x22efd49e090 nonzeroPixels=3788/860784 maxChannel=187 sumRgb=545560 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0024.bmp
+[VKBRIDGE] captured swapchain frame 24 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=24 lastFramebuffer=0x22efd49e090 nonzeroPixels=3788/860784 maxChannel=187 sumRgb=545560 -> <project-root>\.tmp\vkcapsBig\vk_0024.bmp
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c3550, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c3550 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [VULKAN] vkCmdResetQueryPool(x0=0x22efc5f08d0, x1=0x22efd1c3550, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b538 -> void; cmd=0x22efc5f08d0 queryPool=0x22efd1c3550 firstQuery=0 queryCount=3 [bridge]  (further 'vkCmdResetQueryPool' lines suppressed)
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
@@ -7146,7 +7146,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5a70d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5a70d0 [bridge]
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11b4d0, x2=0xefdfdde0, x3=0x22efd11ad50, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11b4d0 [bridge]
-[VKBRIDGE] captured swapchain frame 25 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=25 lastFramebuffer=0x22efd49e090 nonzeroPixels=3789/860784 maxChannel=187 sumRgb=551269 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0025.bmp
+[VKBRIDGE] captured swapchain frame 25 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=25 lastFramebuffer=0x22efd49e090 nonzeroPixels=3789/860784 maxChannel=187 sumRgb=551269 -> <project-root>\.tmp\vkcapsBig\vk_0025.bmp
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c38d0, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c38d0 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [HOLD] t=455s runnable_threads=11 vk_calls=14243 heap_live_mb=579.7 input_events=0
@@ -7185,7 +7185,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=144384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5aa8d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5aa8d0 [bridge]
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11ad50, x2=0xefdfdde0, x3=0x22efd11b110, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11ad50 [bridge]
-[VKBRIDGE] captured swapchain frame 26 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=26 lastFramebuffer=0x22efd49e090 nonzeroPixels=3786/860784 maxChannel=187 sumRgb=546518 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0026.bmp
+[VKBRIDGE] captured swapchain frame 26 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=26 lastFramebuffer=0x22efd49e090 nonzeroPixels=3786/860784 maxChannel=187 sumRgb=546518 -> <project-root>\.tmp\vkcapsBig\vk_0026.bmp
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c3c50, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c3c50 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t9 -> block
@@ -7226,7 +7226,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=288384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5ae0d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5ae0d0 [bridge]
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11b110, x2=0xefdfdde0, x3=0x22efd11b4d0, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11b110 [bridge]
-[VKBRIDGE] captured swapchain frame 27 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=27 lastFramebuffer=0x22efd49e090 nonzeroPixels=3822/860784 maxChannel=187 sumRgb=558743 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0027.bmp
+[VKBRIDGE] captured swapchain frame 27 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=27 lastFramebuffer=0x22efd49e090 nonzeroPixels=3822/860784 maxChannel=187 sumRgb=558743 -> <project-root>\.tmp\vkcapsBig\vk_0027.bmp
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c3550, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c3550 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t8 -> block
@@ -7268,7 +7268,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5a70d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5a70d0 [bridge]
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11b4d0, x2=0xefdfdde0, x3=0x22efd11ad50, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11b4d0 [bridge]
-[VKBRIDGE] captured swapchain frame 28 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=28 lastFramebuffer=0x22efd49e090 nonzeroPixels=3861/860784 maxChannel=187 sumRgb=555830 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0028.bmp
+[VKBRIDGE] captured swapchain frame 28 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=28 lastFramebuffer=0x22efd49e090 nonzeroPixels=3861/860784 maxChannel=187 sumRgb=555830 -> <project-root>\.tmp\vkcapsBig\vk_0028.bmp
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c38d0, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c38d0 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t8 -> block
@@ -7322,7 +7322,7 @@
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5aa8d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5aa8d0 [bridge]
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11ad50, x2=0xefdfdde0, x3=0x22efd11b110, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11ad50 [bridge]
-[VKBRIDGE] captured swapchain frame 29 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=29 lastFramebuffer=0x22efd49e090 nonzeroPixels=3962/860784 maxChannel=187 sumRgb=568584 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0029.bmp
+[VKBRIDGE] captured swapchain frame 29 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=29 lastFramebuffer=0x22efd49e090 nonzeroPixels=3962/860784 maxChannel=187 sumRgb=568584 -> <project-root>\.tmp\vkcapsBig\vk_0029.bmp
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c3c50, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c3c50 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t11 -> block
@@ -7366,7 +7366,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=288384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5ae0d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5ae0d0 [bridge]
 [VULKAN] vkGetFenceStatus(x0=0x22efc4000d0, x1=0x22efd11b110, x2=0xefdfdde0, x3=0x22efd11b4d0, x4=0x0, x5=0xefdfdf90) lr=0x4018030c -> VK_SUCCESS(0); fence=0x22efd11b110 [bridge]  (further 'vkGetFenceStatus' lines suppressed)
-[VKBRIDGE] captured swapchain frame 30 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=30 lastFramebuffer=0x22efd49e090 nonzeroPixels=3960/860784 maxChannel=187 sumRgb=572011 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0030.bmp
+[VKBRIDGE] captured swapchain frame 30 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=30 lastFramebuffer=0x22efd49e090 nonzeroPixels=3960/860784 maxChannel=187 sumRgb=572011 -> <project-root>\.tmp\vkcapsBig\vk_0030.bmp
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c3550, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c3550 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t8 -> block
@@ -7399,7 +7399,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6609984 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5a70d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5a70d0 [bridge]
-[VKBRIDGE] captured swapchain frame 31 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=31 lastFramebuffer=0x22efd49e090 nonzeroPixels=3999/860784 maxChannel=187 sumRgb=579921 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0031.bmp
+[VKBRIDGE] captured swapchain frame 31 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=31 lastFramebuffer=0x22efd49e090 nonzeroPixels=3999/860784 maxChannel=187 sumRgb=579921 -> <project-root>\.tmp\vkcapsBig\vk_0031.bmp
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c38d0, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c38d0 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [HOLD] t=537s runnable_threads=11 vk_calls=14667 heap_live_mb=581.4 input_events=0
@@ -7436,7 +7436,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6611136 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=144384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5aa8d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5aa8d0 [bridge]
-[VKBRIDGE] captured swapchain frame 32 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=32 lastFramebuffer=0x22efd49e090 nonzeroPixels=4001/860784 maxChannel=187 sumRgb=574655 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0032.bmp
+[VKBRIDGE] captured swapchain frame 32 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=32 lastFramebuffer=0x22efd49e090 nonzeroPixels=4001/860784 maxChannel=187 sumRgb=574655 -> <project-root>\.tmp\vkcapsBig\vk_0032.bmp
 [VULKAN] vkGetQueryPoolResults(x0=0x22efc4000d0, x1=0x22efd1c3c50, x2=0x0, x3=0x3, x4=0x18, x5=0xefdfdb38) lr=0x4016b220 -> VK_SUCCESS(0); pool=0x22efd1c3c50 first=0 count=3 dataSize=24 stride=8 flags=0x1 [bridge]  (further 'vkGetQueryPoolResults' lines suppressed)
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t9 -> block
@@ -7479,7 +7479,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6612288 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=288384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5ae0d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5ae0d0 [bridge]
-[VKBRIDGE] captured swapchain frame 33 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=33 lastFramebuffer=0x22efd49e090 nonzeroPixels=4002/860784 maxChannel=187 sumRgb=582980 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0033.bmp
+[VKBRIDGE] captured swapchain frame 33 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=33 lastFramebuffer=0x22efd49e090 nonzeroPixels=4002/860784 maxChannel=187 sumRgb=582980 -> <project-root>\.tmp\vkcapsBig\vk_0033.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t11 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
@@ -7533,7 +7533,7 @@
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5a70d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5a70d0 [bridge]
 [VKBRIDGE] deferred ASTC readback: src=0x22f008c36d0 dst=0x22efd6296d0 span=0+414720 first=fcfdffffffffffff0000000000000000fcfdffffffffffff0000000000000000 regions=1
 [VKBRIDGE] deferred ASTC decode: 19597 block(s) rejected by decoder for dst=0x22efd6296d0
-[VKBRIDGE] captured swapchain frame 34 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=34 lastFramebuffer=0x22efd49e090 nonzeroPixels=3999/860784 maxChannel=187 sumRgb=581101 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0034.bmp
+[VKBRIDGE] captured swapchain frame 34 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=34 lastFramebuffer=0x22efd49e090 nonzeroPixels=3999/860784 maxChannel=187 sumRgb=581101 -> <project-root>\.tmp\vkcapsBig\vk_0034.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [HOLD] t=579s runnable_threads=11 vk_calls=14885 heap_live_mb=577.6 input_events=0
 [HOLD]   threads: main=B(idle)@0xf0000000 t1=R@0x401836f8 t2=B(sleep)@0x40113f9c once=B@0xf0000118 t4=B@0xf0000120 t5=B@0xf0000128 t6=R@0x40398c38 t7=B(mutex)@0x40398bd8 t8=B(cond)@0x40398bf0 t9=B(cond)@0x40398bf0 t10=B(cond)@0x40398bf0 t11=B(mutex)@0x40398bf0 t12=B(cond)@0x401986b0 t13=B(cond)@0x401986b0 t14=B(cond)@0x401986b0 t15=B(cond)@0x401986b0 t16=B(cond)@0x401986b0 t17=B(cond)@0x40190cd8 t18=B(cond)@0x40191114 t19=B(mutex)@0x40398c80 once=B@0xf00001a0 t21=B(cond)@0x4050ca6c t22=B(cond)@0x4050ca6c t23=B(cond)@0x4050ca6c t24=B(cond)@0x4050ca6c t25=B(cond)@0x4050cb8c t26=B(join)@0x405a8c88 t27=B(cond)@0x40507fd4 t28=B(cond)@0x40130d24 t29=B(cond)@0x401ba510 t30=B(cond)@0x401ba510 t31=B(cond)@0x401ba510 t32=B(cond)@0x401ba510 t33=B(cond)@0x401ba510 t34=B@0xf0000210 t35=B(cond)@0x401ba510 t36=B@0xf0000220 t37=B(cond)@0x401ba510 t38=B@0xf0000230 t39=B(cond)@0x401ba510 t40=B@0xf0000240 t41=B(cond)@0x401ba510 t42=B@0xf0000250 t43=B(cond)@0x401ba510 t44=B@0xf0000260 once=B@0xf0000268 t46=B@0xf0000270 t47=B@0xf0000278 t48=B@0xf0000280 t49=B@0xf0000288 t50=B@0xf0000290 t51=B@0xf0000298 t52=B@0xf00002a0 t53=B@0xf00002a8 t54=B@0xf00002b0 t55=B@0xf00002b8 t56=B@0xf00002c0 t57=B@0xf00002c8 t58=B@0xf00002d0 t59=B@0xf00002d8 t60=B@0xf00002e0 t61=B@0xf00002e8 t62=B@0xf00002f0 t63=B@0xf00002f8 t64=B@0xf0000300 t65=B@0xf0000308 t66=B@0xf0000310 t67=B@0xf0000318 t68=B@0xf0000320 t69=B(join)@0x405a8c88 t70=B@0xf0000330 t71=R@0x110001a0 t72=B@0xf0000340 t73=R@0x110001a0 t74=B@0xf0000350 t75=R@0x110001a0 t76=B@0xf0000360 t77=B@0xf0000368 t78=B@0xf0000370 t79=R@0x11000038 t80=R@0x11000038 t81=R@0x11000038 t82=R@0x11000038 t83=R@0x11000038 t84=R@0x11000038
@@ -7573,7 +7573,7 @@
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5aa8d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5aa8d0 [bridge]
 [VKBRIDGE] deferred ASTC readback: src=0x22f008c36d0 dst=0x22efd6296d0 span=0+103680 first=fcfdffffffffffff0000000000000000fcfdffffffffffff0000000000000000 regions=1
 [VKBRIDGE] deferred ASTC decode: 5533 block(s) rejected by decoder for dst=0x22efd6296d0
-[VKBRIDGE] captured swapchain frame 35 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=35 lastFramebuffer=0x22efd49e090 nonzeroPixels=4041/860784 maxChannel=187 sumRgb=586186 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0035.bmp
+[VKBRIDGE] captured swapchain frame 35 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=35 lastFramebuffer=0x22efd49e090 nonzeroPixels=4041/860784 maxChannel=187 sumRgb=586186 -> <project-root>\.tmp\vkcapsBig\vk_0035.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_broadcast(cv=0x42c10338) woke 2 thread(s)
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t6 -> block
@@ -7620,7 +7620,7 @@
 [VKBRIDGE] deferred ASTC decode: 112 block(s) rejected by decoder for dst=0x22efd6296d0
 [VKBRIDGE] deferred ASTC readback: src=0x22f008c36d0 dst=0x22efd6296d0 span=0+448 first=0018000000000000000000000000000000180000000000000000000000000000 regions=1
 [VKBRIDGE] deferred ASTC decode: 28 block(s) rejected by decoder for dst=0x22efd6296d0
-[VKBRIDGE] captured swapchain frame 36 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=36 lastFramebuffer=0x22efd49e090 nonzeroPixels=4078/860784 maxChannel=187 sumRgb=594562 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0036.bmp
+[VKBRIDGE] captured swapchain frame 36 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=36 lastFramebuffer=0x22efd49e090 nonzeroPixels=4078/860784 maxChannel=187 sumRgb=594562 -> <project-root>\.tmp\vkcapsBig\vk_0036.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t6 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
@@ -7652,7 +7652,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6609984 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5a70d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5a70d0 [bridge]
-[VKBRIDGE] captured swapchain frame 37 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=37 lastFramebuffer=0x22efd49e090 nonzeroPixels=4185/860784 maxChannel=187 sumRgb=593738 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0037.bmp
+[VKBRIDGE] captured swapchain frame 37 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=37 lastFramebuffer=0x22efd49e090 nonzeroPixels=4185/860784 maxChannel=187 sumRgb=593738 -> <project-root>\.tmp\vkcapsBig\vk_0037.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t8 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
@@ -7706,7 +7706,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6611136 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=144384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5aa8d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5aa8d0 [bridge]
-[VKBRIDGE] captured swapchain frame 38 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=38 lastFramebuffer=0x22efd49e090 nonzeroPixels=4180/860784 maxChannel=187 sumRgb=598863 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0038.bmp
+[VKBRIDGE] captured swapchain frame 38 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=38 lastFramebuffer=0x22efd49e090 nonzeroPixels=4180/860784 maxChannel=187 sumRgb=598863 -> <project-root>\.tmp\vkcapsBig\vk_0038.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t11 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
@@ -7754,7 +7754,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6612288 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=288384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5ae0d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5ae0d0 [bridge]
-[VKBRIDGE] captured swapchain frame 39 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=39 lastFramebuffer=0x22efd49e090 nonzeroPixels=4187/860784 maxChannel=187 sumRgb=602317 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0039.bmp
+[VKBRIDGE] captured swapchain frame 39 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=39 lastFramebuffer=0x22efd49e090 nonzeroPixels=4187/860784 maxChannel=187 sumRgb=602317 -> <project-root>\.tmp\vkcapsBig\vk_0039.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t8 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
@@ -7793,7 +7793,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6609984 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkCmdEndRenderPass(x0=0x22efc5a70d0, x1=0xefdfdf6c, x2=0x0, x3=0x0, x4=0x0, x5=0xefdfdf90) lr=0x4016e268 -> void; cmd=0x22efc5a70d0 [bridge]  (further 'vkCmdEndRenderPass' lines suppressed)
-[VKBRIDGE] captured swapchain frame 40 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=40 lastFramebuffer=0x22efd49e090 nonzeroPixels=4185/860784 maxChannel=187 sumRgb=602771 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0040.bmp
+[VKBRIDGE] captured swapchain frame 40 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=40 lastFramebuffer=0x22efd49e090 nonzeroPixels=4185/860784 maxChannel=187 sumRgb=602771 -> <project-root>\.tmp\vkcapsBig\vk_0040.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_join(t80) by t69 -> block
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t8 -> block
@@ -7823,7 +7823,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x6, x4=0x2220, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 104960 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6757440 size=104960}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6611136 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=144384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
-[VKBRIDGE] captured swapchain frame 41 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=41 lastFramebuffer=0x22efd49e090 nonzeroPixels=4222/860784 maxChannel=187 sumRgb=612634 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0041.bmp
+[VKBRIDGE] captured swapchain frame 41 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=41 lastFramebuffer=0x22efd49e090 nonzeroPixels=4222/860784 maxChannel=187 sumRgb=612634 -> <project-root>\.tmp\vkcapsBig\vk_0041.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t9 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
@@ -7855,7 +7855,7 @@
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t11 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=288384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
-[VKBRIDGE] captured swapchain frame 42 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=42 lastFramebuffer=0x22efd49e090 nonzeroPixels=4257/860784 maxChannel=187 sumRgb=616115 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0042.bmp
+[VKBRIDGE] captured swapchain frame 42 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=42 lastFramebuffer=0x22efd49e090 nonzeroPixels=4257/860784 maxChannel=187 sumRgb=616115 -> <project-root>\.tmp\vkcapsBig\vk_0042.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
@@ -7900,7 +7900,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x6, x4=0x2238, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 105216 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6613440 size=105216}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6609984 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
-[VKBRIDGE] captured swapchain frame 43 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=43 lastFramebuffer=0x22efd49e090 nonzeroPixels=4262/860784 maxChannel=187 sumRgb=615278 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0043.bmp
+[VKBRIDGE] captured swapchain frame 43 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=43 lastFramebuffer=0x22efd49e090 nonzeroPixels=4262/860784 maxChannel=187 sumRgb=615278 -> <project-root>\.tmp\vkcapsBig\vk_0043.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t8 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
@@ -7947,7 +7947,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x6, x4=0x2244, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 105344 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6757440 size=105344}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6611136 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=144384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
-[VKBRIDGE] captured swapchain frame 44 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=44 lastFramebuffer=0x22efd49e090 nonzeroPixels=4371/860784 maxChannel=187 sumRgb=612869 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0044.bmp
+[VKBRIDGE] captured swapchain frame 44 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=44 lastFramebuffer=0x22efd49e090 nonzeroPixels=4371/860784 maxChannel=187 sumRgb=612869 -> <project-root>\.tmp\vkcapsBig\vk_0044.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t8 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
@@ -7973,7 +7973,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x6, x4=0x2247, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 105408 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6901440 size=105408}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6612288 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=288384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
-[VKBRIDGE] captured swapchain frame 45 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=45 lastFramebuffer=0x22efd49e090 nonzeroPixels=4371/860784 maxChannel=187 sumRgb=612117 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0045.bmp
+[VKBRIDGE] captured swapchain frame 45 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=45 lastFramebuffer=0x22efd49e090 nonzeroPixels=4371/860784 maxChannel=187 sumRgb=612117 -> <project-root>\.tmp\vkcapsBig\vk_0045.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t9 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
@@ -7999,7 +7999,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x6, x4=0x225c, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 105664 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6613440 size=105664}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6609984 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
-[VKBRIDGE] captured swapchain frame 46 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=46 lastFramebuffer=0x22efd49e090 nonzeroPixels=4299/860784 maxChannel=187 sumRgb=624595 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0046.bmp
+[VKBRIDGE] captured swapchain frame 46 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=46 lastFramebuffer=0x22efd49e090 nonzeroPixels=4299/860784 maxChannel=187 sumRgb=624595 -> <project-root>\.tmp\vkcapsBig\vk_0046.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [HOLD] t=700s runnable_threads=5 vk_calls=15861 heap_live_mb=479.4 input_events=0
 [HOLD]   threads: main=B(idle)@0xf0000000 t1=R@0x401836f8 t2=B(sleep)@0x40113f9c once=B@0xf0000118 t4=B@0xf0000120 t5=B@0xf0000128 t6=R@0x40398bf0 t7=B(cond)@0x40398bf0 t8=B(cond)@0x40398bf0 t9=B(cond)@0x40398bf0 t10=B(mutex)@0x40398c38 t11=B(mutex)@0x40398bd8 t12=B(cond)@0x401986b0 t13=B(cond)@0x401986b0 t14=B(cond)@0x401986b0 t15=B(cond)@0x401986b0 t16=B(cond)@0x401986b0 t17=B(cond)@0x40190cd8 t18=B(cond)@0x40191114 t19=B(mutex)@0x40398c80 once=B@0xf00001a0 t21=B(cond)@0x4050ca6c t22=B(cond)@0x4050ca6c t23=B(cond)@0x4050ca6c t24=B(cond)@0x4050ca6c t25=B(cond)@0x4050cb8c t26=B(join)@0x405a8c88 t27=B(cond)@0x40507fd4 t28=B(cond)@0x40130d24 t29=B(cond)@0x401ba510 t30=B(cond)@0x401ba510 t31=B(cond)@0x401ba510 t32=B(cond)@0x401ba510 t33=B(cond)@0x401ba510 t34=B@0xf0000210 t35=B(cond)@0x401ba510 t36=B@0xf0000220 t37=B(cond)@0x401ba510 t38=B@0xf0000230 t39=B(cond)@0x401ba510 t40=B@0xf0000240 t41=B(cond)@0x401ba510 t42=B@0xf0000250 t43=B(cond)@0x401ba510 t44=B@0xf0000260 once=B@0xf0000268 t46=B@0xf0000270 t47=B@0xf0000278 t48=B@0xf0000280 t49=B@0xf0000288 t50=B@0xf0000290 t51=B@0xf0000298 t52=B@0xf00002a0 t53=B@0xf00002a8 t54=B@0xf00002b0 t55=B@0xf00002b8 t56=B@0xf00002c0 t57=B@0xf00002c8 t58=B@0xf00002d0 t59=B@0xf00002d8 t60=B@0xf00002e0 t61=B@0xf00002e8 t62=B@0xf00002f0 t63=B@0xf00002f8 t64=B@0xf0000300 t65=B@0xf0000308 t66=B@0xf0000310 t67=B@0xf0000318 t68=B@0xf0000320 t69=B@0xf0000328 t70=B@0xf0000330 t71=R@0x110001a0 t72=B@0xf0000340 t73=R@0x110001a0 t74=B@0xf0000350 t75=R@0x110001a0 t76=B@0xf0000360 t77=B@0xf0000368 t78=B@0xf0000370 t79=B@0xf0000378 t80=B@0xf0000380 t81=B@0xf0000388 t82=B@0xf0000390 t83=B@0xf0000398 t84=B@0xf00003a0
@@ -8027,7 +8027,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x6, x4=0x2265, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 105792 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6757440 size=105792}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6611136 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=144384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
-[VKBRIDGE] captured swapchain frame 47 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=47 lastFramebuffer=0x22efd49e090 nonzeroPixels=4299/860784 maxChannel=187 sumRgb=625203 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0047.bmp
+[VKBRIDGE] captured swapchain frame 47 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=47 lastFramebuffer=0x22efd49e090 nonzeroPixels=4299/860784 maxChannel=187 sumRgb=625203 -> <project-root>\.tmp\vkcapsBig\vk_0047.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t7 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
@@ -8067,7 +8067,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=288384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t9 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
-[VKBRIDGE] captured swapchain frame 48 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=48 lastFramebuffer=0x22efd49e090 nonzeroPixels=4409/860784 maxChannel=187 sumRgb=635233 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0048.bmp
+[VKBRIDGE] captured swapchain frame 48 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=48 lastFramebuffer=0x22efd49e090 nonzeroPixels=4409/860784 maxChannel=187 sumRgb=635233 -> <project-root>\.tmp\vkcapsBig\vk_0048.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t10 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
@@ -8111,7 +8111,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x6, x4=0x2268, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 105792 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6613440 size=105792}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6609984 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
-[VKBRIDGE] captured swapchain frame 49 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=49 lastFramebuffer=0x22efd49e090 nonzeroPixels=4409/860784 maxChannel=187 sumRgb=630087 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0049.bmp
+[VKBRIDGE] captured swapchain frame 49 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=49 lastFramebuffer=0x22efd49e090 nonzeroPixels=4409/860784 maxChannel=187 sumRgb=630087 -> <project-root>\.tmp\vkcapsBig\vk_0049.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t8 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
@@ -8141,7 +8141,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x6, x4=0x2280, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 106112 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6757440 size=106112}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6611136 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=144384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
-[VKBRIDGE] captured swapchain frame 50 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=50 lastFramebuffer=0x22efd49e090 nonzeroPixels=4446/860784 maxChannel=187 sumRgb=633796 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0050.bmp
+[VKBRIDGE] captured swapchain frame 50 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=50 lastFramebuffer=0x22efd49e090 nonzeroPixels=4446/860784 maxChannel=187 sumRgb=633796 -> <project-root>\.tmp\vkcapsBig\vk_0050.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [HOLD] t=712s runnable_threads=5 vk_calls=16143 heap_live_mb=479.4 input_events=0
 [HOLD]   threads: main=B(idle)@0xf0000000 t1=R@0x401836e0 t2=B(sleep)@0x40113f9c once=B@0xf0000118 t4=B@0xf0000120 t5=B@0xf0000128 t6=B(mutex)@0x40398bf0 t7=B(cond)@0x40398bf0 t8=B(cond)@0x40398bf0 t9=B(cond)@0x40398bf0 t10=R@0x40398bd8 t11=B(mutex)@0x40398c38 t12=B(cond)@0x401986b0 t13=B(cond)@0x401986b0 t14=B(cond)@0x401986b0 t15=B(cond)@0x401986b0 t16=B(cond)@0x401986b0 t17=B(cond)@0x40190cd8 t18=B(cond)@0x40191114 t19=B(mutex)@0x40398c80 once=B@0xf00001a0 t21=B(cond)@0x4050ca6c t22=B(cond)@0x4050ca6c t23=B(cond)@0x4050ca6c t24=B(cond)@0x4050ca6c t25=B(cond)@0x4050cb8c t26=B(join)@0x405a8c88 t27=B(cond)@0x40507fd4 t28=B(cond)@0x40130d24 t29=B(cond)@0x401ba510 t30=B(cond)@0x401ba510 t31=B(cond)@0x401ba510 t32=B(cond)@0x401ba510 t33=B(cond)@0x401ba510 t34=B@0xf0000210 t35=B(cond)@0x401ba510 t36=B@0xf0000220 t37=B(cond)@0x401ba510 t38=B@0xf0000230 t39=B(cond)@0x401ba510 t40=B@0xf0000240 t41=B(cond)@0x401ba510 t42=B@0xf0000250 t43=B(cond)@0x401ba510 t44=B@0xf0000260 once=B@0xf0000268 t46=B@0xf0000270 t47=B@0xf0000278 t48=B@0xf0000280 t49=B@0xf0000288 t50=B@0xf0000290 t51=B@0xf0000298 t52=B@0xf00002a0 t53=B@0xf00002a8 t54=B@0xf00002b0 t55=B@0xf00002b8 t56=B@0xf00002c0 t57=B@0xf00002c8 t58=B@0xf00002d0 t59=B@0xf00002d8 t60=B@0xf00002e0 t61=B@0xf00002e8 t62=B@0xf00002f0 t63=B@0xf00002f8 t64=B@0xf0000300 t65=B@0xf0000308 t66=B@0xf0000310 t67=B@0xf0000318 t68=B@0xf0000320 t69=B@0xf0000328 t70=B@0xf0000330 t71=R@0x110001a0 t72=B@0xf0000340 t73=R@0x110001a0 t74=B@0xf0000350 t75=R@0x110001a0 t76=B@0xf0000360 t77=B@0xf0000368 t78=B@0xf0000370 t79=B@0xf0000378 t80=B@0xf0000380 t81=B@0xf0000388 t82=B@0xf0000390 t83=B@0xf0000398 t84=B@0xf00003a0
@@ -8169,7 +8169,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x6, x4=0x2295, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 106368 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6901440 size=106368}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6612288 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=288384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
-[VKBRIDGE] captured swapchain frame 51 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=51 lastFramebuffer=0x22efd49e090 nonzeroPixels=4451/860784 maxChannel=187 sumRgb=632398 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0051.bmp
+[VKBRIDGE] captured swapchain frame 51 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=51 lastFramebuffer=0x22efd49e090 nonzeroPixels=4451/860784 maxChannel=187 sumRgb=632398 -> <project-root>\.tmp\vkcapsBig\vk_0051.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t7 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
@@ -8195,7 +8195,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x6, x4=0x22a1, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 106496 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6613440 size=106496}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6609984 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
-[VKBRIDGE] captured swapchain frame 52 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=52 lastFramebuffer=0x22efd49e090 nonzeroPixels=4597/860784 maxChannel=187 sumRgb=639429 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0052.bmp
+[VKBRIDGE] captured swapchain frame 52 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=52 lastFramebuffer=0x22efd49e090 nonzeroPixels=4597/860784 maxChannel=187 sumRgb=639429 -> <project-root>\.tmp\vkcapsBig\vk_0052.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t8 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
@@ -8227,7 +8227,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x6, x4=0x22ad, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 106624 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6757440 size=106624}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6611136 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=144384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
-[VKBRIDGE] captured swapchain frame 53 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=53 lastFramebuffer=0x22efd49e090 nonzeroPixels=4600/860784 maxChannel=187 sumRgb=638986 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0053.bmp
+[VKBRIDGE] captured swapchain frame 53 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=53 lastFramebuffer=0x22efd49e090 nonzeroPixels=4600/860784 maxChannel=187 sumRgb=638986 -> <project-root>\.tmp\vkcapsBig\vk_0053.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [HOLD] t=722s runnable_threads=5 vk_calls=16352 heap_live_mb=479.4 input_events=0
 [HOLD]   threads: main=B(idle)@0xf0000000 t1=R@0x401836e0 t2=B(sleep)@0x40113f9c once=B@0xf0000118 t4=B@0xf0000120 t5=B@0xf0000128 t6=R@0x40398c38 t7=B(mutex)@0x40398bd8 t8=B(cond)@0x40398bf0 t9=B(cond)@0x40398bf0 t10=B(cond)@0x40398bf0 t11=B(mutex)@0x40398bf0 t12=B(cond)@0x401986b0 t13=B(cond)@0x401986b0 t14=B(cond)@0x401986b0 t15=B(cond)@0x401986b0 t16=B(cond)@0x401986b0 t17=B(cond)@0x40190cd8 t18=B(cond)@0x40191114 t19=B(mutex)@0x40398c80 once=B@0xf00001a0 t21=B(cond)@0x4050ca6c t22=B(cond)@0x4050ca6c t23=B(cond)@0x4050ca6c t24=B(cond)@0x4050ca6c t25=B(cond)@0x4050cb8c t26=B(join)@0x405a8c88 t27=B(cond)@0x40507fd4 t28=B(cond)@0x40130d24 t29=B(cond)@0x401ba510 t30=B(cond)@0x401ba510 t31=B(cond)@0x401ba510 t32=B(cond)@0x401ba510 t33=B(cond)@0x401ba510 t34=B@0xf0000210 t35=B(cond)@0x401ba510 t36=B@0xf0000220 t37=B(cond)@0x401ba510 t38=B@0xf0000230 t39=B(cond)@0x401ba510 t40=B@0xf0000240 t41=B(cond)@0x401ba510 t42=B@0xf0000250 t43=B(cond)@0x401ba510 t44=B@0xf0000260 once=B@0xf0000268 t46=B@0xf0000270 t47=B@0xf0000278 t48=B@0xf0000280 t49=B@0xf0000288 t50=B@0xf0000290 t51=B@0xf0000298 t52=B@0xf00002a0 t53=B@0xf00002a8 t54=B@0xf00002b0 t55=B@0xf00002b8 t56=B@0xf00002c0 t57=B@0xf00002c8 t58=B@0xf00002d0 t59=B@0xf00002d8 t60=B@0xf00002e0 t61=B@0xf00002e8 t62=B@0xf00002f0 t63=B@0xf00002f8 t64=B@0xf0000300 t65=B@0xf0000308 t66=B@0xf0000310 t67=B@0xf0000318 t68=B@0xf0000320 t69=B@0xf0000328 t70=B@0xf0000330 t71=R@0x110001a0 t72=B@0xf0000340 t73=R@0x110001a0 t74=B@0xf0000350 t75=R@0x110001a0 t76=B@0xf0000360 t77=B@0xf0000368 t78=B@0xf0000370 t79=B@0xf0000378 t80=B@0xf0000380 t81=B@0xf0000388 t82=B@0xf0000390 t83=B@0xf0000398 t84=B@0xf00003a0
@@ -8275,7 +8275,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x6, x4=0x22a1, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 106496 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6901440 size=106496}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6612288 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=288384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
-[VKBRIDGE] captured swapchain frame 54 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=54 lastFramebuffer=0x22efd49e090 nonzeroPixels=4488/860784 maxChannel=187 sumRgb=646779 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0054.bmp
+[VKBRIDGE] captured swapchain frame 54 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=54 lastFramebuffer=0x22efd49e090 nonzeroPixels=4488/860784 maxChannel=187 sumRgb=646779 -> <project-root>\.tmp\vkcapsBig\vk_0054.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t10 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
@@ -8311,7 +8311,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x6, x4=0x22aa, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 106560 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6613440 size=106560}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6609984 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
-[VKBRIDGE] captured swapchain frame 55 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=55 lastFramebuffer=0x22efd49e090 nonzeroPixels=4491/860784 maxChannel=187 sumRgb=649439 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0055.bmp
+[VKBRIDGE] captured swapchain frame 55 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=55 lastFramebuffer=0x22efd49e090 nonzeroPixels=4491/860784 maxChannel=187 sumRgb=649439 -> <project-root>\.tmp\vkcapsBig\vk_0055.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t7 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
@@ -8337,7 +8337,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x6, x4=0x22bc, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 106816 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6757440 size=106816}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6611136 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=144384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
-[VKBRIDGE] captured swapchain frame 56 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=56 lastFramebuffer=0x22efd49e090 nonzeroPixels=4493/860784 maxChannel=187 sumRgb=649923 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0056.bmp
+[VKBRIDGE] captured swapchain frame 56 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=56 lastFramebuffer=0x22efd49e090 nonzeroPixels=4493/860784 maxChannel=187 sumRgb=649923 -> <project-root>\.tmp\vkcapsBig\vk_0056.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [HOLD] t=733s runnable_threads=5 vk_calls=16562 heap_live_mb=479.4 input_events=0
 [HOLD]   threads: main=B(idle)@0xf0000000 t1=R@0x4039f044 t2=B(sleep)@0x40113f9c once=B@0xf0000118 t4=B@0xf0000120 t5=B@0xf0000128 t6=B(cond)@0x40398bf0 t7=B(cond)@0x40398bf0 t8=R@0x40398bf0 t9=B(cond)@0x40398bf0 t10=B(mutex)@0x40398c38 t11=B(mutex)@0x40398bd8 t12=B(cond)@0x401986b0 t13=B(cond)@0x401986b0 t14=B(cond)@0x401986b0 t15=B(cond)@0x401986b0 t16=B(cond)@0x401986b0 t17=B(cond)@0x40190cd8 t18=B(cond)@0x40191114 t19=B(mutex)@0x40398c80 once=B@0xf00001a0 t21=B(cond)@0x4050ca6c t22=B(cond)@0x4050ca6c t23=B(cond)@0x4050ca6c t24=B(cond)@0x4050ca6c t25=B(cond)@0x4050cb8c t26=B(join)@0x405a8c88 t27=B(cond)@0x40507fd4 t28=B(cond)@0x40130d24 t29=B(cond)@0x401ba510 t30=B(cond)@0x401ba510 t31=B(cond)@0x401ba510 t32=B(cond)@0x401ba510 t33=B(cond)@0x401ba510 t34=B@0xf0000210 t35=B(cond)@0x401ba510 t36=B@0xf0000220 t37=B(cond)@0x401ba510 t38=B@0xf0000230 t39=B(cond)@0x401ba510 t40=B@0xf0000240 t41=B(cond)@0x401ba510 t42=B@0xf0000250 t43=B(cond)@0x401ba510 t44=B@0xf0000260 once=B@0xf0000268 t46=B@0xf0000270 t47=B@0xf0000278 t48=B@0xf0000280 t49=B@0xf0000288 t50=B@0xf0000290 t51=B@0xf0000298 t52=B@0xf00002a0 t53=B@0xf00002a8 t54=B@0xf00002b0 t55=B@0xf00002b8 t56=B@0xf00002c0 t57=B@0xf00002c8 t58=B@0xf00002d0 t59=B@0xf00002d8 t60=B@0xf00002e0 t61=B@0xf00002e8 t62=B@0xf00002f0 t63=B@0xf00002f8 t64=B@0xf0000300 t65=B@0xf0000308 t66=B@0xf0000310 t67=B@0xf0000318 t68=B@0xf0000320 t69=B@0xf0000328 t70=B@0xf0000330 t71=R@0x110001a0 t72=B@0xf0000340 t73=R@0x110001a0 t74=B@0xf0000350 t75=R@0x110001a0 t76=B@0xf0000360 t77=B@0xf0000368 t78=B@0xf0000370 t79=B@0xf0000378 t80=B@0xf0000380 t81=B@0xf0000388 t82=B@0xf0000390 t83=B@0xf0000398 t84=B@0xf00003a0
@@ -8365,7 +8365,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x6, x4=0x22bf, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 106816 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6901440 size=106816}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6612288 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=288384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
-[VKBRIDGE] captured swapchain frame 57 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=57 lastFramebuffer=0x22efd49e090 nonzeroPixels=4486/860784 maxChannel=187 sumRgb=649231 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0057.bmp
+[VKBRIDGE] captured swapchain frame 57 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=57 lastFramebuffer=0x22efd49e090 nonzeroPixels=4486/860784 maxChannel=187 sumRgb=649231 -> <project-root>\.tmp\vkcapsBig\vk_0057.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t9 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
@@ -8395,7 +8395,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x6, x4=0x22b6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 106752 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6613440 size=106752}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6609984 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
-[VKBRIDGE] captured swapchain frame 58 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=58 lastFramebuffer=0x22efd49e090 nonzeroPixels=4531/860784 maxChannel=187 sumRgb=656434 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0058.bmp
+[VKBRIDGE] captured swapchain frame 58 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=58 lastFramebuffer=0x22efd49e090 nonzeroPixels=4531/860784 maxChannel=187 sumRgb=656434 -> <project-root>\.tmp\vkcapsBig\vk_0058.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
@@ -8437,7 +8437,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x6, x4=0x22c2, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 106880 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6757440 size=106880}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6611136 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=144384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
-[VKBRIDGE] captured swapchain frame 59 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=59 lastFramebuffer=0x22efd49e090 nonzeroPixels=4642/860784 maxChannel=187 sumRgb=663353 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0059.bmp
+[VKBRIDGE] captured swapchain frame 59 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=59 lastFramebuffer=0x22efd49e090 nonzeroPixels=4642/860784 maxChannel=187 sumRgb=663353 -> <project-root>\.tmp\vkcapsBig\vk_0059.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [PTHREAD] pthread_cond_wait(cv=0x44284690, mutex=0x44284668) by t8 -> block
 [PTHREAD] pthread_cond_signal(cv=0x44284690) woke 1 thread(s)
@@ -8479,7 +8479,7 @@
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x6, x4=0x22cb, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 107008 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6901440 size=107008}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=6612288 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
 [VULKAN] vkFlushMappedMemoryRanges(x0=0x22efc4000d0, x1=0x1, x2=0xefdfded0, x3=0x0, x4=0x6, x5=0xefdfdf90) lr=0x4016d6b4 -> VK_SUCCESS(0); flushed 1 range(s), copied 128 bytes guest mirror->host mapping, ranges=[{memory=0x22efd19d250 offset=288384 size=128}] [host vkFlushMappedMemoryRanges called; host pointers not exposed] [bridge]
-[VKBRIDGE] captured swapchain frame 60 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=60 lastFramebuffer=0x22efd49e090 nonzeroPixels=4682/860784 maxChannel=187 sumRgb=663208 -> C:\Users\law\Documents\GitHub\PaymeBack-Project\.tmp\vkcapsBig\vk_0060.bmp
+[VKBRIDGE] captured swapchain frame 60 (1264x681 format=43) image=0x22efcbd2ad0 renderPassesTargetingImage=60 lastFramebuffer=0x22efd49e090 nonzeroPixels=4682/860784 maxChannel=187 sumRgb=663208 -> <project-root>\.tmp\vkcapsBig\vk_0060.bmp
 [LOOPER] t1: pollOnce(0) -> TIMEOUT
 [HOLD] t=745s runnable_threads=5 vk_calls=16838 heap_live_mb=479.4 input_events=0
 [HOLD]   threads: main=B(idle)@0xf0000000 t1=R@0x4039cd58 t2=B(sleep)@0x40113f9c once=B@0xf0000118 t4=B@0xf0000120 t5=B@0xf0000128 t6=B(cond)@0x40398bf0 t7=B(cond)@0x40398bf0 t8=R@0x40398bf0 t9=B(cond)@0x40398bf0 t10=B(mutex)@0x40398c38 t11=B(mutex)@0x40398bd8 t12=B(cond)@0x401986b0 t13=B(cond)@0x401986b0 t14=B(cond)@0x401986b0 t15=B(cond)@0x401986b0 t16=B(cond)@0x401986b0 t17=B(cond)@0x40190cd8 t18=B(cond)@0x40191114 t19=B(mutex)@0x40398c80 once=B@0xf00001a0 t21=B(cond)@0x4050ca6c t22=B(cond)@0x4050ca6c t23=B(cond)@0x4050ca6c t24=B(cond)@0x4050ca6c t25=B(cond)@0x4050cb8c t26=B(join)@0x405a8c88 t27=B(cond)@0x40507fd4 t28=B(cond)@0x40130d24 t29=B(cond)@0x401ba510 t30=B(cond)@0x401ba510 t31=B(cond)@0x401ba510 t32=B(cond)@0x401ba510 t33=B(cond)@0x401ba510 t34=B@0xf0000210 t35=B(cond)@0x401ba510 t36=B@0xf0000220 t37=B(cond)@0x401ba510 t38=B@0xf0000230 t39=B(cond)@0x401ba510 t40=B@0xf0000240 t41=B(cond)@0x401ba510 t42=B@0xf0000250 t43=B(cond)@0x401ba510 t44=B@0xf0000260 once=B@0xf0000268 t46=B@0xf0000270 t47=B@0xf0000278 t48=B@0xf0000280 t49=B@0xf0000288 t50=B@0xf0000290 t51=B@0xf0000298 t52=B@0xf00002a0 t53=B@0xf00002a8 t54=B@0xf00002b0 t55=B@0xf00002b8 t56=B@0xf00002c0 t57=B@0xf00002c8 t58=B@0xf00002d0 t59=B@0xf00002d8 t60=B@0xf00002e0 t61=B@0xf00002e8 t62=B@0xf00002f0 t63=B@0xf00002f8 t64=B@0xf0000300 t65=B@0xf0000308 t66=B@0xf0000310 t67=B@0xf0000318 t68=B@0xf0000320 t69=B@0xf0000328 t70=B@0xf0000330 t71=R@0x110001a0 t72=B@0xf0000340 t73=R@0x110001a0 t74=B@0xf0000350 t75=R@0x110001a0 t76=B@0xf0000360 t77=B@0xf0000368 t78=B@0xf0000370 t79=B@0xf0000378 t80=B@0xf0000380 t81=B@0xf0000388 t82=B@0xf0000390 t83=B@0xf0000398 t84=B@0xf00003a0

@@ -33,10 +33,14 @@ Evidence: `analysis/native_runtime.log` (last `--call all --enable-vk-bridge --s
   ASTC LDR image or image view, the bridge keeps the guest-visible handle but backs it with an RGBA8
   host image of the matching size, reports the substitute format's real properties for ASTC format
   queries (logged with `[ASTC->RGBA8 substitute]`), and decodes the guest's ASTC blocks on the CPU with
-  the vendored `astc_dec` decoder when the engine copies data into the image. Latest full run (run37):
-  `images substituted=49; views substituted=49; copies decoded=115; copies deferred to submit=41;
-  deferred uploads completed=41; blocks decoded=4,583,130; decode failures=5,102; staging
-  bytes=979,566,576`.
+  the vendored `astc_dec` decoder when the engine copies data into the image. Latest full run (900 s,
+  runBig): `images substituted=49; views substituted=49; copies decoded=352; copies deferred to
+  submit=269; deferred uploads completed=269; skipped=0; upload failures=0; blocks decoded=5,012,976;
+  decode failures=366,586; staging bytes=1,071,363,632`. Blocks the decoder rejects are zero-filled
+  (transparent black) and still uploaded, so a rejected block never aborts the copy. The standalone
+  fuzz harness `tools/astc_fuzz.cpp` drives 300,000 structured/random blocks across all block
+  dimensions and both sRGB modes with canary overrun checks: 0 crashes, 0 overruns, blank sentinel
+  `0018...` always rejected.
 - **Deferred ASTC copies**: when the guest records `vkCmdCopyBufferToImage` into an ASTC-substituted
   image while the command buffer is still being recorded, the bridge splits the guest command buffer at
   that call (`split_for_deferred_astc`): the prefix is ended, a marker segment (`PendingAstcCopy`: source
@@ -45,11 +49,11 @@ Evidence: `analysis/native_runtime.log` (last `--call all --enable-vk-bridge --s
   index/viewport/scissor state replayed (`replay_cmd_state`). At `vkQueueSubmit` the bridge submits the
   prefix, reads the source span back to a host-visible buffer, decodes the ASTC blocks on the CPU and
   copies the RGBA8 result into the substituted image (`execute_deferred_astc`), then submits the
-  continuation. In the full 215 s runs (run36/37/39) 41 copies from a device-local compute-output
-  buffer needed deferral during the draw phase; the read-back span began with non-ASTC bytes
-  (`00180000...`), so 5,102 blocks were rejected by the decoder and those uploads were skipped rather
-  than uploading garbage. The exact GPU-side source layout for those compute-generated ASTC blocks
-  remains an open gap.
+  continuation. In the 900 s run 269 copies from a device-local compute-output buffer needed deferral;
+  most read-back spans begin with `00180000...` (a repeated 16-byte blank sentinel that is not a valid
+  ASTC block) or `fcfd...` (valid void-extent constant-colour blocks). Rejected sentinel blocks are
+  zero-filled and uploaded; 366,586 of 5,012,976 blocks were rejected in the 900 s run. The exact
+  GPU-side source layout for those compute-generated ASTC blocks remains an open gap.
 - **Frame capture for evidence**: `--capture-dir DIR` in the runtime sets `PB_CAPTURE_DIR`; before every
   `vkQueuePresentKHR` the bridge copies the presented swapchain image to a readback staging buffer
   (`PRESENT_SRC_KHR → TRANSFER_SRC_OPTIMAL`, `vkCmdCopyImageToBuffer`, barrier back, submit + wait) and

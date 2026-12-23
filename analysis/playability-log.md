@@ -276,3 +276,32 @@ AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · completed the Vulkan brid
   **962,569 -> 98,486** (~10x), same visible loading-screen progression (`maxChannel=59 -> 112 ->
   148`), 12,335 `vk*` calls / 6 captured frames vs 12,543 / 7, ASTC 4,577,522 blocks decoded with
   4,958 decode failures (blank sentinels), heap peak 388.6 MB. No scheduler starvation.
+
+## 2026-12-23 - eighth pass: 2 GB heap, powf/sinf/cosf stubs, long-hold evidence, fuzz battery
+
+- Long hold (900 s) with the yield-gated default stubs died at ~440 s with
+  `[HEAP] heap exhausted: need 157270944 bytes (align 16), bump used 444 MB`: the engine requests a
+  150 MiB block after streaming the world packs. Raised `HEAP_SIZE` from 512 MB to 2 GB
+  (`0x8000_0000`), moved the shared stack to `0xD000_0000` and the exit sentinel to `0xF000_0000`.
+- RunBig (900 s hold, 2 GB heap, default 1264x681 window, exit 0): **full 900.0 s**, 0 faults,
+  0 unimplemented imports, 2,510,619 import calls (top: `powf` x1,663,790, `sinf` x571,760,
+  `free` x43,196, `realloc` x37,380), 34,818 `vk*` calls / 84 functions, 239 `vkQueuePresentKHR` /
+  60 captured frames (cap 60), 1,184 `vkCmdDraw` + 237 `vkCmdDrawIndexed`, 269 deferred ASTC
+  uploads completed (0 skipped, 0 upload failures), heap 607.1 MB peak / 451 MB live, 0 errors.
+  Captured frames 4-60 show the loading progress bar and spinner with steadily rising coverage
+  (`nonzeroPixels` 3080 -> 4682, `maxChannel` 187, `sumRgb` 26,348 -> 663,208): the engine is still
+  loading at ~0.08 fps.
+- Native stubs: added `sinf` and `cosf` (share the `sincosf` body via PC-relative `bl` with a
+  16-byte aligned frame), and `powf` (double-precision `2^(y*log2(x))`, degree-16 log2 Taylor
+  polynomial, degree-9 exp2 polynomial, C99 special cases, odd/even sign for negative integer
+  bases). Fixed `sincosf(±inf)` to return NaN on both components. All twelve stubs are default-on.
+  RunPow (240 s hold) confirms `powf`/`sinf`/`cosf`/`expf`/`sincosf` no longer appear in Python
+  import counts; 0 faults. A real mouse click/drag on the window during that run produced 11
+  `onTouchEventNative` calls (down/move/up) delivered end-to-end.
+- New test tooling: `tools/stub_fuzz.py` (differential fuzz of all stubs against Python semantics,
+  callee-saved register checks, slow-path boundary, overlapping memmove, randomized yield-counter
+  sequences; 2,796 checks pass) and `tools/astc_fuzz.cpp` (300,000 structured/random ASTC blocks
+  across all block dimensions/sRGB modes: 0 crashes, 0 overruns, blank sentinel always rejected).
+  `scripts/verify.ps1` is now 5 steps (stub fuzz added) and CI runs the stub fuzz too.
+  `verify.ps1` 5/5 passed, CTest 3/3, `vk_coverage.py --check` 93/93, `vk_native_selftest.py`,
+  `input_selftest.py`, `vk_deferred_selftest.py` all pass.

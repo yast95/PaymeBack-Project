@@ -74,7 +74,8 @@ Notes:
 - Start-up takes ~43 s with the default yield-gated native stubs (it was ~75 s with the libm-only
   set and ~135 s before native stubs); the engine then presents two clear frames, and a hold needs
   roughly 150 s more of asset streaming before the engine enters its draw/present loop and drawn
-  frames appear in the window.
+  frames appear in the window. A 900 s hold completes with 239 presents, 60 captured frames,
+  1,184 `vkCmdDraw`, 237 `vkCmdDrawIndexed`, 2,510,619 import calls and 607 MB peak heap.
 - Run outputs go to `analysis/native_runtime.log`; the run creates only `.runtime-data/files` and
   `.runtime-data/obb` inside the project (ignored by git). Disassembly helper:
   `python runtime\disasm.py <runtime_va_hex> [count] [before]`.
@@ -85,10 +86,11 @@ Notes:
   the ~78 MB BSS segment), applies 2,948 `RELA` relocations (`RELATIVE`, `GLOB_DAT`, `JUMP_SLOT`, `ABS64`,
   `IRELATIVE`) and the 4,548 entries of the Android packed relative table (`DT_ANDROID_RELR`).
 - **Memory layout**: stub thunks at `0x10000000`, TLS at `0x20000000` (16 KB/thread), fake JavaVM/JNIEnv
-  tables at `0x30000000`, image at `0x40000000`, **512 MB guest heap at `0x50000000`** with a best-fit
+  tables at `0x30000000`, image at `0x40000000`, **2 GB guest heap at `0x50000000`** with a best-fit
   free-list allocator (coalescing, splitting at ≥64 B remainder; `free`, `realloc`, `munmap` return
-  blocks; live/peak counters in the summary), shared stack region at `0x70000000` (2 MB/thread), exit
-  sentinel at `0x90000000`.
+  blocks; live/peak counters in the summary), shared stack region at `0xD0000000` (2 MB/thread), exit
+  sentinel at `0xF0000000`. The heap was raised from 512 MB after a 900 s hold died at ~440 s with
+  `heap exhausted: need 157270944 bytes`; with 2 GB the same hold peaks at 607 MB and completes.
 - **Import thunks**: 354 undefined symbols bound to 16-byte `ret` thunks, dispatched to Python handlers
   (bionic libc/libm/libdl/liblog, JNIInvokeInterface and JNIEnv tables, `AAsset*`, `ALooper*`,
   `ANativeWindow*`, `AConfiguration*`, OpenSLES, Vulkan, zlib, pthread, stdio, `APerformanceHint_*`
@@ -96,8 +98,12 @@ Notes:
   **0 imports on that fallback path**.
 - **Native aarch64 stubs** (`runtime/arm64_stubs.py`): hand-assembled aarch64 routines mapped at
   `0x11000000` (outside the hooked thunk page) that `load_elf` and `dlsym` bind directly, so those calls
-  run in Unicorn's TCG engine with no Python hook. All nine are enabled by default: `expf`, `sincosf`,
-  `memcpy`, `memmove`, `memset`, `memcmp`, `strncmp`, `strlen`, `strcmp`. The libc routines were earlier
+  run in Unicorn's TCG engine with no Python hook. All twelve are enabled by default: `expf`, `sincosf`,
+  `sinf`, `cosf`, `powf`, `memcpy`, `memmove`, `memset`, `memcmp`, `strncmp`, `strlen`, `strcmp`.
+  `sinf`/`cosf` call the `sincosf` body with a PC-relative `bl` and a 16-byte aligned frame; `powf`
+  evaluates `2^(y*log2(x))` in double precision (degree-16 log2 Taylor polynomial, degree-9 exp2
+  polynomial, C99 special cases, odd/even sign for negative integer exponents). `sincosf` returns NaN
+  for ±inf on both components. The libc routines were earlier
   left opt-in because bypassing the Python import hook stopped the scheduler's cooperative yield tick
   and starved the asset-streamer threads (~4x slower, run32/run35 vs run34). They now carry a periodic
   **yield gate**: a shared 32-bit counter at `YIELD_COUNTER_ADDR` (`0x11004000`) is decremented on each
@@ -105,7 +111,8 @@ Notes:
   thunk whose handler (`Runtime.yield_at`) saves the thread PC at the stub body and resumes with all
   registers intact — no x0 clobber. Large copies (size ≥ 2 KB / 1 KB) still tail-call the host Python
   thunk via a literal-pool slow-path slot. Measured A/B on the same PC (215 s hold, run47 vs runAB):
-  `initializeNativeCode` start-up 79.4 s → 43.3 s, import-hook calls 962,569 → 98,486 (~10x fewer),
+  `initializeNativeCode` start-up 79.4 s → 43.3 s, import-hook calls 962,569 → 98,486 (~10x fewer);
+  in the 900 s run the engine's 1,663,790 `powf` and 571,760 `sinf` calls run as native stubs,
   same visible loading-screen frames, 0 faults / 0 unimplemented imports. `PB_NATIVE_STUBS=all|name1,name2`
   and `PB_NO_NATIVE_STUBS=1` select stubs; `tools/native_stubs_selftest.py` checks the semantics,
   callee-saved registers, slow path, yield gate and relocation targets.
@@ -239,8 +246,10 @@ Notes:
 | Path | What |
 |---|---|
 | `runtime/a64runtime.py` | user-mode aarch64 runtime (ELF load + RELR, import/JNI/POSIX/ALooper shims, free-list heap, cooperative scheduler, GameActivity lifecycle driver, Java event object model, input injection, native stubs wiring, `--show-window`/`--hold`/`--autotouch`/`--capture-dir`) |
-| `runtime/arm64_stubs.py` | hand-assembled aarch64 stubs for hot imports (all nine enabled by default), with a cooperative yield gate and a large-size slow path to the Python thunk |
+| `runtime/arm64_stubs.py` | hand-assembled aarch64 stubs for hot imports (all twelve enabled by default), with a cooperative yield gate and a large-size slow path to the Python thunk |
 | `tools/native_stubs_selftest.py` | semantic selftest for the native stubs (no local copy of the title required) |
+| `tools/stub_fuzz.py` | differential fuzz harness for the native stubs (callee-saved regs, slow-path boundary, overlap, yield gate) |
+| `tools/astc_fuzz.cpp` | standalone stress/fuzz harness for the ASTC decoder (`astc_decomp.cpp`) |
 | `runtime/disasm.py` | small Capstone disassembly helper for runtime addresses in `libpayback3.so` |
 | `runtime/vk_bridge.py` | Vulkan bridge Python side: native DLL delegation with guest-memory callbacks and mirror allocator, window show/pump/input helpers, pure-Python fallback |
 | `runtime/vk_bridge/vk_bridge.cpp` | native x64 Vulkan bridge (98 entry points, ASTC→RGBA8 substitution, guest-heap mirrors, synthetic proc addresses, window + input queue) |

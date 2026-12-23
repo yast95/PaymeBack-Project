@@ -49,6 +49,9 @@ jobs:
           NATIVE_STUBS_QUICK: "1"
         run: python tools/native_stubs_selftest.py
 
+      - name: Native stub differential fuzz (quick)
+        run: python tools/stub_fuzz.py 30
+
   hygiene:
     name: Repository hygiene
     runs-on: ubuntu-latest

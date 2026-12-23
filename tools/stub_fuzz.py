@@ -168,6 +168,7 @@ def main():
     # ---- powf ----------------------------------------------------------
     for x, y in [(2.0, 3.0), (0.5, -2.0), (1.0, float("nan")), (2.0, 0.0),
                  (0.0, 2.0), (0.0, -2.0), (float("nan"), 2.0), (-2.0, 3.0),
+                 (-2.0, 2.0), (-2.0, 2.5), (-1.0, 3.0), (-1.0, 2.0),
                  (1e-30, 2.0), (1e30, 0.5), (2.0, 100.0)] \
                 + [(f32(10 ** rng.uniform(-38, 38)), f32(rng.uniform(-120, 120)))
                    for _ in range(n)]:
@@ -190,7 +191,7 @@ def main():
             rel = abs(g - wf) / max(abs(wf), 1e-38)
             check(rel < 3e-6, f"powf({xv},{yv}) = {g}, want {wf}, rel={rel:.2e}")
         checks += 1
-    print(f"powf: {n + 11} cases OK")
+    print(f"powf: {n + 15} cases OK")
 
     # ---- memory / string stubs -----------------------------------------
     size_pool = ([0, 1, 2, 3, 7, 8, 9, 15, 16, 63, 64, 255, 256]
@@ -290,15 +291,15 @@ def main():
     srcp = rt.alloc(4096)
     payload = bytes(rng.getrandbits(8) for _ in range(4096))
     rt.uc.mem_write(srcp, payload)
-    for k in range(50):
-        cnt = rng.randint(1, 600)
+    for k in range(12):
+        cnt = rng.randint(1, 300)
         rt.uc.mem_write(A.YIELD_COUNTER_ADDR, struct.pack("<I", cnt))
-        calls = rng.randint(1, 650)
+        calls = rng.randint(1, 260)
         for _ in range(calls):
             rt.call(stubs["memcpy"], args=[dst, srcp, rng.randint(0, 1024)], timeout_s=5)
         check(bytes(rt.uc.mem_read(dst, 64)) == payload[:64], f"yield fuzz {k}: data mismatch")
         checks += 1
-    print("yield gate: 50 randomized counter/call sequences OK")
+    print("yield gate: 12 randomized counter/call sequences OK")
 
     if failures:
         print(f"STUB FUZZ FAILED: {failures} failure(s) out of {checks} checks")

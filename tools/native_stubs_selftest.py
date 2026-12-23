@@ -155,6 +155,58 @@ def main():
             break
     print(f"sincosf: {n_sincos} random values in [-1e4,1e4], worst abs error sin={worst_s:.2e} cos={worst_c:.2e}")
 
+    # ---- sinf / cosf / powf ---------------------------------------------
+    def call_f1(name, x):
+        rt.call(stubs[name], float_args=[x], timeout_s=5)
+        return struct.unpack("<f", struct.pack("<I", rt.threads[0].q[0] & 0xFFFFFFFF))[0]
+
+    worst_sf = worst_cf = 0.0
+    for x in [0.0, 0.5, -0.5, 1.5707963, 3.1415926, 6.283185, 1e4, -1e4] + \
+             [struct.unpack("<f", struct.pack("<f", rng.uniform(-1e4, 1e4)))[0] for _ in range(n_sincos // 4)]:
+        xf = struct.unpack("<f", struct.pack("<f", x))[0]
+        gs, gc = call_f1("sinf", xf), call_f1("cosf", xf)
+        es = struct.unpack("<f", struct.pack("<f", math.sin(xf)))[0]
+        ec = struct.unpack("<f", struct.pack("<f", math.cos(xf)))[0]
+        worst_sf = max(worst_sf, abs(gs - es))
+        worst_cf = max(worst_cf, abs(gc - ec))
+        check(abs(gs - es) < 1e-5 and abs(gc - ec) < 1e-5,
+              f"sinf/cosf({xf}): got ({gs!r},{gc!r}) exp ({es!r},{ec!r})")
+    # sinf/cosf of +/-inf must be NaN
+    for x in [float("inf"), float("-inf")]:
+        check(math.isnan(call_f1("sinf", x)) and math.isnan(call_f1("cosf", x)),
+              f"sinf/cosf({x}) must be NaN")
+    print(f"sinf/cosf: worst abs error sin={worst_sf:.2e} cos={worst_cf:.2e}")
+
+    def call_powf(x, y):
+        rt.call(stubs["powf"], float_args=[x, y], timeout_s=5)
+        return struct.unpack("<f", struct.pack("<I", rt.threads[0].q[0] & 0xFFFFFFFF))[0]
+
+    worst_p = 0.0
+    pow_cases = [(2.0, 3.0), (0.5, -2.0), (2.0, 0.0), (1.0, float("nan")),
+                 (-2.0, 3.0), (-2.0, 2.0), (-2.0, 2.5), (0.0, 2.0),
+                 (0.0, -2.0), (1e-30, 2.0), (1e30, 0.5), (2.0, 100.0)]
+    for _ in range(n_sincos // 4):
+        pow_cases.append((struct.unpack("<f", struct.pack("<f", 10 ** rng.uniform(-38, 38)))[0],
+                          struct.unpack("<f", struct.pack("<f", rng.uniform(-120, 120)))[0]))
+    for x, y in pow_cases:
+        xf, yf = struct.unpack("<f", struct.pack("<f", x))[0], struct.unpack("<f", struct.pack("<f", y))[0]
+        got = call_powf(xf, yf)
+        try:
+            want = struct.unpack("<f", struct.pack("<f", math.pow(xf, yf)))[0]
+        except (OverflowError, ValueError):
+            want = float("nan") if (xf < 0 or (xf == 0 and yf < 0)) and not math.isnan(yf) and xf < 0 else None
+        if want is None:
+            check(math.isinf(got), f"powf({xf},{yf}) = {got!r}, want inf")
+        elif math.isnan(want):
+            check(math.isnan(got), f"powf({xf},{yf}) = {got!r}, want NaN")
+        elif math.isinf(want):
+            check(got == want, f"powf({xf},{yf}) = {got!r}, want {want!r}")
+        else:
+            rel = abs(got - want) / max(abs(want), 1e-38)
+            worst_p = max(worst_p, rel)
+            check(rel < 3e-6, f"powf({xf},{yf}) = {got!r}, want {want!r}, rel={rel:.2e}")
+    print(f"powf: {len(pow_cases)} cases, worst relative error {worst_p:.2e}")
+
     # ---- memory / string routines ---------------------------------------
     def call_mem(name, *args):
         return rt.call(stubs[name], args=list(args), timeout_s=5)
@@ -302,7 +354,8 @@ def main():
                          ("memmove", [b2, b1, 12], None), ("strlen", [b1], None),
                          ("strcmp", [b1, b2], None), ("strncmp", [b1, b2, 8], None),
                          ("memcmp", [b1, b2, 8], None), ("expf", [], [1.25]),
-                         ("sincosf", [sp_ptr, cp_ptr], [1.25])]:
+                         ("sincosf", [sp_ptr, cp_ptr], [1.25]), ("sinf", [], [1.25]),
+                         ("cosf", [], [1.25]), ("powf", [], [2.0, 3.0])]:
         m = call_raw(stubs[nm], args, fa)
         for i in range(19, 29):
             check(m.regs[i] == 0x1111000000000000 + i, f"{nm} clobbered x{i}: {m.regs[i]:#x}")

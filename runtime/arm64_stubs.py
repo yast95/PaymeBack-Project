@@ -702,15 +702,15 @@ def _emit_powf(a: Asm, counter_addr: int = 0) -> None:
     Taylor polynomial (relative error < 1e-6 across the float range), then
     computes 2^z with a degree-9 exp polynomial and exponent-bit scaling.
     C99 special cases: pow(x, +-0)=1, pow(1, y)=1, pow(0, y>0)=0,
-    pow(0, y<0)=+inf, NaN inputs -> NaN, negative x -> NaN (game code uses
-    positive bases). Only caller-saved registers are touched.
+    pow(0, y<0)=+inf, NaN inputs -> NaN, negative x with integer y keeps the
+    odd/even sign and non-integer y gives NaN. Only caller-saved registers
+    are touched.
     """
     ln2 = math.log(2.0)
     log2e = 1.0 / ln2
     lc = [log2e * ((-1) ** j) / (j + 1) for j in range(17)]  # log2(1+f)/f
     ec = [ln2 ** k / math.factorial(k) for k in range(1, 10)]  # c1..c9 of 2^r
     l_one = a.pool_d(1.0)
-    l_one_f = a.pool_s(1.0)
     l_half = a.pool_d(0.5)
     l_sqrt2 = a.pool_d(math.sqrt(2.0))
     l_128 = a.pool_d(128.0)
@@ -721,6 +721,7 @@ def _emit_powf(a: Asm, counter_addr: int = 0) -> None:
     l_ec = [a.pool_d(v) for v in ec]
 
     a.label("powf")
+    a.movz_w(12, 0)               # w12 = sign flag (1 if negative base, odd exponent)
     a.fmov_w_from_s(10, 0)        # w10 = float bits of x
     a.fmov_w_from_s(11, 1)        # w11 = float bits of y (unused but kept)
     a.fcvt_d_from_s(0, 0)         # d0 = (double)x
@@ -735,8 +736,22 @@ def _emit_powf(a: Asm, counter_addr: int = 0) -> None:
     a.fcmp_d(1, 1)
     a.b_cond(VS, "nan")           # y is NaN
     a.fcmp_d_zero(0)
-    a.b_cond(LS, "nonpos")        # x <= 0
+    a.b_cond(LT, "negbase")       # x < 0: integer exponent -> odd/even sign
+    a.b_cond(EQ, "xzero")         # x == 0
+    a.b("positive")
 
+    a.label("negbase")
+    a.frintn_d(2, 1)              # d2 = round(y)
+    a.fcmp_d(1, 2)
+    a.b_cond(NE, "nan")           # non-integer exponent -> NaN
+    a.fcvtzs_x_from_d(9, 1)
+    a.and_w_imm(9, 9, 1)          # w9 = y & 1
+    a.mov_w(12, 9)                # w12 = parity (0 or 1)
+    a.and_w_imm(10, 10, 0x7FFFFFFF)  # w10 = |x| bits
+    a.fmov_s_from_w(0, 10)
+    a.fcvt_d_from_s(0, 0)         # d0 = (double)|x|
+
+    a.label("positive")
     # log2(x): exponent from the IEEE-754 float bits, mantissa reduced to
     # [sqrt(0.5), sqrt(2)] so |f| <= 0.4142.
     a.lsr_imm_w(3, 10, 23)
@@ -760,8 +775,8 @@ def _emit_powf(a: Asm, counter_addr: int = 0) -> None:
     a.fsub_d(7, 5, 6)             # d7 = f = m - 1
     a.ldr_lit_d(6, l_lc[16])
     for j in range(15, -1, -1):
-        a.ldr_lit_d(9, l_lc[j])
-        a.fmadd_d(6, 6, 7, 9)
+        a.ldr_lit_d(16, l_lc[j])
+        a.fmadd_d(6, 6, 7, 16)
     a.fmul_d(6, 6, 7)             # d6 = log2(m)
     a.scvtf_d_from_x(3, 3)        # d3 = (double)e
     a.fadd_d(6, 6, 3)             # d6 = log2(x)
@@ -789,12 +804,21 @@ def _emit_powf(a: Asm, counter_addr: int = 0) -> None:
     a.add_reg_x(5, 5, 14)
     a.fmov_d_from_x(7, 5)
     a.fmul_d(0, 6, 7)
+    a.b("finish")
+
+    a.label("finish")
+    a.cbz_w(12, "finish_pos")
+    a.fneg_d(0, 0)                # negative base with odd integer exponent
+    a.label("finish_pos")
     a.fcvt_s_from_d(0, 0)
     a.ret()
-
     a.label("one")
-    a.ldr_lit_s(0, l_one_f)
-    a.ret()
+    a.ldr_lit_d(0, l_one)
+    a.b("finish")
+    a.label("xzero")
+    a.fcmp_d_zero(1)
+    a.b_cond(GT, "zero")          # x == 0, y > 0 -> 0
+    a.b("inf")                    # x == 0, y < 0 -> +inf
     a.label("zero")
     a.movz_w(0, 0)
     a.fmov_s_from_w(0, 0)
@@ -805,12 +829,6 @@ def _emit_powf(a: Asm, counter_addr: int = 0) -> None:
     a.label("nan")
     a.ldr_lit_s(0, l_qnan)
     a.ret()
-    a.label("nonpos")
-    a.fcmp_d_zero(0)
-    a.b_cond(LT, "nan")           # x < 0 -> NaN
-    a.fcmp_d_zero(1)
-    a.b_cond(GT, "zero")          # x == 0, y > 0 -> 0
-    a.b("inf")                    # x == 0, y < 0 -> +inf
 
 
 _STUB_BUILDERS = [

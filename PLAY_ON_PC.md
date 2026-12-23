@@ -56,10 +56,11 @@ py -3 runtime\a64runtime.py --call all --timeout 900 --enable-vk-bridge --show-w
 (`python` in a PowerShell prompt on this PC is a 0-byte Windows Store stub; use `py -3`, `play_native.cmd`
 or an explicit interpreter path.) Needs `runtime\vk_bridge\vk_bridge.dll` (built by
 `runtime\vk_bridge\build.bat`) and the local `extracted/` copy. Hand-written aarch64 import stubs for
-the hot `libm` and `libc` entry points (`expf`, `sincosf`, `memcpy`, `memmove`, `memset`, `memcmp`,
-`strncmp`, `strlen`, `strcmp` in `runtime/arm64_stubs.py`, with a cooperative yield gate so streamer
-threads keep time-slicing) cut start-up to about 43 s before the hold begins; the window then accepts
-mouse (touch) and keyboard input. To record what the
+the hot `libm` and `libc` entry points (`expf`, `sincosf`, `sinf`, `cosf`, `powf`, `memcpy`,
+`memmove`, `memset`, `memcmp`, `strncmp`, `strlen`, `strcmp` in `runtime/arm64_stubs.py`, with a
+cooperative yield gate so streamer threads keep time-slicing) cut start-up to about 43 s before the
+hold begins; the window then accepts mouse (touch) and keyboard input and the guest heap is 2 GB, so
+a 900 s hold completes without running out of memory. To record what the
 engine actually renders, pass `--capture-dir DIR` (writes `vk_NNNN.bmp` from the presented swapchain
 image via readback).
 
