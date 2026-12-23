@@ -16,10 +16,15 @@ the native Unicorn runtime is CPU-translation bound (a hold profile shows ~88% o
 Unicorn's TCG engine and only ~10% in Python shims/bridge, so removing all Python overhead would gain
 at most ~1.1x).
 
-**One-click helper:** double-click `scripts\enable_emulator_accel.cmd`. It checks acceleration, requests
-Administrator through UAC once, then installs AEHD if it is present in the SDK (no reboot) or enables the
-Windows Hypervisor Platform feature with DISM (reboot required). `scripts\enable_emulator_accel.cmd --check`
-only reports the current state without elevating. After it succeeds, run `play_on_pc.cmd`.
+**One-click helper:** just run `play_on_pc.cmd` - if acceleration is missing it now starts
+`scripts\enable_emulator_accel.cmd` automatically (accept the UAC prompt). The helper installs AEHD if it
+is present in the SDK (no reboot) or enables the Windows Hypervisor Platform feature with DISM (reboot
+required). `scripts\enable_emulator_accel.cmd --check` only reports the current state without elevating.
+After it succeeds, run `play_on_pc.cmd` again.
+
+For maximum frame rate the launcher starts the emulator with `-gpu host` (host GTX 1650 through the
+emulator's GPU path), `-memory 4096` (the asset packs need more than the AVD's 2 GB) and the AVD's own
+core count. Override with `-Gpu auto|software`, `-MemoryMB <n>` or `-Cores <n>`.
 
 Manual alternatives:
 

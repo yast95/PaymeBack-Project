@@ -29,7 +29,10 @@ param(
     [switch]$Headless,
     [switch]$NoStart,
     [int]$BootTimeoutSec = 300,
-    [switch]$ShowLog
+    [switch]$ShowLog,
+    [string]$Gpu = 'host',
+    [int]$MemoryMB = 4096,
+    [int]$Cores = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -73,18 +76,25 @@ if (-not $serial) {
         Write-Host 'Hardware acceleration is not available for the Android emulator.' -ForegroundColor Red
         Write-Host $accelOut.Trim()
         Write-Host ''
-        Write-Host 'Quickest fix: double-click scripts\enable_emulator_accel.cmd (it requests Administrator once).'
-        Write-Host 'Or one of these admin-level steps is required first (cannot be done from inside the project):'
-        Write-Host '  A) Windows Hypervisor Platform:'
-        Write-Host '     dism /online /enable-feature /featurename:HypervisorPlatform /all /norestart   (admin, then reboot)'
-        Write-Host '  B) Android Emulator Hypervisor Driver (AEHD):'
-        Write-Host "     install 'Android Emulator hypervisor driver' via SDK Manager, then run"
-        Write-Host "     $Sdk\extras\google\Android_Emulator_Hypervisor_Driver\silent_install.bat as admin"
-        Write-Host '  C) Or use a third-party x86_64 emulator with ARM translation (BlueStacks 5, GameLoop, LDPlayer 9).'
+        Write-Host 'Starting the one-click helper scripts\enable_emulator_accel.cmd (accept the UAC prompt)...'
+        $helper = Join-Path $PSScriptRoot 'enable_emulator_accel.cmd'
+        if (Test-Path $helper) {
+            & $helper
+        } else {
+            Write-Host 'Helper not found; enable Windows Hypervisor Platform manually:' -ForegroundColor Yellow
+            Write-Host '  dism /online /enable-feature /featurename:HypervisorPlatform /all /norestart   (admin, then reboot)'
+        }
+        Write-Host ''
+        Write-Host 'After the helper finishes (reboot if it enabled Windows Hypervisor Platform), run play_on_pc.cmd again.'
         exit 2
     }
 
-    $emuArgs = @('-avd', $Avd, '-gpu', 'auto', '-no-boot-anim', '-no-snapshot-load')
+    # Performance: host GPU (GTX 1650 through the emulator's gfxstream/ANGLE path),
+    # 4 GB guest RAM for the large asset packs, and the AVD's own core count unless
+    # -Cores is given explicitly.
+    $emuArgs = @('-avd', $Avd, '-gpu', $Gpu, '-no-boot-anim', '-no-snapshot-load')
+    if ($MemoryMB -gt 0) { $emuArgs += @('-memory', "$MemoryMB") }
+    if ($Cores -gt 0) { $emuArgs += @('-cores', "$Cores") }
     if ($Headless) { $emuArgs += @('-no-window', '-no-audio') }
 
     $env:TMP = $Tmp

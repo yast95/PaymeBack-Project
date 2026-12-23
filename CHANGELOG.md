@@ -80,6 +80,16 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
   binaries, byte-for-byte preservation of `analysis/*.log`.
 
 ### Changed
+- `scripts/play_on_pc.ps1`: when emulator acceleration is missing it now invokes
+  `scripts/enable_emulator_accel.cmd` automatically (UAC prompt) instead of only printing instructions;
+  when acceleration is available it starts the emulator with `-gpu host`, `-memory 4096` and the AVD's
+  core count for maximum frame rate (`-Gpu`, `-MemoryMB`, `-Cores` override).
+- `runtime/vk_bridge.py`: cached the native dispatch function, ctypes array types, encoded symbol
+  names and output buffer in `VulkanBridge.call` (measured: unchanged, the 4.2 s spent there is
+  native Vulkan work inside `vkb_dispatch_args`, not Python overhead).
+- `analysis/native-runtime.md`: added a "Comparable projects and the fps ceiling" section
+  (DarwiniOS/Dynarmic fastmem 4-6x gap, yuzu/Ryujinx, libndk_translation, APKStart) and the
+  measured 88% TCG / 10% Python hold breakdown.
 - Native runtime guest heap enlarged from 512 MB to **2 GB** (`HEAP_SIZE=0x8000_0000`,
   stack region moved to `0xD000_0000`, exit sentinel to `0xF000_0000`): a 900 s hold previously
   died at ~440 s with `[HEAP] heap exhausted: need 157270944 bytes`; with 2 GB it runs the full

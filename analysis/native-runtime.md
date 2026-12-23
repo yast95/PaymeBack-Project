@@ -247,6 +247,32 @@ Notes:
   after the scheduler fixes that path has not reproduced in the clean holds (90 s without input, 75 s
   with input, 240 s with input and 9 rendered frames), but it is not proven fixed for long sessions.
 
+## Comparable projects and the fps ceiling
+
+Research on open-source projects doing the same job (user-mode ARM64 -> x86_64 translation of a
+real application on Windows) confirms the ceiling measured above:
+
+- **DarwiniOS** (iOS app emulator on Windows, 2026): a user-mode C++ process built on a modified
+  **Dynarmic** JIT with **fastmem** (a 4 KiB-granular flat page table so guest loads/stores compile
+  to native host `mov`), `svc` dispatch channels and a guest-arena layout. Its own numbers report a
+  **4-6x** dynamic-translation throughput gap vs native x86_64 (time to first frame 18-24 s vs
+  4.7-6.6 s native) - far better than QEMU/Unicorn TCG, but still several times slower than native.
+- **yuzu / Ryujinx**: ARM64 console emulators on x86_64 using **Dynarmic** (C++) and **ARMeilleure**
+  (C#) respectively; both run multiple guest threads on host cores with one JIT instance per core
+  over shared host memory.
+- **Android emulator + libndk_translation**: Google's proprietary ARM64->x86_64 translator inside
+  the x86_64 system image (`ro.dalvik.vm.native.bridge=libndk_translation.so`), running under WHPX/
+  AEHD hardware virtualization with GPU passthrough. This is the route that reaches 10-30 fps on
+  this PC, and why `scripts/enable_emulator_accel.cmd` + `play_on_pc.cmd` exist.
+- **APKStart** (open source): a Windows runner built on the Android emulator + Android x86_64
+  image with ndk_translation and WHPX/AEHD - same dependency on a hypervisor.
+
+Even a full Dynarmic port of this runtime would be a multi-week C++ rewrite and would land at
+roughly 0.2-0.6 fps for this title (loading included), not 10-30 fps; the emulator path is the only
+practical route to playable frame rates. Within the Unicorn runtime the remaining Python + bridge
+overhead is ~10% of wall time (`vk_bridge.call` is ~4.2 s of a 91 s hold, mostly native Vulkan work
+inside `vkb_dispatch_args`), so further micro-optimisation cannot change the frame rate materially.
+
 ## Artefacts
 
 | Path | What |

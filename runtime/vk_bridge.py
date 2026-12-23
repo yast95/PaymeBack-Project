@@ -362,6 +362,15 @@ class VulkanBridge:
         self.native = False
         self.native_dll = None
         self.native_dll_path = Path(__file__).resolve().parent / "vk_bridge" / "vk_bridge.dll"
+        # Hot-path caches for the native dispatch (every vk* import call goes through
+        # VulkanBridge.call): ctypes attribute lookup and name encoding are surprisingly
+        # expensive per call, so resolve them once.
+        self._vk_dispatch = None
+        self._vk_dispatch_args = None
+        self._vk_name_bytes: dict[str, bytes] = {}
+        self._vk_arr_types: dict[int, type] = {}
+        self._vk_out = u64(0)
+        self._vk_out_ref = ctypes.byref(self._vk_out)
         self._cb_log = None
         self._cb_tramp = None
         self._cb_read = None
@@ -612,6 +621,8 @@ class VulkanBridge:
                 self.native_dll = None
                 return False
 
+            self._vk_dispatch = getattr(dll, "vkb_dispatch", None)
+            self._vk_dispatch_args = getattr(dll, "vkb_dispatch_args", None)
             self.native = True
             self.available = True
             self.log.log("VKBRIDGE", f"enabled (--enable-vk-bridge): backend=native "
@@ -809,27 +820,40 @@ class VulkanBridge:
     # ------------------------------------------------------------ dispatch
     def call(self, name: str, args: list[int], lr: int) -> int:
         """Handle one imported vk* thunk call; returns the guest x0 value."""
-        self.call_names[name] = self.call_names.get(name, 0) + 1
+        names = self.call_names
+        names[name] = names.get(name, 0) + 1
         if self.native:
             try:
-                argc = max(0, min(len(args), 16))
-                n = max(argc, 8)
-                vals = [int(args[i]) & 0xFFFFFFFFFFFFFFFF if i < len(args) else 0 for i in range(n)]
-                arr = (u64 * n)(*vals)
-                out = u64(0)
-                dispatch_args = getattr(self.native_dll, "vkb_dispatch_args", None)
-                if dispatch_args is not None:
-                    rc = dispatch_args(name.encode("utf-8"), arr, argc,
-                                       int(lr) & 0xFFFFFFFFFFFFFFFF,
-                                       None, 0, 0, ctypes.byref(out))
+                argc = len(args)
+                if argc > 16:
+                    argc = 16
+                n = argc if argc > 8 else 8
+                nb = self._vk_name_bytes.get(name)
+                if nb is None:
+                    nb = name.encode("utf-8")
+                    self._vk_name_bytes[name] = nb
+                atype = self._vk_arr_types.get(n)
+                if atype is None:
+                    atype = u64 * n
+                    self._vk_arr_types[n] = atype
+                if argc == n:
+                    arr = atype(*args)
+                elif argc < n:
+                    arr = atype(*args, *([0] * (n - argc)))
                 else:
-                    rc = self.native_dll.vkb_dispatch(name.encode("utf-8"), arr,
-                                                      int(lr) & 0xFFFFFFFFFFFFFFFF,
-                                                      None, 0, 0, ctypes.byref(out))
+                    arr = atype(*args[:n])
+                out = self._vk_out
+                out.value = 0
+                lrv = lr & 0xFFFFFFFFFFFFFFFF
+                da = self._vk_dispatch_args
+                if da is not None:
+                    rc = da(nb, arr, argc, lrv, None, 0, 0, self._vk_out_ref)
+                else:
+                    rc = self._vk_dispatch(nb, arr, lrv, None, 0, 0, self._vk_out_ref)
                 if rc != 0:
                     self.log.log("VKBRIDGE", f"ERROR native vkb_dispatch({name}) returned status {rc}")
                     return VK_ERROR_INITIALIZATION_FAILED & 0xFFFFFFFF
-                return int(out.value) & 0xFFFFFFFF
+                return out.value & 0xFFFFFFFF
             except Exception as exc:  # noqa: BLE001
                 tb = traceback.format_exc().splitlines()
                 self.log.log("VKBRIDGE", f"ERROR while calling native vkb_dispatch({name}): {exc!r} "
