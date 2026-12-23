@@ -83,7 +83,13 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
 - `scripts/play_on_pc.ps1`: when emulator acceleration is missing it now invokes
   `scripts/enable_emulator_accel.cmd` automatically (UAC prompt) instead of only printing instructions;
   when acceleration is available it starts the emulator with `-gpu host`, `-memory 4096` and the AVD's
-  core count for maximum frame rate (`-Gpu`, `-MemoryMB`, `-Cores` override).
+  core count for maximum frame rate (`-Gpu`, `-MemoryMB`, `-Cores` override). New `-AccelOff` switch
+  boots under QEMU TCG instead (forces `-gpu swiftshader_indirect`, skips `-cores`, default boot
+  timeout 1800 s); diagnostic only, see Known state.
+- `scripts/enable_emulator_accel.cmd`: when the AEHD package is not yet in the SDK, the elevated
+  branch now downloads `aehd-windows_v2.2.zip` from `dl.google.com/android/repository` and extracts it
+  to `extras\google\Android_Emulator_Hypervisor_Driver` before calling `silent_install.bat`, then
+  falls back to `dism /online /enable-feature /featurename:HypervisorPlatform` (reboot).
 - `runtime/vk_bridge.py`: cached the native dispatch function, ctypes array types, encoded symbol
   names and output buffer in `VulkanBridge.call` (measured: unchanged, the 4.2 s spent there is
   native Vulkan work inside `vkb_dispatch_args`, not Python overhead).
@@ -167,4 +173,14 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
   blocks in compute-generated textures (zero-filled, no crash) and their visual
   impact is not yet verified.
 - Emulator path (`play_on_pc.cmd`) remains the full-play route; it still needs
-  the one-time Administrator hypervisor step (`PLAY_ON_PC.md`).
+  the one-time Administrator hypervisor step (`PLAY_ON_PC.md`). AEHD 2.2.0 is now staged at
+  `%LOCALAPPDATA%\Android\Sdk\extras\google\Android_Emulator_Hypervisor_Driver\` (downloaded from
+  `https://dl.google.com/android/repository/aehd-windows_v2.2.zip`), so the elevated helper can
+  install it with no reboot; the current Windows account is not a member of Administrators
+  (`IsInRole(Administrator)=False`, medium integrity), no `aehd`/`gvm` driver service exists and
+  `HypervisorPresent=False`, so installation cannot be performed from an unelevated session.
+  The `-AccelOff` TCG fallback was tested on emulator 37.2.13: host/auto GPU and any explicit
+  `-cores` segfault the emulator, `-gpu swiftshader_indirect -memory 4096` stays up and registers
+  `emulator-5554 offline` with adb, but the qemu process stays idle (~0.7 s CPU in 160 s, no kernel
+  output under `-show-kernel`, identical with `-qemu -accel tcg`), so the x86_64 AVD never boots
+  without a hypervisor.

@@ -310,3 +310,32 @@ AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · completed the Vulkan brid
   4 s hold); `--autotouch --hold 12` injects synthetic taps; `PB_DEBUG_CLEAR=1 --capture-dir`
   produces fully red captured frames (860,784/860,784 pixels, `maxChannel=255`), confirming the
   capture readback path end-to-end.
+
+## 2026-12-23 - ninth pass: AEHD package staged, TCG fallback tested, acceleration still needs an Administrator
+
+- Account check: `IsInRole(Administrator) = False`; `whoami /groups` shows mandatory integrity
+  S-1-16-8192 (medium) and no Administrators group; `Get-WindowsOptionalFeature -Online` fails
+  with "requires elevation"; `Win32_SystemDriver` has no `aehd`/`gvm` entry and
+  `System32\drivers\aehd.sys` / `gvm.sys` do not exist; `HypervisorPresent = False`;
+  `emulator -accel-check` -> `accel: 11 - Unable to open AEHD device: ERROR_ACCESS_DENIED`.
+  Both AEHD install and DISM need an Administrator token, so the driver cannot be installed
+  from this session.
+- Staged the driver: downloaded `https://dl.google.com/android/repository/aehd-windows_v2.2.zip`
+  (175,928 bytes, 200) and extracted it to
+  `%LOCALAPPDATA%\Android\Sdk\extras\google\Android_Emulator_Hypervisor_Driver\`
+  (`aehd.Inf`, `aehd.Sys`, `aehd.cat`, `README.txt`, `silent_install.bat`,
+  `silent_install_safe.bat`). `scripts/enable_emulator_accel.cmd` now downloads the zip itself if
+  the folder is empty before running `silent_install.bat`, then falls back to DISM.
+- TCG fallback (`-accel off`, emulator 37.2.13) matrix, 15-30 s timeouts: `-gpu host` rc=139
+  (segfault), default GPU rc=139, `-gpu swiftshader_indirect -cores 6` rc=139,
+  `-gpu swiftshader_indirect -memory 2048 -cores 4` rc=139, `-gpu swiftshader_indirect` and
+  `-gpu swiftshader_indirect -memory 4096` survive (timeout rc=124). So SwiftShader works and any
+  explicit `-cores` crashes qemu.
+- Boot attempt with `-accel off -gpu swiftshader_indirect -memory 4096 -no-boot-anim`:
+  `adb devices` shows `emulator-5554 offline` within 3 s and stays offline; after 160 s the qemu
+  process has used only 0.7 s of CPU (delta 0.00 s over 1.5 s). `-show-kernel` prints no kernel
+  line, and adding `-qemu -accel tcg` gives the same idle process. The vCPU never runs: the x86_64
+  AVD does not boot under TCG on this emulator build. `-cores` is therefore skipped and
+  `-gpu swiftshader_indirect` forced in the new `play_on_pc.ps1 -AccelOff` switch (diagnostic
+  mode only, default boot timeout 1800 s).
+- Docs updated: `PLAY_ON_PC.md`, `analysis/playability.md`, `CHANGELOG.md`.

@@ -88,24 +88,34 @@ realistic and is not the path taken.
 
 ### The one blocker: no emulator hardware acceleration on this machine
 
-- `emulator -accel-check` → `accel: 6 — Android Emulator hypervisor driver is not installed on this machine`.
-- `HypervisorPresent = False`; the logged-in session is **not Administrator**, so WHPX/AEHD cannot be enabled
-  from here (and it is a system change outside the project folder).
-- Software fallback (`-accel off`) does not work: the emulator prints
-  `WARNING | x86_64 emulation may not work without hardware acceleration!` and exits before adb sees a device
-  (`analysis/emulator_boot.out` / `.err`). The x86_64 AVD cannot be booted without a hypervisor.
+- `emulator -accel-check` → `accel: 11 — Unable to open AEHD device: ERROR_ACCESS_DENIED`.
+- `HypervisorPresent = False`; no `aehd`/`gvm` driver service exists (`Win32_SystemDriver`),
+  `aehd.sys`/`gvm.sys` are absent from `System32\drivers`, and `Get-WindowsOptionalFeature` refuses with
+  "requires elevation". The logged-in account is **not a member of Administrators**
+  (`IsInRole(Administrator)=False`, mandatory integrity S-1-16-8192 / medium), so neither AEHD nor WHPX can
+  be enabled from this session (both need an Administrator token; there is no code path around that).
+- **Prepared, not installed:** AEHD 2.2.0 (`aehd-windows_v2.2.zip` from
+  `https://dl.google.com/android/repository/aehd-windows_v2.2.zip`) is downloaded and extracted to
+  `%LOCALAPPDATA%\Android\Sdk\extras\google\Android_Emulator_Hypervisor_Driver\` (`aehd.Inf`, `aehd.Sys`,
+  `aehd.cat`, `silent_install.bat`). `scripts/enable_emulator_accel.cmd` now downloads it if missing, installs
+  it in its elevated branch (no reboot), falls back to DISM `HypervisorPlatform`, and `play_on_pc.ps1` invokes
+  the helper automatically. The remaining action is a single Administrator/UAC confirmation.
+- Software fallback (`-accel off`, exposed as `play_on_pc.ps1 -AccelOff`) was tested on emulator 37.2.13:
+  `-gpu host`/`auto` and any explicit `-cores` segfault the emulator; `-gpu swiftshader_indirect -memory 4096`
+  stays up, prints `WARNING | x86_64 emulation may not work without hardware acceleration!` and registers
+  `emulator-5554 offline` with adb, but qemu never runs a vCPU (0.7 s CPU in 160 s, no kernel output with
+  `-show-kernel`, identical with `-qemu -accel tcg`). The x86_64 AVD cannot be booted without a hypervisor.
 - Consequently the install + first-launch step is **prepared but not yet executed**; that is the only unverified
   link in the chain.
 
 ### How to unblock (any one of these, all outside the project folder)
 
-1. **Windows Hypervisor Platform** (built into Windows 11, no downloads): in an Administrator PowerShell/CMD:
+1. **AEHD** (lighter, no reboot; package already staged): run
+   `%LOCALAPPDATA%\Android\Sdk\extras\google\Android_Emulator_Hypervisor_Driver\silent_install.bat`
+   as Administrator (or just run `play_on_pc.cmd` and accept the UAC prompt). Then double-click `play_on_pc.cmd`.
+2. **Windows Hypervisor Platform** (built into Windows 11, no downloads): in an Administrator PowerShell/CMD:
    `dism /online /enable-feature /featurename:HypervisorPlatform /all /norestart`, then reboot.
    (Optionally also `VirtualMachinePlatform`.) Then double-click `play_on_pc.cmd`.
-2. **AEHD** (lighter, no reboot): in Android Studio SDK Manager install
-   *Android Emulator hypervisor driver*, then run
-   `%LOCALAPPDATA%\Android\Sdk\extras\google\Android_Emulator_Hypervisor_Driver\silent_install.bat`
-   as Administrator. Then double-click `play_on_pc.cmd`.
 3. **Third-party emulator** already supporting ARM translation on x86_64 Windows (BlueStacks 5, GameLoop,
    LDPlayer 9): install the XAPK there directly. Nothing else from this project is needed.
 

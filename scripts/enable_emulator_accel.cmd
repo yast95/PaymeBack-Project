@@ -52,6 +52,10 @@ exit /b 0
 
 :elevated
 echo.
+if not exist "%AEHD%" (
+  echo Downloading the Android Emulator Hypervisor Driver package...
+  powershell -NoProfile -ExecutionPolicy Bypass -Command "$dst = '%SDK%\extras\google\Android_Emulator_Hypervisor_Driver'; New-Item -ItemType Directory -Force -Path $dst | Out-Null; $zip = Join-Path $env:TEMP 'aehd-windows_v2.2.zip'; Invoke-WebRequest -UseBasicParsing -Uri 'https://dl.google.com/android/repository/aehd-windows_v2.2.zip' -OutFile $zip; Expand-Archive -LiteralPath $zip -DestinationPath $dst -Force"
+)
 if exist "%AEHD%" (
   echo Installing the Android Emulator Hypervisor Driver from "%AEHD%"...
   call "%AEHD%"

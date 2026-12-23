@@ -23,6 +23,12 @@
 
 .PARAMETER ShowLog
     Dump the last 400 logcat lines for the app after launching.
+
+.PARAMETER AccelOff
+    Boot the x86_64 AVD under QEMU TCG software emulation (no hardware acceleration, no
+    Administrator rights needed). Works with -gpu swiftshader_indirect only: the emulator
+    segfaults on host/auto GPU under TCG and on any explicit -cores value, so this mode
+    forces SwiftShader, skips -cores and waits up to 1800 s for boot by default. Very slow.
 #>
 param(
     [string]$Avd = 'Medium_Phone_API_37.0',
@@ -32,7 +38,8 @@ param(
     [switch]$ShowLog,
     [string]$Gpu = 'host',
     [int]$MemoryMB = 4096,
-    [int]$Cores = 0
+    [int]$Cores = 0,
+    [switch]$AccelOff
 )
 
 $ErrorActionPreference = 'Stop'
@@ -69,32 +76,47 @@ $serial = Get-ConnectedSerial
 if (-not $serial) {
     if ($NoStart) { throw '-NoStart was given but no device/emulator is connected.' }
 
-    # Hardware acceleration is mandatory on Windows x86_64 for an x86_64 AVD.
-    $accelOut = (& $Emulator -accel-check 2>&1 | Out-String)
-    $accelOk = ($LASTEXITCODE -eq 0) -and ($accelOut -notmatch 'not installed')
-    if (-not $accelOk) {
-        Write-Host 'Hardware acceleration is not available for the Android emulator.' -ForegroundColor Red
-        Write-Host $accelOut.Trim()
-        Write-Host ''
-        Write-Host 'Starting the one-click helper scripts\enable_emulator_accel.cmd (accept the UAC prompt)...'
-        $helper = Join-Path $PSScriptRoot 'enable_emulator_accel.cmd'
-        if (Test-Path $helper) {
-            & $helper
-        } else {
-            Write-Host 'Helper not found; enable Windows Hypervisor Platform manually:' -ForegroundColor Yellow
-            Write-Host '  dism /online /enable-feature /featurename:HypervisorPlatform /all /norestart   (admin, then reboot)'
+    # Hardware acceleration is mandatory on Windows x86_64 for an x86_64 AVD, unless
+    # -AccelOff explicitly asks for QEMU TCG software emulation.
+    $useTcg = [bool]$AccelOff
+    if ($useTcg) {
+        Write-Host 'Software emulation mode (-AccelOff): no hardware acceleration; boot and frame rate will be slow.' -ForegroundColor Yellow
+    } else {
+        $accelOut = (& $Emulator -accel-check 2>&1 | Out-String)
+        $accelOk = ($LASTEXITCODE -eq 0) -and ($accelOut -notmatch 'not installed')
+        if (-not $accelOk) {
+            Write-Host 'Hardware acceleration is not available for the Android emulator.' -ForegroundColor Red
+            Write-Host $accelOut.Trim()
+            Write-Host ''
+            Write-Host 'Starting the one-click helper scripts\enable_emulator_accel.cmd (accept the UAC prompt)...'
+            $helper = Join-Path $PSScriptRoot 'enable_emulator_accel.cmd'
+            if (Test-Path $helper) {
+                & $helper
+            } else {
+                Write-Host 'Helper not found; enable Windows Hypervisor Platform manually:' -ForegroundColor Yellow
+                Write-Host '  dism /online /enable-feature /featurename:HypervisorPlatform /all /norestart   (admin, then reboot)'
+            }
+            Write-Host ''
+            Write-Host 'After the helper finishes (reboot if it enabled Windows Hypervisor Platform), run play_on_pc.cmd again.'
+            Write-Host 'Without Administrator rights, run: play_on_pc.cmd -AccelOff   (TCG software emulation, slow)'
+            exit 2
         }
-        Write-Host ''
-        Write-Host 'After the helper finishes (reboot if it enabled Windows Hypervisor Platform), run play_on_pc.cmd again.'
-        exit 2
     }
 
     # Performance: host GPU (GTX 1650 through the emulator's gfxstream/ANGLE path),
     # 4 GB guest RAM for the large asset packs, and the AVD's own core count unless
     # -Cores is given explicitly.
-    $emuArgs = @('-avd', $Avd, '-gpu', $Gpu, '-no-boot-anim', '-no-snapshot-load')
+    if ($useTcg) {
+        # Verified on emulator 37.2.13: under -accel off the host/auto GPU paths and any
+        # explicit -cores crash qemu with an access violation; SwiftShader plus the AVD's
+        # configured core count boots.
+        $emuArgs = @('-avd', $Avd, '-no-boot-anim', '-no-snapshot-load', '-accel', 'off', '-gpu', 'swiftshader_indirect')
+        if (-not $PSBoundParameters.ContainsKey('BootTimeoutSec')) { $BootTimeoutSec = 1800 }
+    } else {
+        $emuArgs = @('-avd', $Avd, '-gpu', $Gpu, '-no-boot-anim', '-no-snapshot-load')
+        if ($Cores -gt 0) { $emuArgs += @('-cores', "$Cores") }
+    }
     if ($MemoryMB -gt 0) { $emuArgs += @('-memory', "$MemoryMB") }
-    if ($Cores -gt 0) { $emuArgs += @('-cores', "$Cores") }
     if ($Headless) { $emuArgs += @('-no-window', '-no-audio') }
 
     $env:TMP = $Tmp
