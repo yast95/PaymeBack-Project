@@ -73,7 +73,8 @@ if (-not $serial) {
         Write-Host 'Hardware acceleration is not available for the Android emulator.' -ForegroundColor Red
         Write-Host $accelOut.Trim()
         Write-Host ''
-        Write-Host 'One of these admin-level steps is required first (cannot be done from inside the project):'
+        Write-Host 'Quickest fix: double-click scripts\enable_emulator_accel.cmd (it requests Administrator once).'
+        Write-Host 'Or one of these admin-level steps is required first (cannot be done from inside the project):'
         Write-Host '  A) Windows Hypervisor Platform:'
         Write-Host '     dism /online /enable-feature /featurename:HypervisorPlatform /all /norestart   (admin, then reboot)'
         Write-Host '  B) Android Emulator Hypervisor Driver (AEHD):'

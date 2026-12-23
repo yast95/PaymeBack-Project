@@ -10,7 +10,18 @@ Full evidence and reasoning: [`analysis/playability.md`](analysis/playability.md
 ## 1. Enable emulator hardware acceleration (one-time, needs Administrator)
 
 The installed AVD (`Medium_Phone_API_37.0`, x86_64 + `libndk_translation`) is ready, but Windows currently has
-no hypervisor for the emulator. Pick one:
+no hypervisor for the emulator (`HypervisorPresent: False`, AEHD not installed, `emulator -accel-check`
+returns `Unable to open AEHD device: ERROR_ACCESS_DENIED`). This is the only route to 10-30 fps on this PC:
+the native Unicorn runtime is CPU-translation bound (a hold profile shows ~88% of wall time inside
+Unicorn's TCG engine and only ~10% in Python shims/bridge, so removing all Python overhead would gain
+at most ~1.1x).
+
+**One-click helper:** double-click `scripts\enable_emulator_accel.cmd`. It checks acceleration, requests
+Administrator through UAC once, then installs AEHD if it is present in the SDK (no reboot) or enables the
+Windows Hypervisor Platform feature with DISM (reboot required). `scripts\enable_emulator_accel.cmd --check`
+only reports the current state without elevating. After it succeeds, run `play_on_pc.cmd`.
+
+Manual alternatives:
 
 - **Windows Hypervisor Platform** — Administrator terminal, then reboot:
   `dism /online /enable-feature /featurename:HypervisorPlatform /all /norestart`

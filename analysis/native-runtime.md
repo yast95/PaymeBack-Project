@@ -224,10 +224,16 @@ Notes:
 
 ## Limits and what is still missing
 
-- **Speed**: frames render and present, but at ≈0.1 fps (one frame per 10–20 s of wall time) because
-  every guest instruction is interpreted by Unicorn; start-up to the hold takes ~43 s with the default
-  native stubs and the engine's first ~150 s of hold are spent streaming assets. Whether the title is interactively
-  playable at that speed (menu navigation, gameplay) has not been evaluated.
+- **Speed**: frames render and present, but at ≈0.08–0.1 fps (one frame per 10–20 s of wall time)
+  because every guest instruction is executed by Unicorn's TCG engine; start-up to the hold takes
+  ~43 s with the default native stubs and the engine's first ~150 s of hold are spent streaming
+  assets. A 45 s hold profile (`.tmp/profile_hold.out`) attributes 88% of wall time to
+  `uc.emu_start` (TCG guest execution) and ~10% to Python import hooks / Vulkan bridge, so removing
+  all Python overhead would gain at most ~1.1x. A Unicorn microbenchmark (20 M-iteration ARM64 loop)
+  shows the restricted `UC_HOOK_CODE` on `STUB_BASE` adds no overhead to other code (0.06 s with or
+  without the unrelated-range hook; a global hook would be ~600x slower). Reaching 10-30 fps is not
+  possible with this execution engine; the Android emulator with hardware acceleration
+  (`scripts/enable_emulator_accel.cmd` + `play_on_pc.cmd`) is the practical playable-fps route.
 - **Audio**: OpenSLES still returns `SL_RESULT_CONTENT_UNSUPPORTED`; the engine runs silently.
 - **Java-side services** beyond the lifecycle and input events return neutral values (cloud save, Play
   Games, billing, ads, share, `getWindowInsets` details, etc.). The engine tolerates them so far.
