@@ -305,3 +305,8 @@ AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · completed the Vulkan brid
   `scripts/verify.ps1` is now 5 steps (stub fuzz added) and CI runs the stub fuzz too.
   `verify.ps1` 5/5 passed, CTest 3/3, `vk_coverage.py --check` 93/93, `vk_native_selftest.py`,
   `input_selftest.py`, `vk_deferred_selftest.py` all pass.
+- Edge-mode validation on the final build (all exit 0, 0 faults / 0 unimplemented imports):
+  `PB_NO_NATIVE_STUBS=1` falls back to the Python hook path cleanly (8,154,401 import calls in a
+  4 s hold); `--autotouch --hold 12` injects synthetic taps; `PB_DEBUG_CLEAR=1 --capture-dir`
+  produces fully red captured frames (860,784/860,784 pixels, `maxChannel=255`), confirming the
+  capture readback path end-to-end.
