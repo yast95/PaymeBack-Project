@@ -339,3 +339,29 @@ AI assistance: OpenCode · DeepSeek-V4.1-Flash-1214 · completed the Vulkan brid
   `-gpu swiftshader_indirect` forced in the new `play_on_pc.ps1 -AccelOff` switch (diagnostic
   mode only, default boot timeout 1800 s).
 - Docs updated: `PLAY_ON_PC.md`, `analysis/playability.md`, `CHANGELOG.md`.
+
+## 2026-12-23 - tenth pass: AEHD active, emulator boots, PairIP license gate blocks sideloaded launch
+
+- The user ran `silent_install.bat` elevated. `emulator -accel-check` -> `accel: 0 - AEHD (version 2.2)
+  is installed and usable`; `Win32_SystemDriver` shows `aehd` Running/System (`DRIVERS\aehd.sys`).
+- Accelerated boot (emulator 37.2.13, `-gpu host -memory 4096 -no-boot-anim -no-snapshot-load`):
+  `Boot completed in 57518 ms` (57.5 s), `emulator-5554 device`, host GPU
+  `NVIDIA GeForce GTX 1650` Vulkan 1.4.357, `native.bridge=libndk_translation.so`,
+  `abilist=x86_64,arm64-v8a`. First launcher attempt failed on `Start-Process` ("Key already added
+  HTTPS_PROXY/https_proxy"); added a `Process.Start` fallback and cleared stale AVD lock files left by
+  the earlier TCG crash tests.
+- `play_on_pc.ps1 -NoStart`: `Installing 20 APK splits (base + config)... Success`;
+  `am start` created the process (`Start proc ... net.apex_designs.pb3`), splash screen, landscape
+  2400x1080, nativeloader loaded `split_config.arm64_v8a.apk`.
+- The game then exits ~2 s after start: `I/LicenseClient: Local install check failed due to wrong
+  initiating package.` -> `Connecting to the main licensing service...` -> `W/Finsky: net.apex_designs.pb3:
+  No account found.` -> `I/pex_designs.pb3: System.exit called, status: 0`. `PaybackActivity` is wrapped
+  by Google Play PairIP (`com.pairip.licensecheck.LicenseActivity`): sideloaded installs without a
+  signed-in Play account that owns the title are rejected. Screenshot of the emulator shows the Google
+  Play "Sign in" screen. Bypassing PairIP is DRM circumvention and is not attempted.
+- `play_on_pc.ps1` now checks `pidof net.apex_designs.pb3` 3 s after launch and prints the PairIP
+  diagnosis (validated by re-running `-NoStart`: install Success, diagnosis printed with the
+  LicenseClient lines).
+- Next step for emulator play: sign in to Google Play in the emulator window with an account that owns
+  the title and install from Play. Native runtime (`play_native.cmd`) is unaffected by the Java license
+  activity.

@@ -124,8 +124,22 @@ if (-not $serial) {
     $outLog = Join-Path $Analysis 'emulator_run.out'
     $errLog = Join-Path $Analysis 'emulator_run.err'
     Write-Host "Starting emulator '$Avd' (logs: $outLog)..."
-    Start-Process -FilePath $Emulator -ArgumentList $emuArgs -WorkingDirectory $Root `
-        -RedirectStandardOutput $outLog -RedirectStandardError $errLog -WindowStyle Minimized | Out-Null
+    try {
+        Start-Process -FilePath $Emulator -ArgumentList $emuArgs -WorkingDirectory $Root `
+            -RedirectStandardOutput $outLog -RedirectStandardError $errLog -WindowStyle Minimized | Out-Null
+    } catch {
+        # Start-Process throws "Key already added" when the environment block carries
+        # case-duplicate names (e.g. HTTPS_PROXY and https_proxy from a Git Bash parent).
+        # Process.Start inherits the block as-is; logs are not redirected in this path.
+        $argLine = ($emuArgs | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } }) -join ' '
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $Emulator
+        $psi.Arguments = $argLine
+        $psi.WorkingDirectory = $Root
+        $psi.UseShellExecute = $false
+        [System.Diagnostics.Process]::Start($psi) | Out-Null
+        Write-Host 'Note: Start-Process failed (duplicate-case environment variable); emulator started via Process.Start without log redirection.' -ForegroundColor Yellow
+    }
 
     $deadline = (Get-Date).AddSeconds($BootTimeoutSec)
     while ((Get-Date) -lt $deadline) {
@@ -172,6 +186,24 @@ if ($installOut -notmatch 'Success') {
 Write-Host "Launching $Activity ..."
 $launchOut = & $Adb -s $serial shell am start -W -n $Activity 2>&1 | Out-String
 Write-Host $launchOut.Trim()
+
+# The title is wrapped with Google Play PairIP: on a sideloaded install (or without a
+# signed-in Play account) com.pairip.licensecheck.LicenseActivity fails the check and the
+# process exits with status 0 a couple of seconds after start. Detect that and say so.
+Start-Sleep -Seconds 3
+$gamePid = (& $Adb -s $serial shell pidof $Package 2>$null | Out-String).Trim()
+if (-not $gamePid) {
+    $licenseLog = (& $Adb -s $serial logcat -d -v brief 2>$null | Select-String -Pattern 'LicenseClient|pairip' | Select-Object -First 3 | Out-String).Trim()
+    Write-Host ''
+    Write-Host 'The game process is not running 3 s after launch.' -ForegroundColor Yellow
+    if ($licenseLog) {
+        Write-Host 'PairIP license check failed (sideloaded install or no signed-in Google Play account):' -ForegroundColor Yellow
+        Write-Host $licenseLog
+        Write-Host 'Sign in to Google Play on the emulator with an account that owns the title, then install it from Play (or launch the native runtime with play_native.cmd, which bypasses the Java license activity).'
+    } else {
+        Write-Host 'Check analysis\logcat_session.log for the reason.' -ForegroundColor Yellow
+    }
+}
 
 $logFile = Join-Path $Analysis 'logcat_session.log'
 & $Adb -s $serial logcat -d -v time > $logFile 2>$null

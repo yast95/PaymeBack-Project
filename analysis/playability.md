@@ -86,38 +86,39 @@ realistic and is not the path taken.
   project), verifies the native bridge, runs `adb install-multiple` on the base + all 19 config splits,
   launches `net.apex_designs.pb3/.PaybackActivity` and saves a logcat snapshot under `analysis/`.
 
-### The one blocker: no emulator hardware acceleration on this machine
+### Emulator acceleration: enabled (AEHD 2.2); the new blocker is the title's PairIP license gate
 
-- `emulator -accel-check` → `accel: 11 — Unable to open AEHD device: ERROR_ACCESS_DENIED`.
-- `HypervisorPresent = False`; no `aehd`/`gvm` driver service exists (`Win32_SystemDriver`),
-  `aehd.sys`/`gvm.sys` are absent from `System32\drivers`, and `Get-WindowsOptionalFeature` refuses with
-  "requires elevation". The logged-in account is **not a member of Administrators**
-  (`IsInRole(Administrator)=False`, mandatory integrity S-1-16-8192 / medium), so neither AEHD nor WHPX can
-  be enabled from this session (both need an Administrator token; there is no code path around that).
-- **Prepared, not installed:** AEHD 2.2.0 (`aehd-windows_v2.2.zip` from
-  `https://dl.google.com/android/repository/aehd-windows_v2.2.zip`) is downloaded and extracted to
-  `%LOCALAPPDATA%\Android\Sdk\extras\google\Android_Emulator_Hypervisor_Driver\` (`aehd.Inf`, `aehd.Sys`,
-  `aehd.cat`, `silent_install.bat`). `scripts/enable_emulator_accel.cmd` now downloads it if missing, installs
-  it in its elevated branch (no reboot), falls back to DISM `HypervisorPlatform`, and `play_on_pc.ps1` invokes
-  the helper automatically. The remaining action is a single Administrator/UAC confirmation.
+- AEHD 2.2 was installed by the user (`silent_install.bat` elevated): `emulator -accel-check` →
+  `accel: 0 — AEHD (version 2.2) is installed and usable`; the `aehd` driver service is running.
+- Accelerated cold boot: **57.5 s** (`Boot completed in 57518 ms`), `adb devices` shows `emulator-5554 device`,
+  host GPU detected (`NVIDIA GeForce GTX 1650`, Vulkan 1.4.357), `ro.dalvik.vm.native.bridge=libndk_translation.so`,
+  `abilist=x86_64,arm64-v8a`.
+- `play_on_pc.ps1` installed all **20 splits** (`adb install-multiple ... Success`) and started
+  `net.apex_designs.pb3/.PaybackActivity` (process created, splash screen shown, landscape 2400x1080,
+  `split_config.arm64_v8a.apk` loaded by nativeloader).
+- **The game then exits by itself ~2 s after start** because the APK is wrapped with Google Play **PairIP**:
+  `com.pairip.licensecheck.LicenseActivity` logs `LicenseClient: Local install check failed due to wrong
+  initiating package.`, contacts the licensing service, Play Store logs `net.apex_designs.pb3: No account
+  found.`, and the process calls `System.exit(0)`. A sideloaded APK with no signed-in Play account cannot
+  pass this check; bypassing it is DRM circumvention and is not done here.
+- To play on the emulator: sign in to Google Play in the emulator window with an account that owns the
+  title and install it from Play. The native runtime (`play_native.cmd`) executes `libpayback3.so` directly
+  without the Java `LicenseActivity` and is unaffected by this gate.
+- The launcher now detects the dead process 3 s after launch and prints the PairIP diagnosis.
 - Software fallback (`-accel off`, exposed as `play_on_pc.ps1 -AccelOff`) was tested on emulator 37.2.13:
   `-gpu host`/`auto` and any explicit `-cores` segfault the emulator; `-gpu swiftshader_indirect -memory 4096`
   stays up, prints `WARNING | x86_64 emulation may not work without hardware acceleration!` and registers
   `emulator-5554 offline` with adb, but qemu never runs a vCPU (0.7 s CPU in 160 s, no kernel output with
   `-show-kernel`, identical with `-qemu -accel tcg`). The x86_64 AVD cannot be booted without a hypervisor.
-- Consequently the install + first-launch step is **prepared but not yet executed**; that is the only unverified
-  link in the chain.
 
-### How to unblock (any one of these, all outside the project folder)
+### How to unblock
 
-1. **AEHD** (lighter, no reboot; package already staged): run
-   `%LOCALAPPDATA%\Android\Sdk\extras\google\Android_Emulator_Hypervisor_Driver\silent_install.bat`
-   as Administrator (or just run `play_on_pc.cmd` and accept the UAC prompt). Then double-click `play_on_pc.cmd`.
-2. **Windows Hypervisor Platform** (built into Windows 11, no downloads): in an Administrator PowerShell/CMD:
-   `dism /online /enable-feature /featurename:HypervisorPlatform /all /norestart`, then reboot.
-   (Optionally also `VirtualMachinePlatform`.) Then double-click `play_on_pc.cmd`.
-3. **Third-party emulator** already supporting ARM translation on x86_64 Windows (BlueStacks 5, GameLoop,
-   LDPlayer 9): install the XAPK there directly. Nothing else from this project is needed.
+1. **Google Play sign-in (emulator route):** in the running emulator window tap *Sign in* and use an account
+   that owns the title, install it from Play, then launch. No further project change is needed.
+2. **Native runtime (works today, no account):** `play_native.cmd` (see below) renders the engine's own
+   frames at ~0.08 fps on the loading screen without the license gate.
+3. **AEHD reinstall / WHPX** if acceleration ever disappears: `play_on_pc.cmd` auto-runs
+   `scripts/enable_emulator_accel.cmd`; the AEHD 2.2 package is staged in the SDK extras folder.
 
 ### Expected result once accelerated
 

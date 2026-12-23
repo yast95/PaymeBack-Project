@@ -80,7 +80,9 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
   binaries, byte-for-byte preservation of `analysis/*.log`.
 
 ### Changed
-- `scripts/play_on_pc.ps1`: when emulator acceleration is missing it now invokes
+- `scripts/play_on_pc.ps1`: detects when the game process has died 3 s after launch and prints the PairIP
+  license-check diagnosis from logcat; falls back to `Process.Start` when `Start-Process` throws on
+  duplicate-case environment variables. When emulator acceleration is missing it invokes
   `scripts/enable_emulator_accel.cmd` automatically (UAC prompt) instead of only printing instructions;
   when acceleration is available it starts the emulator with `-gpu host`, `-memory 4096` and the AVD's
   core count for maximum frame rate (`-Gpu`, `-MemoryMB`, `-Cores` override). New `-AccelOff` switch
@@ -172,15 +174,13 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
   fixed. The 366,586 rejected ASTC blocks in the 900 s run are blank sentinel
   blocks in compute-generated textures (zero-filled, no crash) and their visual
   impact is not yet verified.
-- Emulator path (`play_on_pc.cmd`) remains the full-play route; it still needs
-  the one-time Administrator hypervisor step (`PLAY_ON_PC.md`). AEHD 2.2.0 is now staged at
-  `%LOCALAPPDATA%\Android\Sdk\extras\google\Android_Emulator_Hypervisor_Driver\` (downloaded from
-  `https://dl.google.com/android/repository/aehd-windows_v2.2.zip`), so the elevated helper can
-  install it with no reboot; the current Windows account is not a member of Administrators
-  (`IsInRole(Administrator)=False`, medium integrity), no `aehd`/`gvm` driver service exists and
-  `HypervisorPresent=False`, so installation cannot be performed from an unelevated session.
-  The `-AccelOff` TCG fallback was tested on emulator 37.2.13: host/auto GPU and any explicit
-  `-cores` segfault the emulator, `-gpu swiftshader_indirect -memory 4096` stays up and registers
-  `emulator-5554 offline` with adb, but the qemu process stays idle (~0.7 s CPU in 160 s, no kernel
-  output under `-show-kernel`, identical with `-qemu -accel tcg`), so the x86_64 AVD never boots
-  without a hypervisor.
+- Emulator path (`play_on_pc.cmd`): acceleration is now **enabled** (AEHD 2.2 installed by the user,
+  `emulator -accel-check` → `accel: 0`, cold boot 57.5 s, host GTX 1650 Vulkan detected). The launcher
+  installs all 20 splits and starts `PaybackActivity`, but the APK is wrapped with Google Play **PairIP**:
+  `LicenseClient: Local install check failed due to wrong initiating package.` → licensing service → Play
+  Store `No account found.` → `System.exit(0)` ~2 s after start. A sideloaded install without a signed-in
+  Play account cannot pass this DRM check; play on the emulator requires signing in to Play with an account
+  that owns the title and installing from Play. `play_on_pc.ps1` now detects the dead process 3 s after
+  launch and prints this diagnosis, and falls back to `Process.Start` when `Start-Process` fails on
+  duplicate-case environment variables (`HTTPS_PROXY` + `https_proxy`). The `-AccelOff` TCG fallback still
+  does not boot (SwiftShader survives, vCPU never runs).

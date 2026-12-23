@@ -7,34 +7,27 @@ translation.
 
 Full evidence and reasoning: [`analysis/playability.md`](analysis/playability.md).
 
-## 1. Enable emulator hardware acceleration (one-time, needs Administrator)
+## 1. Emulator hardware acceleration (DONE — AEHD 2.2 installed)
 
-The installed AVD (`Medium_Phone_API_37.0`, x86_64 + `libndk_translation`) is ready, but Windows currently has
-no hypervisor for the emulator (`HypervisorPresent: False`, no `aehd`/`gvm` driver service,
-`emulator -accel-check` returns `accel: 11 — Unable to open AEHD device: ERROR_ACCESS_DENIED`). This is the
-only route to 10-30 fps on this PC: the native Unicorn runtime is CPU-translation bound (a hold profile
-shows ~88% of wall time inside Unicorn's TCG engine and only ~10% in Python shims/bridge, so removing all
-Python overhead would gain at most ~1.1x).
+The installed AVD (`Medium_Phone_API_37.0`, x86_64 + `libndk_translation`) runs with hardware acceleration:
+`emulator -accel-check` returns `accel: 0 — AEHD (version 2.2) is installed and usable`, the `aehd` driver
+service is running, and a cold boot completes in **57.5 s** (`Boot completed in 57518 ms`). This is the only
+route to 10-30 fps on this PC: the native Unicorn runtime is CPU-translation bound (a hold profile shows
+~88% of wall time inside Unicorn's TCG engine and only ~10% in Python shims/bridge, so removing all Python
+overhead would gain at most ~1.1x).
 
-**Already prepared:** the Android Emulator Hypervisor Driver 2.2.0 package (`aehd-windows_v2.2.zip` from
-`dl.google.com/android/repository`) is downloaded and extracted to
-`%LOCALAPPDATA%\Android\Sdk\extras\google\Android_Emulator_Hypervisor_Driver\` (`aehd.Inf`, `aehd.Sys`,
-`aehd.cat`, `silent_install.bat`). Everything except the driver install itself is done.
+The driver was installed by running
+`%LOCALAPPDATA%\Android\Sdk\extras\google\Android_Emulator_Hypervisor_Driver\silent_install.bat` as
+Administrator (package staged from `aehd-windows_v2.2.zip`). If it ever has to be redone:
+`scripts\enable_emulator_accel.cmd` performs the check, downloads the zip if missing, installs AEHD in its
+elevated branch (no reboot) or falls back to DISM `HypervisorPlatform` (reboot), and `play_on_pc.cmd` runs
+it automatically when acceleration is missing. `scripts\enable_emulator_accel.cmd --check` only reports
+state.
 
-**One-click helper:** just run `play_on_pc.cmd` - if acceleration is missing it starts
-`scripts\enable_emulator_accel.cmd` automatically (accept the UAC prompt). The elevated helper installs AEHD
-from the SDK folder (no reboot; it downloads the zip first if the folder is empty) or, if AEHD does not
-enable acceleration, enables the Windows Hypervisor Platform feature with DISM (reboot required).
-`scripts\enable_emulator_accel.cmd --check` only reports the current state without elevating.
-After it succeeds, run `play_on_pc.cmd` again.
-
-Why this cannot be automated from an unelevated shell: the current Windows account is not a member of
-Administrators (`IsInRole(Administrator) = False`, medium integrity level), and both AEHD installation and
-`dism` require an Administrator token. There is no code path around that.
-
-For maximum frame rate the launcher starts the emulator with `-gpu host` (host GTX 1650 through the
-emulator's GPU path), `-memory 4096` (the asset packs need more than the AVD's 2 GB) and the AVD's own
-core count. Override with `-Gpu auto|software`, `-MemoryMB <n>` or `-Cores <n>`.
+For maximum frame rate the launcher starts the emulator with `-gpu host` (host GTX 1650; the emulator log
+reports `Found physical GPU 'NVIDIA GeForce GTX 1650' ... apiVersion 1.4.357`), `-memory 4096` (the asset
+packs need more than the AVD's 2 GB) and the AVD's own core count. Override with `-Gpu auto|software`,
+`-MemoryMB <n>` or `-Cores <n>`.
 
 **Software fallback (`-AccelOff`) does not boot.** Without a hypervisor the emulator only stays up with
 `-accel off -gpu swiftshader_indirect -memory 4096`: host/auto GPU and any explicit `-cores` crash qemu,
@@ -42,28 +35,38 @@ and the surviving process registers `emulator-5554 offline` with adb but never r
 ~0.7 s CPU in 160 s, no kernel output with `-show-kernel`, same with `-qemu -accel tcg`). `play_on_pc.ps1
 -AccelOff` wires this up for diagnostics, not as a playable mode.
 
-Manual alternatives:
-
-- **Windows Hypervisor Platform** — Administrator terminal, then reboot:
-  `dism /online /enable-feature /featurename:HypervisorPlatform /all /norestart`
-- **AEHD** — run
-  `%LOCALAPPDATA%\Android\Sdk\extras\google\Android_Emulator_Hypervisor_Driver\silent_install.bat` as
-  Administrator (no reboot needed; the package is already staged).
-- Or skip the SDK emulator entirely and use a third-party x86_64 emulator with ARM translation
-  (BlueStacks 5, GameLoop, LDPlayer 9) to install `Payback+3_3.0.4_APKPure.xapk` directly.
-
 ## 2. Run the pipeline
 
 Double-click `play_on_pc.cmd` (or `powershell -ExecutionPolicy Bypass -File scripts\play_on_pc.ps1`).
 
-It boots the AVD, checks `ro.dalvik.vm.native.bridge`, installs the base + 19 config splits with
-`adb install-multiple`, launches `net.apex_designs.pb3/.PaybackActivity` and saves a logcat snapshot to
-`analysis/logcat_session.log`. Emulator temp files and logs stay under `.tmp\` and `analysis\`.
+It boots the AVD, checks `ro.dalvik.vm.native.bridge` (`libndk_translation.so`, `abilist=x86_64,arm64-v8a`),
+installs the base + 19 config splits with `adb install-multiple` (`Success`), launches
+`net.apex_designs.pb3/.PaybackActivity` and saves a logcat snapshot to `analysis/logcat_session.log`.
+Emulator temp files and logs stay under `.tmp\` and `analysis\`.
 
 Options: `-Avd <name>`, `-Headless`, `-NoStart`, `-BootTimeoutSec 600`, `-ShowLog`, `-Gpu`, `-MemoryMB`,
 `-Cores`, `-AccelOff` (TCG diagnostic mode, does not boot).
 
-If the script exits with code 2, hardware acceleration is still missing: it prints the exact commands above.
+### The title's own license gate (PairIP)
+
+On a sideloaded install the launcher succeeds but the game exits ~2 s after start. Logcat shows:
+
+```
+I/LicenseClient: Local install check failed due to wrong initiating package.
+D/LicenseClient: Connecting to the main licensing service...
+W/Finsky: net.apex_designs.pb3: No account found.
+I/pex_designs.pb3: System.exit called, status: 0
+```
+
+`PaybackActivity` is wrapped by Google Play's **PairIP**: `com.pairip.licensecheck.LicenseActivity` accepts
+the install only when it was initiated by Play Store with a signed-in account that owns the title. The
+launcher now detects the dead process 3 s after launch and prints this diagnosis. To play on the emulator:
+sign in to Google Play in the emulator window with an account that owns the title and install it from Play.
+The native runtime (`play_native.cmd`) does not run the Java license activity and renders without this
+gate (see below).
+
+If the script exits with code 2, hardware acceleration is missing: it prints the exact commands above.
+If the game exits a few seconds after launch, see "The title's own license gate (PairIP)" above.
 
 ## Alternative: native user-mode runtime + Vulkan bridge (interactive prototype)
 
