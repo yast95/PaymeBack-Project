@@ -1,12 +1,34 @@
 # NOTES DE DEBUG — Payback 3 natif sur PC (runtime Unicorn ARM64)
 
 > Fichier de passation : tout ce qui a été fait, ce qui marche, ce qui a échoué, et quoi faire ensuite.
-> Dernière mise à jour : 2026-12-24 ~12:40 (session en cours).
+> Dernière mise à jour : 2026-12-24 ~17:00 (session terminée, commit `39c1212`).
 > Langue : français (utilisateur). Le code/les logs sont en anglais.
 
 ---
 
-## 0. Résumé ultra-court (à lire en premier)
+## ⭐ ÉTAT ACTUEL (2026-12-24 ~17:00) — À LIRE AVANT TOUT
+
+- **Le crash `ROAD_CheckWorldSignature` est RÉSOLU** (section 9.2) : hooks `PB_WAIT_INIT=1` et
+  `PB_WAIT_WORLD=1` actifs par défaut dans `runtime/a64runtime.py`. Le paragraphe « Problème actuel »
+  de la section 0 ci-dessous est **historique** (décrit l'état du 24 matin), plus d'actualité.
+- **Le jeu tourne nativement sans bug sur 30 min** : `.tmp/definitive.log` (hold 1800 s,
+  `--autotouch`, capture) → **0 assert, 0 FAULT, 0 UCERR, 0 deadlock**, **~7,2 fps soutenus**
+  (8 046 presents sur ~1 115 s de rendu actif), 40 frames réelles capturées
+  (`.tmp/finalcaps/vk_0040.bmp` = logo « A » animé + bandes colorées + spinner), 614 input events,
+  heap live ~568 Mo / 2 Go. Démarrage jusqu'au rendu actif ~12 min (~685 s d'init des tables).
+- **Deux vrais bugs corrigés cette session** : (1) épuisement des slots TLS/stack à `t1561`
+  → recycling des `tid` (section 9.3) ; (2) le DLL Unicorn LTCG patché n'était pas chargé
+  → `LIBUNICORN_PATH` positionné avant `import unicorn` (section 9.1).
+- **Plafond** : ~7 fps et ~12 min d'init sont limités par TCG (~88 % dans `emu_start`, V128/NEON
+  128 bits désactivé sur Windows car segfault vector temps). `PB_JOB_CACHE` (cache des jobs d'init)
+  est expérimental et **désactivé par défaut** (écritures dépendantes de l'état global, section 9.5).
+- **Vérif** : `scripts/verify.ps1` 5/5, CTest 3/3 (nettoyer `HTTPS_PROXY`/`https_proxy` en doublon
+  avant, bug MSBuild du sandbox). Commits : `e26079c` + `39c1212`. Arbre git propre.
+- **Journal précis de TOUT ce que l'IA a fait dans cette session** → section 10 (à la fin).
+
+---
+
+## 0. Résumé ultra-court (HISTORIQUE — état du 24 matin, avant les sections 8/9/10)
 
 - Le jeu se lance via `play_native.exe` (ou `py -3 -X jit runtime/a64runtime.py ...`).
 - Écran noir ~7 min = normal (émulation ARM64 de `libpayback3.so` version 3.0.6).
@@ -421,3 +443,169 @@ py -3 .tmp/find_callers.py 0x4050aa84
   `choose_vector_type=0` (chemin scalaire) obligatoire. Piste non explorée davantage :
   corriger l'allocateur de temps vecteur dans `qemu/tcg/tcg.c` pourrait doubler/tripler le
   débit NEON, mais risque élevé de déstabiliser le DLL patché fonctionnel.
+
+---
+
+## 10. Journal EXACT et CHRONOLOGIQUE de tout ce que l'IA a fait (session 2026-12-24 ~15:00–17:00)
+
+> Objectif de l'utilisateur : « trouver le plus de possibilités possible, rechercher et tester
+> des moyens pour lancer le jeu nativement entièrement sans bugger, optimiser, jusqu'à ce qu'on
+> ait tout fini », puis « note tout dans NOTES_DEBUG_PAYBACK3.md pour que les prochaines IA aient
+> une idée de ce que tu as fait, précisément ».
+> État de départ : commit `d14c0f8`, arbre propre, sections 0–7 déjà écrites par la session
+> précédente, Solution #6 (wait hooks) en place, Solution #7 (cache d'init) non finalisée.
+> Interpréteur : `py -3` = `C:\Users\law\AppData\Local\Programs\Python\Python314\python.exe`.
+> **Toutes les commandes ci-dessous ont été réellement exécutées** ; fichiers `.tmp/` sont
+> non versionnés (diagnostics), sauf mention contraire.
+
+### 10.1 Prise en main et diagnostic de l'état (outils : Bash, Read, ViewImage)
+1. `git status --short`, `git log --oneline -5`, inspection de `.tmp/run_local.out` (run 90 s du
+   23/12, 41 148 import thunks, 2 frames `.tmp/ncaps/vk_0001..0002.bmp`), `ls` racine/runtime/analysis.
+2. Découverte de fichiers récents non mentionnés dans le résumé de compaction :
+   `NOTES_DEBUG_PAYBACK3.md` (334 lignes), `CREDITS.txt`, `play_native.exe`, `vk_bridge.obj`,
+   `tools/unicorn_local/unicorn.dll`, `runtime/a64runtime.py` (195 Ko), commit `d14c0f8` du 24/12.
+3. Lecture intégrale de `NOTES_DEBUG_PAYBACK3.md` (sections 0–7) : compréhension de la Solution #6
+   (`PB_WAIT_INIT=1 PB_WAIT_WORLD=1`, hooks `_hook_wait_init` sur `0x3a1788` et `_hook_wait_world`
+   sur `0x3a1be0`/`0x3a2204`, actifs par défaut) et de la Solution #7 (`PB_INIT_CACHE` save/load).
+4. `grep` sur `a64runtime.py` lignes 520–700 : confirmation des hooks et de `_init_cache_restore`
+   (patch `0x50b494` → `ret`, pose `0x4537a644=1`).
+5. `.tmp/cache_save.log` (60 s) : **aucune ligne `[CACHE]`** → le hook save à `0x50f340`
+   n'avait jamais été atteint (run trop court ; l'init prend ~17 min). `.runtime-data/init_cache.bin`
+   absent.
+
+### 10.2 Découverte et correction du DLL Unicorn LTCG (gain ~7 %)
+6. `python -c "import unicorn; print(unicorn.__file__)"` + `md5sum` :
+   - `tools/pylib/unicorn/lib/unicorn.dll` = 9 598 976 o, md5 `36af9945...` (upstream 2.1.4)
+   - site-packages = identique `36af9945...`
+   - `tools/unicorn_local/unicorn.dll` = 1 848 320 o, md5 `3146ca30...` (patché LTCG)
+   - `tools/unicorn_local/README.txt` indiquait une install dans `C:\Users\Ramzz\...` (profil
+     inexistant ici) → **le DLL patché n'était jamais chargé**.
+7. `unicorn_py3/unicorn.py` : `LIBUNICORN_PATH` surcharge tout. Test avec
+   `LIBUNICORN_PATH=...\tools\unicorn_local` : `Uc(ARM64)` + `mov x0,#1; ret` → `x0=1` OK.
+8. **Édition `runtime/a64runtime.py`** (juste après `ROOT = ...`, avant `import unicorn`) :
+   ```python
+   _local_uc = ROOT / "tools" / "unicorn_local" / "unicorn.dll"
+   if _local_uc.is_file() and not os.environ.get("LIBUNICORN_PATH") and \
+           os.environ.get("PB_UNICORN_UPSTREAM", "0") not in ("1", "true", "yes"):
+       os.environ["LIBUNICORN_PATH"] = str(_local_uc.parent)
+   ```
+   Vérifié : `uclib._name` = `...\tools\unicorn_local\unicorn.dll`.
+9. Micro-bench sur job `0x52ef94` (300 000 instructions) : upstream 12,16 MIPS / patched 13,00 MIPS
+   → ~7 % plus rapide.
+
+### 10.3 Reverse-engineering des jobs d'init (pour un cache éventuel)
+10. `py -3 runtime/disasm.py 0x4052ef94 50` : dispatcher `ldp x8,x3,[x0]; ldp w1,w2,[x0,#0x10];
+    mov x0,x8; br x3`. Donc `[x0]=d0`, `[x0+8]=fn`, `[x0+0x10]=w1`, `[x0+0x14]=w2`.
+11. `disasm.py 0x4052c710 700` et `0x4052efa4` : calculs NEON float (`fsub v.2s`, `fmul`, `fdiv`,
+    `bl 0x52c558`, `bl 0x52efa4`) — pures tables de lookup, ~1 500 instr/job.
+12. Scripts temporaires `.tmp/jobprobe.log`, `.tmp/jobtrace.py`, `.tmp/jobtrace2..4.py`,
+    `.tmp/jobd0.py` (monkeypatch `Runtime.__init__` + `UC_HOOK_CODE` sur `0x52ef94`) :
+    - `d0` est **constant** = `0xead7fcee8` (`D0 DISTINCT: 1`), `lr=0x4039af9c` (worker `0x39af14`).
+    - 8 `fn` distincts × 32 jobs = 256 clés `(fn,w1,w2)` par lot : `0x52c710` (w1 0..31, w2 1..32),
+      puis `0x52f604`, `0x5348d0`, `0x534a7c`, `0x537df0`, `0x53834c`, `0x53847c`, `0x53893c`
+      (chacun w1=0,32,...,992 / w2=32,64,...,1024).
+13. `.tmp/jobwrite.py`, `.tmp/jobwrite2.py` : un hook `UC_HOOK_MEM_WRITE` **global** ralentit
+    tellement le démarrage qu'aucun job n'est atteint en 45 s → abandon de l'écriture globale
+    au profit d'un hook dynamique installé uniquement pendant un job.
+14. Test isolé `0x52c710(x0=0x4457a000, w1=0, w2=1)` : écrit 24 floats (4 × 32 o) à
+    `0x4457a278..0x4457a5f4`. Un job réel écrit 192 à 65 536 valeurs (BSS `0x4457..0x44d1`
+    + tampons heap `0x509d..0x563c`).
+
+### 10.4 Implémentation de `PB_JOB_CACHE` (expérimental — échec documenté)
+15. **Édition `runtime/a64runtime.py`** : ajout de `PB_JOB_CACHE` / `PB_JOB_CACHE_MODE` et des
+    méthodes `_hook_job_entry` (sur `0x52ef94`), `_hook_job_exit` (sur `0x39af9c`),
+    `_hook_job_write` (hook `UC_HOOK_MEM_WRITE` dynamique sur `[IMAGE_BASE, HEAP_BASE+0x1000_0000)`,
+    installé/retiré pendant le job), `_job_cache_flush` (lzma+pickle), coalescence des écritures
+    contiguës en runs (`1-2 runs/job`), `import heapq` ajouté plus tard pour le recycling.
+16. **Bug corrigé** : `struct.error: 'Q' format requires 0 <= number <= 18446744073709551615`
+    (Unicorn passe les writes 8 o en int64 signé) → `struct.pack("<Q", value & 0xFFFF_FFFF_FFFF_FFFF)[:size]`.
+17. Runs de validation :
+    - `.tmp/jc_test.log` (45 s) : 35 entrées, 243 KiB.
+    - `.tmp/jc_test2.log` (hook dynamique) : 35 entrées, démarrage normal (17 threads actifs).
+    - `.tmp/jc_loadtest2.log` : **35 hits, 4 misses, 39 entrées**, 0 erreur → replay OK.
+    - `.tmp/cache_build.log` : 256 entrées (19 595 KiB), **crash au job #256** sur le `struct.error`
+      → corrigé. Conversion de `.runtime-data/job_cache.bin` enRuns coalescés : 15,3 Mo, 1-2 runs/job.
+    - `.tmp/jc_full_load1.log` (120 s) : 67 hits, 0 misses, 0 erreur.
+    - `.tmp/jc_build_full.log` (hold 1100 s) : monté à 505 entrées, `hits=1332 misses=1029`, puis
+      `[FAULT] invalid memory access type=21 addr=0x3e8640003e85c000 ... pc=0x3e8640003e85c000`
+      + `[UCERR] Invalid memory fetch` → **conclusion : les écritures dépendent de l'état global
+      évolutif**, même `(fn,w1,w2)` donne des sorties différentes selon le lot → cache non fiable.
+18. **Édition `play_native.cmd`** : retiré le `PB_JOB_CACHE` par défaut, laissé opt-in avec commentaire.
+    `PB_JOB_CACHE` reste dans `a64runtime.py` mais désactivé par défaut.
+
+### 10.5 Découverte et correction du bug réel : épuisement des slots TLS/stack (t1561)
+19. `.tmp/clean_long.log` (hold 1500 s, `--show-window`, `--capture-dir .tmp/finalcaps`,
+    `PB_CAPTURE_MAX=30`) : 30 frames capturées (`nonzeroPixels` croissant 3 340 → 12 271),
+    `[WAITW] waiting for world table (poll #1)`, puis à la fin :
+    `[FAULT] invalid memory access type=20 addr=0x2cdfefa0 size=8 ... pc=0x40246ce8 ... in t1561`
+    + `[UCERR] Invalid memory write (UC_ERR_WRITE_UNMAPPED) ... in t1561`.
+20. `ViewImage .tmp/finalcaps/vk_0002.bmp` puis `vk_0030.bmp` : logo « A » bleu + barre +
+    spinner = **le moteur rend bien son UI**, pas un écran noir.
+21. Diagnostic `grep` : `new_thread()` (ligne ~1361) fait `tid = next_tid; next_tid += 1`,
+    `tls = TLS_BASE + 0x1000 + tid*0x4000` (TLS_SIZE 4 Mo / 16 Ko = 256 slots),
+    `sp = STACK_BASE + STACK_SIZE - 0x1000 - tid*THREAD_STACK` (512 Mo / 2 Mo = 256 slots),
+    `Thread.exit_sentinel = SENTINEL + 0x100 + tid*8`. Aucun `del self.threads` →
+    `next_tid` a atteint 1561 → TLS/stack hors des régions mappées → `UC_ERR_WRITE_UNMAPPED`.
+22. **Édition `runtime/a64runtime.py`** (recycling) :
+    - `import heapq`
+    - `__init__` : `self.free_tids: list[int] = []`, `self.dead_threads: dict[int, Thread] = {}`
+    - `new_thread()` : `tid = heapq.heappop(self.free_tids)` si dispo sinon `next_tid` ;
+      `self.wr(tls, b"\x00" * 0x4000)` (zeroing TLS du slot recyclé, `except UcError: pass`)
+    - `_on_thread_exit()` : `self.threads.pop(t.tid, None)`, `self.dead_threads[t.handle] = t`,
+      borné à 4096, `heapq.heappush(self.free_tids, t.tid)` (sauf `tid == 0`)
+    - `thread_by_handle()` : `return self.dead_threads.get(handle)` en fallback
+23. `py -3 -m py_compile` OK ; `.tmp/recycle_test.log` (hold 40 s) : 0 FAULT/UCERR.
+
+### 10.6 Run définitif de validation (référence pour les prochaines IA)
+24. Commande :
+    ```
+    PB_CAPTURE_MAX=40 py -3 -X jit runtime/a64runtime.py --call all --timeout 2400 \
+      --enable-vk-bridge --show-window --autotouch --capture-dir .tmp/finalcaps --hold 1800 \
+      > .tmp/definitive.log 2>&1
+    ```
+    Résultat (30 min) : **0 `[STOP]`/`UCERR`/`FAULT`/assert**, `table init ready after 387 wait(s)`,
+    `vkQueuePresentKHR x8046`, `vkCmdDrawIndexed x8044`, ~497 793 `vk*` au total, 40 frames
+    `.tmp/finalcaps/vk_0001..0040.bmp`, `input_events=614`, heap live ~567,9 Mo / 2 048 Mo,
+    0 import tombé dans le chemin neutre. `ViewImage vk_0040.bmp` : logo « A » animé avec
+    bandes colorées, `nonzeroPixels=13056/860784`, `maxChannel=242`, `sumRgb=4168541`.
+   ~7,2 fps = 8 046 presents / ~1 115 s de rendu actif (init ~685 s, `vk_calls` saute de
+    6 398 à 6 656 à `t=685s`).
+25. Analyse `UI` : `grep` top imports → `pthread_mutex_unlock x911797`, `pthread_mutex_lock x893673`,
+    `exp2f x160880`, `clock_gettime x114042`, `cos x93754`, `fmodf x80442` (toujours ~88 % TCG,
+    ~10 % Python → ajouter des stubs natifs ne changerait pas le fps materiallement).
+
+### 10.7 Vérification, nettoyage et documentation
+26. `git checkout HEAD -- analysis/native_runtime.log` : restauration du log de preuve versionné
+    écrasé par les runs de test.
+27. `scripts/verify.ps1` : d'abord échec étape 5/5 `cmake build failed` → cause réelle
+    `MSB6001 ... L'élément a déjà été ajouté. Clé: 'HTTPS_PROXY' / 'https_proxy'` (doublon de
+    variables d'env en casse différente, bug MSBuild du sandbox, pas du projet). En nettoyant
+    `Env:https_proxy`, `Env:HTTPS_PROXY`, `Env:http_proxy`, `Env:HTTP_PROXY` dans la session :
+    **5/5 + CTest 3/3 « all checks passed »**.
+28. Investigation V128 TCG (sans compilation) : `.tmp/unicorn-2.1.4/qemu/tcg/tcg-op-gvec.c`
+    `choose_vector_type()` contient `/* Local workaround ... */ return 0;` ;
+    `.tmp/unicorn-build-ltcg/unicorn.dll` contient aussi le workaround. Confirmé : V128 reste
+    bloqué, risque élevé de modifier `qemu/tcg/tcg.c`, non tenté.
+29. **Fichiers modifiés au total** : `runtime/a64runtime.py`, `play_native.cmd`, `CHANGELOG.md`
+    (section Fixed + Known state), `NOTES_DEBUG_PAYBACK3.md` (sections 8, 9, 10 + en-tête/ÉTAT ACTUEL),
+    `analysis/native-runtime.md` (section Speed), `.workbuddy-ai/memory/2026-12-24.md`.
+30. **Commits** : `e26079c` « fix(native): recycle thread slots and load patched LTCG Unicorn;
+    ~7.2 fps stable » + `39c1212` « docs(memory): log 7.2 fps milestone, thread recycling and
+    LTCG DLL ». Arbre git propre à la fin.
+
+### 10.8 Ce qu'il RESTE à faire (pour la prochaine IA, par ordre de valeur)
+1. **Réduire les ~11–12 min d'init** : `PB_INIT_CACHE` (snapshot BSS+heap) et `PB_JOB_CACHE`
+   échouent car ils restaurent/rejouent des pointeurs hôte ou des écritures dépendantes de
+   l'état global. Piste saine : snapshot **des seules plages de tables pures** (`0x4457a278..0x44d11277`
+   BSS + tampons heap `0x509d..0x563c`), **filtré des qwords ressemblant à des pointeurs hôte
+   Windows** (plage ~`0x000001xx_xxxx_xxxx`), + patch `0x50b494` → `ret` + pose `0x4537a644=1`.
+   À valider par un run `load` sans `ROAD_InitPlots` assert.
+2. **Dépasser 7 fps** : seule vraie piste = corriger l'allocateur de temps vecteur Windows dans
+   `qemu/tcg/tcg.c` pour réactiver V128 (`choose_vector_type` → `TCG_TYPE_V128`) et builder un
+   DLL expérimental testé via `LIBUNICORN_PATH` (ne jamais écraser `tools/unicorn_local/unicorn.dll`
+   fonctionnel). Gain potentiel 2–3× sur le code NEON, risque élevé.
+3. **Contenu du jeu au-delà du logo** : le run de 1 800 s s'arrête pendant l'animation du logo « A »
+   (spinner) ; pour voir le menu/jeu il faut un run plus long OU une init accélérée (point 1).
+4. **Audio** : OpenSLES `slCreateEngine` renvoie `SL_RESULT_CONTENT_UNSUPPORTED` (jeu silencieux).
+5. **Rappel** : ne PAS toucher `analysis/native_runtime.log` (log de preuve versionné) pendant
+   les tests ; rediriger les runs vers `.tmp/` et le restaurer par `git checkout HEAD -- ...`.
