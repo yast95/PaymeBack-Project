@@ -492,7 +492,13 @@ class Runtime:
         # thousands of short-lived helper threads during startup and gameplay,
         # which otherwise exhaust the 256-slot TLS and stack regions.
         self.free_tids: list[int] = []
-        self.dead_threads: dict[int, Thread] = {}
+        # Unique, never-reused pthread_t handles. tid/TLS slots are recycled, so
+        # deriving the handle from the tid made a stale pthread_t (saved by the
+        # game before its owner thread exited) resolve to an unrelated NEW thread
+        # sharing the recycled tid -> pthread_join hung forever (e.g. a thread
+        # joining itself). Handles are mapped explicitly instead.
+        self.next_handle = 0x100000
+        self.handles: dict[int, Thread] = {}
         self.last_tid = None
         self.yielded = False
         self.mutex_owner: dict[int, int] = {}
@@ -553,7 +559,7 @@ class Runtime:
         # Optional: make the main loading function (0x3a1788) wait until the engine's
         # one-time table init thread has set its ready flag (0x4537a644).
         # Startup synchronization (enabled by default): the engine's one-time
-        # lookup-table init (t20, ~17 min in emulation) and world generation
+        # lookup-table init (entry 0x50b494, ~17 min in emulation) and world generation
         # (t27) must finish before the main thread (t1) runs the loading-loop
         # signature check, otherwise ROAD_CheckWorldSignature asserts on an
         # empty record table. Set PB_WAIT_INIT=0 / PB_WAIT_WORLD=0 to disable.
@@ -566,6 +572,12 @@ class Runtime:
             for wa in (self.base + 0x3a1be0, self.base + 0x3a2204):
                 uc.hook_add(UC_HOOK_CODE, self._hook_wait_world, begin=wa, end=wa)
         probes = os.environ.get("PB_PROBES", "").strip()
+        # PB_WORLD_WATCH=1: trace every guest write to the world-thread handoff
+        # byte 0x449205a (and adjacent sync words) with guest backtrace.
+        self._world_watch = os.environ.get("PB_WORLD_WATCH", "").strip() == "1"
+        if self._world_watch:
+            uc.hook_add(UC_HOOK_MEM_WRITE, self._hook_world_sync_write,
+                        begin=self.base + 0x4492058, end=self.base + 0x449205b)
         if probes:
             for tok in probes.split(","):
                 tok = tok.strip()
@@ -577,7 +589,7 @@ class Runtime:
                 self._probe_counts[pa] = 0
                 uc.hook_add(UC_HOOK_CODE, self._hook_probe, user_data=pa, begin=pa, end=pa)
         # Optional init-table cache: save/restore the deterministic one-time
-        # lookup tables computed by t20 so subsequent launches skip ~17 min.
+        # lookup tables computed by the 0x50b494 thread so later launches could skip ~17 min.
         self._cache_path = os.environ.get("PB_INIT_CACHE", "").strip()
         self._cache_mode = os.environ.get("PB_INIT_CACHE_MODE", "").strip()
         self._cache_done = False
@@ -586,17 +598,17 @@ class Runtime:
         if self._cache_path:
             cp = Path(self._cache_path)
             if self._cache_mode == "load" and cp.exists():
-                # Defer the restore until the engine's init thread t20 actually
+                # Defer the restore until the engine's init thread (entry 0x50b494)
                 # starts (entry 0x50b494). Restoring at process start makes the
                 # engine believe it is already initialised (JNI_OnLoad skips
                 # RegisterNatives, the lifecycle goes silent), because the
-                # snapshot is a late-run state. Applying it at t20 entry keeps
-                # the fresh startup state and only injects t20's outputs.
+                # snapshot is a late-run state. Applying it at that entry keeps
+                # the fresh startup state and only injects its outputs.
                 self._cache_apply_hook = uc.hook_add(
                     UC_HOOK_CODE, self._hook_cache_apply,
                     begin=self.base + 0x50b494, end=self.base + 0x50b494)
             elif self._cache_mode == "save":
-                # Snapshot after t20's broadcast + unlock (0x50f350), not at the
+                # Snapshot after the init thread's broadcast + unlock (0x50f350), not at the
                 # flag write (0x50f340): at this point the init mutex is released
                 # and the condvar has been broadcast.
                 mark = self.base + 0x50f350
@@ -757,7 +769,7 @@ class Runtime:
         }
 
     def _hook_cache_apply(self, uc, address, size, user_data):
-        """Apply the deferred init snapshot when t20 starts, then skip t20."""
+        """Apply the deferred init snapshot at entry 0x50b494, then skip that thread body."""
         if self._cache_applied:
             return
         self._cache_applied = True
@@ -768,7 +780,7 @@ class Runtime:
                 pass
             self._cache_apply_hook = None
         self._init_cache_restore(Path(self._cache_path))
-        # Return from t20 immediately: jump to LR (its exit sentinel) without
+        # Return from the init thread immediately: jump to LR (its exit sentinel) without
         # executing the already-translated original entry block.
         try:
             lr = uc.reg_read(UC_ARM64_REG_LR)
@@ -865,29 +877,42 @@ class Runtime:
             magic, slen, nruns = struct.unpack("<4sII", need(12))
             assert magic == b"PBS3", f"bad snapshot magic {magic!r}"
             state = pickle.loads(need(slen))
-            self.heap_ptr = state["heap_ptr"]
-            self.alloc_sizes = state["alloc_sizes"]
-            self._blk_addrs = state["blk_addrs"]
-            self._blk_sizes = state["blk_sizes"]
-            self._free_set = state["free_set"]
-            self._free_sorted = state["free_sorted"]
-            self.heap_live = state["heap_live"]
-            self.heap_max_live = state["heap_max_live"]
-            self.heap_alloc_count = state["heap_alloc_count"]
-            self.heap_free_count = state["heap_free_count"]
+            # Never replace the live allocator metadata with the snapshot's:
+            # the current run has already allocated live blocks on its own free
+            # lists, so importing snapshot free blocks / block sizes causes
+            # overlapping allocations (use-after-free style corruption).
+            if os.environ.get("PB_SNAP_ALLOC_STATE", "").strip() == "1":
+                self.heap_ptr = state["heap_ptr"]
+                self.alloc_sizes = state["alloc_sizes"]
+                self._blk_addrs = state["blk_addrs"]
+                self._blk_sizes = state["blk_sizes"]
+                self._free_set = state["free_set"]
+                self._free_sorted = state["free_sorted"]
+                self.heap_live = state["heap_live"]
+                self.heap_max_live = state["heap_max_live"]
+                self.heap_alloc_count = state["heap_alloc_count"]
+                self.heap_free_count = state["heap_free_count"]
             total = 0
+            skipped_heap = 0
             for _ in range(nruns):
                 start, length = struct.unpack("<QQ", need(16))
                 data = need(length)
-                self.wr(start, data)
-                total += length
+                # Only restore static image/BSS tables. Heap pages from the
+                # snapshot run belong to different heap blocks in this run and
+                # are referenced by pointers not captured in these pages.
+                if start < HEAP_BASE:
+                    self.wr(start, data)
+                    total += length
+                else:
+                    skipped_heap += length
             fh.close()
-            # Skip t20's init thread entry (return immediately) and mark init done.
+            # Skip the 0x50b494 init thread body (return immediately) and mark flag set.
             self.wr32(self.base + 0x50b494, 0xD65F03C0)  # ret
             self.wr32(self.base + 0x537a644, 1)
             self.log.log("CACHE", f"restored init table snapshot from {cp} "
-                                  f"({time.time()-t0:.1f}s, {total/1048576:.1f} MB in {nruns} runs); "
-                                  f"t20 skipped, flag set")
+                                  f"({time.time()-t0:.1f}s, {total/1048576:.1f} MB BSS written, "
+                                  f"{skipped_heap/1048576:.1f} MB heap runs skipped, {nruns} runs); "
+                                  f"allocator preserved, init body skipped, flag set")
         except Exception as exc:  # noqa: BLE001
             self.log.log("CACHE", f"restore failed: {exc!r}")
 
@@ -929,8 +954,13 @@ class Runtime:
         if self._wait_world_hits == 1 or self._wait_world_hits % 20 == 0:
             self.log.log("WAITW", f"waiting for world table (poll #{self._wait_world_hits}, "
                                   f"count={cnt}, ptr=0x{ptr:x})")
-        if self._wait_world_hits > 600:
-            self.log.log("WAITW", "giving up after 600 polls (world table never filled)")
+        # Never release t1 into ROAD_CheckWorldSignature on an incomplete table:
+        # that is a guaranteed __assert2 (Road.cpp:2533). Default limit is 0
+        # (wait indefinitely until the caller's own timeout); PB_WAIT_WORLD_POLLS
+        # sets an explicit poll cap for diagnostics.
+        max_polls = int(os.environ.get("PB_WAIT_WORLD_POLLS", "0") or "0")
+        if max_polls > 0 and self._wait_world_hits > max_polls:
+            self.log.log("WAITW", f"giving up after {max_polls} polls (world table never filled)")
             return
         t = self.cur
         self.save_context(t, pc=address)
@@ -951,6 +981,41 @@ class Runtime:
             self.log.log("PROBE", f"0x{pa - self.base:x} hit#{c} thread={t.name} "
                                   f"x0=0x{self.x(0):x} x1=0x{self.x(1):x} x2=0x{self.x(2):x} "
                                   f"lr=0x{lr:x} ({self.describe(lr)})")
+
+    def _hook_world_sync_write(self, uc, access, addr, size, value, user_data):
+        rel = addr - self.base
+        v = value & ((1 << (size * 8)) - 1)
+        self.log.log("WWATCH",
+                     f"write[{size}] off=0x{rel:x} (byte05a={addr <= self.base + 0x449205a < addr + size}) "
+                     f"val=0x{v:x} thread={self.cur.name if self.cur else '?'} "
+                     f"pc=0x{uc.reg_read(UC_ARM64_REG_PC):x} bt={self._backtrace(10)}", 200)
+
+    def _waitgraph_dump(self, log):
+        """Log exact join/mutex dependency edges for all blocked threads."""
+        by_tid = {t.tid: t for t in self.threads.values()}
+        edges = []
+        for t in sorted(self.threads.values(), key=lambda x: x.tid):
+            if t.state != "blocked":
+                continue
+            wk = t.wait_kind or ""
+            info = f"{t.name}({wk}@0x{t.pc:x})"
+            if wk == "join":
+                tgt = next((x for x in self.handles.values()
+                            if x.tid == t.wait_obj and x.state != "done"), None)
+                info += f" -> join_tid={t.wait_obj}" + (
+                    f"({tgt.name} start=0x{tgt.start - self.base:x})" if tgt and getattr(tgt, "start", None)
+                    else "")
+            elif wk == "mutex":
+                oh = self.mutex_owner.get(t.wait_obj)
+                ot = self.handles.get(oh) if oh else None
+                info += f" -> mutex=0x{t.wait_obj:x} owner=" + (
+                    f"{ot.name}(start=0x{ot.start - self.base:x})" if ot and getattr(ot, "start", None)
+                    else (f"handle=0x{oh:x}" if oh else "none"))
+            elif wk == "cond":
+                mo = self.mutex_owner.get(t.wait_mutex) if t.wait_mutex else None
+                info += f" cv=0x{t.wait_obj:x}" + (f" reacq_mutex_owner=0x{mo:x}" if mo else "")
+            edges.append(info)
+        log.log("WAITGRAPH", f"{len(edges)} blocked: " + " | ".join(edges[:50]))
 
     def _backtrace(self, max_frames: int = 24) -> str:
         """Walk the guest x29 frame-pointer chain for diagnostics."""
@@ -1389,16 +1454,17 @@ class Runtime:
 
     def dump_registers(self) -> None:
         uc = self.uc
-        regs = []
-        for i in range(8):
-            regs.append(f"x{i}=0x{uc.reg_read(UC_X[i]):x}")
-        self.log.log("REGS", " ".join(regs))
-        self.log.log("REGS", f"sp=0x{uc.reg_read(UC_ARM64_REG_SP):x} fp=0x{uc.reg_read(UC_ARM64_REG_FP):x} "
+        for row in (range(0, 8), range(8, 16), range(16, 24), range(24, 29)):
+            regs = [f"x{i}=0x{uc.reg_read(UC_X[i]):x}" for i in row]
+            self.log.log("REGS", " ".join(regs))
+        self.log.log("REGS", f"x29=0x{uc.reg_read(UC_ARM64_REG_X29):x} sp=0x{uc.reg_read(UC_ARM64_REG_SP):x} "
+                             f"fp=0x{uc.reg_read(UC_ARM64_REG_FP):x} "
                              f"lr=0x{uc.reg_read(UC_ARM64_REG_LR):x} pc=0x{uc.reg_read(UC_ARM64_REG_PC):x}")
 
     # --------------------------------------------------------------- setup
     def setup_regs(self) -> None:
         main = Thread(tid=0, handle=0x2000, tls=TLS_BASE + 0x1000)
+        self.handles[main.handle] = main
         main.sp = STACK_BASE + STACK_SIZE - 0x1000
         main.regs[30] = SENTINEL
         main.exit_sentinel = SENTINEL
@@ -1434,10 +1500,13 @@ class Runtime:
         self.cur = t
 
     def thread_by_handle(self, handle: int) -> Thread | None:
+        t = self.handles.get(handle)
+        if t is not None:
+            return t
         for t in self.threads.values():
             if t.handle == handle:
                 return t
-        return self.dead_threads.get(handle)
+        return None
 
     def block_current(self, kind: str, obj: int, ret: int = 0, mutex_reacquire: int | None = None) -> None:
         """Block the running thread as if the stub returned `ret`; stop emulation to reschedule."""
@@ -1507,7 +1576,10 @@ class Runtime:
             tid = self.next_tid
             self.next_tid += 1
         tls = TLS_BASE + 0x1000 + tid * 0x4000
-        t = Thread(tid=tid, handle=0x2000 + tid, tls=tls)
+        handle = self.next_handle
+        self.next_handle += 0x10
+        t = Thread(tid=tid, handle=handle, tls=tls)
+        self.handles[handle] = t
         t.pc = pc
         t.regs[0] = arg & MASK64
         t.regs[30] = t.exit_sentinel
@@ -1544,9 +1616,13 @@ class Runtime:
         # dead_threads so a later pthread_join still sees it.
         if t.tid != 0:
             self.threads.pop(t.tid, None)
-            self.dead_threads[t.handle] = t
-            while len(self.dead_threads) > 4096:
-                self.dead_threads.pop(next(iter(self.dead_threads)))
+            self.handles[t.handle] = t
+            # Bound the finished-thread table (oldest handles first).
+            if len(self.handles) > 8192:
+                finished = [h for h, th in self.handles.items()
+                            if th.state == "done" and th.tid != 0]
+                for h in finished[:len(self.handles) - 8192]:
+                    self.handles.pop(h, None)
             heapq.heappush(self.free_tids, t.tid)
 
     def _pick_thread(self) -> Thread | None:
@@ -3156,6 +3232,11 @@ class Runtime:
             return
         if n == "pthread_join":
             target = self.thread_by_handle(x(0))
+            if target is self.cur:
+                # POSIX EDEADLK: never block a thread joining itself.
+                self.log.log("PTHREAD", f"pthread_join(self) by {self.cur.name} -> EDEADLK", 10)
+                self.set_x0(35)
+                return
             if target is None or target.state == "done":
                 if target is not None and x(1):
                     try:
@@ -3164,7 +3245,9 @@ class Runtime:
                         pass
                 self.set_x0(0)
                 return
-            target.join_retval_ptr = x(1)
+            # Store the retval out-pointer on the *joiner* (self.cur): _on_thread_exit
+            # reads j.join_retval_ptr on each waiter to deliver target.retval.
+            self.cur.join_retval_ptr = x(1)
             self.join_waiters.setdefault(target.tid, []).append(self.cur)
             self.log.log("PTHREAD", f"pthread_join({target.name}) by {self.cur.name} -> block", 20)
             self.block_current("join", target.tid)
@@ -3418,6 +3501,22 @@ class Runtime:
             # report no hint manager / session so the engine keeps its own pacing.
             self.set_x0(0)
             return
+        if n in ("lroundf", "lround", "llroundf", "llround",
+                 "lrintf", "lrint", "llrintf", "llrint"):
+            # Integer-returning rounding (result in x0, NOT s0/d0).
+            # lround: half away from zero; lrint: current rounding mode (FE_TONEAREST).
+            a0 = self.f(0) if n.endswith("f") else self.d(0)
+            try:
+                if not math.isfinite(a0):
+                    val = 0
+                elif n.startswith("lround"):
+                    val = math.floor(a0 + 0.5) if a0 >= 0.0 else math.ceil(a0 - 0.5)
+                else:
+                    val = round(a0)
+            except Exception:  # noqa: BLE001
+                val = 0
+            self.set_x0(val)
+            return
         if n in ("sinf", "cosf", "tanf", "asinf", "acosf", "atanf", "sinhf", "coshf", "tanhf", "asinhf",
                  "acoshf", "atanhf", "expf", "exp2f", "expm1f", "logf", "log2f", "log10f", "log1pf",
                  "sqrtf", "cbrtf", "fabsf", "floorf", "ceilf", "roundf", "truncf", "fmodf", "rintf",
@@ -3471,7 +3570,7 @@ class Runtime:
                 elif n == "ceilf":
                     val = math.ceil(a0)
                 elif n == "roundf":
-                    val = float(round(a0))
+                    val = float(math.floor(a0 + 0.5) if a0 >= 0.0 else math.ceil(a0 - 0.5))
                 elif n == "truncf":
                     val = math.trunc(a0)
                 elif n == "rintf" or n == "nearbyintf":
@@ -4777,6 +4876,10 @@ def main() -> int:
     ap.add_argument("--log", default=None, metavar="FILE",
                     help="write the runtime log to FILE instead of analysis/native_runtime.log "
                          "(use for experiments so the versioned evidence log is untouched)")
+    ap.add_argument("--java-callbacks", default=None, metavar="N1,N2",
+                    help="after the lifecycle, call these PaybackActivity native callbacks "
+                         "from the emulated Java side (e.g. GAME_OnlinePermissionNotRequired). "
+                         "Also settable with PB_JAVA_CALLBACKS; off by default.")
     args = ap.parse_args()
     if args.capture_dir:
         cap_dir = Path(args.capture_dir)
@@ -4863,6 +4966,18 @@ def main() -> int:
                     if rt.stopped:
                         log.log("LIFECYCLE", f"stopped during {m}")
                         break
+                # Optional opt-in Java->native callbacks on PaybackActivity that Android
+                # normally delivers (online permission result, cloud save complete, ...).
+                # Default off so experiments can isolate their effect.
+                cb_list = [c.strip() for c in
+                           (args.java_callbacks or os.environ.get("PB_JAVA_CALLBACKS", "")).split(",")
+                           if c.strip()]
+                for cb in cb_list:
+                    if rt.stopped:
+                        break
+                    log.log("LIFECYCLE", f"Java -> PaybackActivity.{cb}() (opt-in)")
+                    rt.java_call("net/apex_designs/pb3/PaybackActivity", cb,
+                                 timeout_s=args.timeout, obj=0x1002)
                 if args.hold is not None and not rt.stopped:
                     hold_s = args.hold
                     label = f"{hold_s:.0f}s" if hold_s > 0 else "until window close / Ctrl+C"
@@ -4967,6 +5082,43 @@ def main() -> int:
                             log.log("HOLD", f"t={now - start:.0f}s runnable_threads={runnable} "
                                             f"vk_calls={vk_calls} heap_live_mb={rt.heap_live / 1048576:.1f} "
                                             f"input_events={rt.input_event_count}")
+                            if os.environ.get("PB_LOAD_PROBE", "0") not in ("", "0"):
+                                # Engine loading-progress state read straight from guest memory
+                                # (offsets found by disassembling GAME_GetPercentComplete and the
+                                # online-permission / cloud-save callbacks).
+                                try:
+                                    nitems = rt.rd32(rt.base + 0x455df98)
+                                    st_ptr = rt.rd64(rt.base + 0x455e018)
+                                    arr_ptr = rt.rd64(rt.base + 0x427cb68)
+                                    arr_n = rt.rd32(rt.base + 0x427cb70)
+                                    active = 0
+                                    done_units = 0
+                                    hist: dict[int, int] = {}
+                                    if 0 < nitems < 1000000 and st_ptr and arr_ptr:
+                                        lim = min(nitems, arr_n)
+                                        raw = rt.rd(st_ptr, lim)
+                                        st = rt.rd(arr_ptr, lim)
+                                        for b, s in zip(raw, st):
+                                            if b == 0xFF:
+                                                continue
+                                            active += 1
+                                            done_units += s & 3
+                                            hist[s & 3] = hist.get(s & 3, 0) + 1
+                                    pct = (done_units * 100 // (3 * active)) if active else -1
+
+                                    def _b(off: int) -> int:
+                                        return rt.uc.mem_read(rt.base + off, 1)[0]
+                                    wcnt = rt.rd32(rt.base + 0x45607c8)
+                                    wptr = rt.rd64(rt.base + 0x45607c0)
+                                    log.log("LOADPROBE",
+                                            f"loadPct={pct}% active={active} (nitems={nitems} arr_n={arr_n}) "
+                                            f"stages=" + ",".join(f"{k}:{v}" for k, v in sorted(hist.items()))
+                                            + f" wcnt={wcnt} wptr=0x{wptr:x} ack9205a={_b(0x449205a)}"
+                                            + f" onlinePerm={_b(0x5e6790)}"
+                                            + f" flag5d650c={_b(0x5d650c)}"
+                                            + f" cloudSaveBusy={_b(0x5f33c5)}")
+                                except Exception as exc:  # noqa: BLE001
+                                    log.log("LOADPROBE", f"probe error: {exc!r}")
                             # Compact thread map: name=R|B(kind)@pc, to see who is busy or waiting.
                             states = " ".join(
                                 f"{th.name}={'R' if th.state == 'runnable' else 'B'}"
@@ -4974,6 +5126,8 @@ def main() -> int:
                                 f"@0x{th.pc:x}"
                                 for th in sorted(rt.threads.values(), key=lambda x: x.tid))
                             log.log("HOLD", f"  threads: {states}")
+                            if os.environ.get("PB_WAITGRAPH", "0").strip() not in ("", "0"):
+                                rt._waitgraph_dump(log)
                         return True
 
                     try:
