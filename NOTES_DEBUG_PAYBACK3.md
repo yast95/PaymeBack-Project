@@ -609,3 +609,141 @@ py -3 .tmp/find_callers.py 0x4050aa84
 4. **Audio** : OpenSLES `slCreateEngine` renvoie `SL_RESULT_CONTENT_UNSUPPORTED` (jeu silencieux).
 5. **Rappel** : ne PAS toucher `analysis/native_runtime.log` (log de preuve versionné) pendant
    les tests ; rediriger les runs vers `.tmp/` et le restaurer par `git checkout HEAD -- ...`.
+
+---
+
+## 11. Journal EXACT et CHRONOLOGIQUE — session du 24 décembre 2026 (suite, après `b726e7c`)
+
+Reprise sur instruction « Continue ce que deepseek fesaient » puis « 请继续执行任务 ». Objectif :
+les 5 points restants de 10.8, en Work mode (modification libre des fichiers). Toutes les commandes
+ci-dessous ont été réellement lancées ; les résultats sont ceux observés dans `.tmp/`.
+
+### 11.1 Investigations V128 TCG (point 2 de 10.8)
+31. Copie source expérimentale `.tmp/unicorn-2.1.4-v128/` (jamais touché
+    `tools/unicorn_local/unicorn.dll` fonctionnel). Patchs appliqués :
+    - `qemu/tcg/i386/tcg-target.inc.c` : sous `_WIN64`, `ALL_VECTOR_REGS = 0x003f0000u`
+      (XMM0–XMM5 seulement ; XMM6–XMM15 sont callee-saved sous Win64 et non sauvegardés par le
+      prologue TCG → fault).
+    - `qemu/target/arm/cpu.h` : `QEMU_ALIGN(16, uint64_t d[2*ARM_MAX_VQ]);` pour `ARMVectorReg.d`,
+      `ARMPredicateReg.p`, `vfp.qc[4]` (sous MSVC `QEMU_ALIGNED(X)` s'expandissait à rien →
+      alignement 8 octets au lieu de 16 → `vmovdqa [rbp+0xc08], xmm0` fautif).
+    - `qemu/tcg/tcg-op-gvec.c` : suppression du `return 0;` de `choose_vector_type`.
+32. Scripts `.tmp/build_unicorn_v128.sh` / `.tmp/rebuild_v128.sh` : nécessitent
+    `MSYS_NO_PATHCONV=1` (sinon CMake « MSVC compiler version not detected properly » car MSYS
+    convertit `/GS- /O2 ...` en chemins) et
+    `C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64` dans PATH (pour `rc.exe`).
+    Build réussi → `.tmp/unicorn-build-v128/unicorn.dll` (seule la création du symlink post-build
+    `unicorn.o` échoue, sans privilège symlink ; sans impact).
+33. Harnais VEH `.tmp/v128_crash.c` / `.tmp/v128_crash.out` : avant correctif alignement, capture
+    `0xc0000005` sur `vmovdqa [rbp+0xc08], xmm0` ; après, `emu_start err=0`, NEON correct.
+34. Benchmarks `.tmp/bench_neon.py`, `.tmp/bench_neon2.py`, `.tmp/v128_jobcheck*.py`,
+    `.tmp/jobcount.py` : NEON synthétique scalar 37.12 MIPS vs V128 37.77 MIPS ; sur le vrai mélange
+    de jobs, `JOBCOUNT 38` (scalar) vs `JOBCOUNT 37` (V128) en 50 s ; SHA du 1er job identique
+    (`21c2c8ab730b6253`). **Conclusion : bug V128 Windows corrigé expérimentalement mais AUCUN
+    gain de fps → DLL V128 non promue, `tools/unicorn_local/unicorn.dll` (scalar LTCG) reste défaut.**
+
+### 11.2 Audio OpenSLES + WinMM waveOut (point 4 de 10.8)
+35. Téléchargement des en-têtes AOSP réels `.tmp/OpenSLES.h` et `.tmp/OpenSLES_Android.h`
+    (`android.googlesource.com/platform/frameworks/wilhelm/+/refs/heads/main/include/SLES/...?format=TEXT`)
+    pour corriger l'ordre exact des vtables : `SLEngineItf_` 15 slots (`CreateAudioPlayer`=2,
+    `CreateOutputMix`=7), `SLPlayItf_` (`GetDuration` avant `GetPosition`), buffer queue 4 slots,
+    Android config 4 slots.
+36. `runtime/a64runtime.py` : ajout du modèle d'objets OpenSLES complet (`self.sl_counts`,
+    `_sl_ready`, `_sl_play_state`, `_SL_OBJECT_VTABLE`, `_SL_ENGINE_VTABLE`, `_SL_PLAY_VTABLE`,
+    `_SL_QUEUE_VTABLE`, `_SL_CONFIG_VTABLE`, `setup_opensles()`, `_sl_new()`,
+    `_h_sl_create_engine()`, `_h_sl()`). Les `SL_IID_*` sont des **variables pointeur** : le guest
+    charge la valeur stockée à l'adresse du symbole → le runtime écrit 4 IDs non nuls distincts et
+    les associe par `{addr, val}`. `_hook_thunk()` route `kind=="sl"` vers `_h_sl()`, `_h_import()`
+    route `slCreateEngine`.
+37. Ajout du backend audio WinMM `_WAVEFORMATEX`, `_WAVEHDR`, `_sl_audio_open(rate=48000, ch=2,
+    bits=16)`, `_sl_audio_enqueue(buf, size)`, `_sl_audio_state_change(state)` et `_tick_audio()`
+    appelé à chaque itération de `_pump_loop()` : recycle les `WAVEHDR` `WHDR_DONE`, unprepare, et
+    déclenche le callback `Queue.RegisterCallback` (`0x40114010`) via `new_thread(cb,
+    arg=_sl_qitf)` avec `t.regs[1]=_sl_qctx` → `Queue.Enqueue` continue.
+38. Erreurs corrigées : `GetInterface(iid=0x0)` (adresses `SL_IID_*` à zéro → IDs non nuls) ;
+    fault `0x40114284` (vtable devinée → ordre AOSP réel) ; `QueryNumSupportedInterfaces`
+    renvoyait 0 sans écrire le compte → déréférencement nul (écrit `0` dans `a1`).
+39. Validation `.tmp/sles_audio_test.log` (45 s) : `[SLES] waveOutOpen OK: 48000 Hz, 2 ch, 16 bit`,
+    `Queue.Enqueue #100`, `SetPlayState(3/2/3)`, 0 FAULT/UCERR. **Audio réel fonctionnel** (point 4
+    résolu).
+
+### 11.3 Snapshot d'init `PBS3` (point 1 de 10.8)
+40. Itérations `PB_INIT_CACHE` :
+    - `PBS2` (BSS+heap complet, flux zlib, filtrage numpy des qwords « pointeur hôte »
+      `[1<<40, 1<<48)`) → **échec au load** : `[STOP] __assert2 ... AGAPI.c line=3741
+      AGAPI_FreeTexture expr='s_textureValid[tex]'` (restaurait trop d'état tardif : textures /
+      Vulkan / moteur).
+    - `PBS3` (table-only) : ne capture que les **pages guest 4 KiB écrites par les jobs d'init**
+      via hooks sur `0x52ef94` (dispatcher) → `0x39af9c` (retour worker) et
+      `_hook_tbl_write()` (filtre adresses IMAGE_BASE..HEAP_BASE+0x1000_0000, exclut stacks).
+      `_hook_cache_save()` écrit magic `PBS3`, état allocateur (`_init_cache_alloc_state()`),
+      runs de pages contigus, zlib niveau 1. `_init_cache_restore()` restaure l'allocateur + pages,
+      patch `0x50b494` → `ret`, pose `0x4537a644=1`.
+    - Application différée via `_hook_cache_apply()` sur `0x50b494` (entrée du thread d'init t20) :
+      appliquer un snapshot tardif au démarrage du processus cassait `JNI_OnLoad`/`RegisterNatives`
+      (moteur silencieux) ; différer à `0x50b494` préserve l'état frais du démarrage.
+41. Sauvegarde `.tmp/snap_save3.log` : `[CACHE] saved init table snapshot to
+    .runtime-data\init_snap.bin (20.5 MB compressed from 30.3 MB in 8 runs, 7.4s)`,
+    `[WAIT] table init ready after 497 wait(s)`, hold 900 s sans `[STOP]`.
+    Fichier `.runtime-data/init_snap.bin` = 21 455 083 octets (gitignore `.runtime-data/`).
+42. **Validation LOAD (réussite)** :
+    ```
+    PB_INIT_CACHE=".runtime-data/init_snap.bin" PB_INIT_CACHE_MODE=load \
+      py -3 -X jit runtime/a64runtime.py --call all --timeout 1500 \
+      --enable-vk-bridge --hold 150 > .tmp/snap_load_pbs3.log 2>&1
+    ```
+    Résultat : `[CACHE] restored init table snapshot from .runtime-data\init_snap.bin (0.2s,
+    30.3 MB in 8 runs); t20 skipped, flag set`, `[WAIT] table init ready after 0 wait(s)`,
+    **0 `[STOP]`/`__assert2`/`FAULT`/`UCERR`/ROAD_InitPlots/AGAPI_FreeTexture**,
+    `vkQueuePresentKHR x973`, `RegisterNatives x23`, `Queue.Enqueue #1200`, 0 import neutre.
+    **Le démarrage ~11–12 min passe à ~0.2 s de restore ; fps soutenu inchangé (~7 fps, TCG-bound).**
+    Note : le logger écrit `[CACHE]` dans `analysis/native_runtime.log` et une partie sur stdout.
+43. Test de stabilité long **confirmé** (`.tmp/snap_load_pbs3_long.log`, hold 1202.8 s,
+    `PB_CAPTURE_MAX=60`, `.tmp/pbs3_caps/`) : **0 `[STOP]`/`__assert2`/`FAULT`/`UCERR`** sur 20 min,
+    `vkQueuePresentKHR x10470` (~8,7 fps soutenu, > 7,2 fps baseline), `vkCmdDrawIndexed x10468`,
+    `Queue.Enqueue #11700`, `RegisterNatives x23`, 0 import neutre, heap live 594 Mo / 2 048 Mo,
+    `ASTC->RGBA8 images substituted=49; blocks decoded=5 345 433`, 60 frames `.tmp/pbs3_caps/vk_0001..0060.bmp`
+    montrant le logo « A » animé + spinner (parité visuelle avec baseline, `vk_0060.bmp` vérifié).
+    Analyse progression : 336 assets distincts / 50 `.amct` ouverts sur 107 présents dans
+    `extracted/assets` → le jeu **progresse lentement dans le chargement des textures** (goulot TCG
+    sur le décodage ASTC), il n'est pas bloqué ; d'où un run plus long pour atteindre le menu.
+
+### 11.4 Launcher, vérification, nettoyage
+44. `play_native.cmd` : auto-active `PB_INIT_CACHE` si `.runtime-data/init_snap.bin` existe ;
+    `PB_NO_INIT_CACHE=1` force un init à froid complet ; `PB_INIT_CACHE_MODE=save` régénère le
+    snapshot. `PB_JOB_CACHE` reste opt-in désactivé (échec long runs, état-dépendant).
+45. `scripts/verify.ps1` : **5/5 + CTest 3/3** après nettoyage des variables d'env en doublon de
+    casse (`Remove-Item Env:https_proxy, Env:HTTPS_PROXY, Env:http_proxy, Env:HTTP_PROXY`).
+46. Ajout d'options de diagnostic non invasives :
+    - `runtime/a64runtime.py` : `--log FILE` (par défaut `analysis/native_runtime.log`) pour
+      rediriger le log des runs expérimentaux et préserver le log de preuve versionné.
+    - `runtime/vk_bridge/vk_bridge.cpp` : `PB_CAPTURE_START` (ignorer les N premiers presents) et
+      `PB_CAPTURE_STRIDE` (échantillonner 1 frame sur N) en plus de `PB_CAPTURE_MAX`, pour capturer
+      des frames réparties sur toute la durée d'un long run. Compteur `present_idx` séparé de
+      `capture_count` (bug initial corrigé : stride bloquait à 1 frame). `vk_bridge.dll` rebuild
+      via MSVC (`INCLUDE`/`LIB` explicites, SDK `10.0.26100.0`) → vérifié `vk_0001..0003.bmp`
+      avec `PB_CAPTURE_STRIDE=30`.
+47. Run long de progression du contenu lancé en arrière-plan (`.tmp/content_progress.log`,
+    `--hold 2400`, `--autotouch`, `PB_CAPTURE_START=8000 PB_CAPTURE_STRIDE=800 PB_CAPTURE_MAX=20`)
+    pour voir si le logo « A » finit par laisser place au menu après chargement complet des textures.
+48. `analysis/native_runtime.log` écrasé par les runs → restauré par
+    `git checkout HEAD -- analysis/native_runtime.log` avant commit. Fichiers stray `t.obj`,
+    `v128_crash.obj` supprimés.
+49. **Fichiers modifiés cette session** : `runtime/a64runtime.py`, `runtime/vk_bridge/vk_bridge.cpp`,
+    `play_native.cmd`, `CHANGELOG.md`, `analysis/native-runtime.md`, `NOTES_DEBUG_PAYBACK3.md`
+    (+ restauration `analysis/native_runtime.log`). Snapshot `.runtime-data/init_snap.bin` local
+    (gitignore), `vk_bridge.dll` rebuild (gitignore).
+50. **Points 10.8 mis à jour** : #1 résolu (snapshot `PBS3` validé), #2 investigué et clos sans gain
+    (V128 corrigé mais pas promu), #4 résolu (audio OpenSLES+WinMM), #3 toujours ouvert (contenu au-delà
+    du logo « A » : chargement lent des textures en cours, run 2400 s en cours), #5 appliqué (`--log`).
+
+### 11.5 Ce qu'il RESTE à faire (état courant)
+1. Confirmer le run long `PBS3` 1200 s : **FAIT** (0 assert/fault, 10470 presents ~8,7 fps,
+   audio #11700, 60 frames logo « A »).
+2. Point 3 (contenu au-delà du logo/spinner) : run `--hold 2400 --autotouch` en cours avec
+   `PB_CAPTURE_START=8000 PB_CAPTURE_STRIDE=800` pour échantillonner les frames tardives ;
+   vérifier si le menu apparaît après chargement des 107 `.amct`, sinon tracer le blocage.
+3. Restaurer `analysis/native_runtime.log` (`git checkout HEAD -- ...`) puis committer le travail
+   validé (`runtime/a64runtime.py`, `runtime/vk_bridge/vk_bridge.cpp`, `play_native.cmd`,
+   `CHANGELOG.md`, `analysis/native-runtime.md`, `NOTES_DEBUG_PAYBACK3.md`) avec message
+   `feat(native): ...` / `fix(audio): ...` et note « AI assistance » si requis par `AGENTS.md`.

@@ -78,6 +78,27 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
   local-only directories, no absolute user paths in tracked text).
 - `.gitattributes`: LF normalization for text files, binary marking for
   binaries, byte-for-byte preservation of `analysis/*.log`.
+- `runtime/a64runtime.py`: validated init-table snapshot (`PBS3`) that cuts the ~11-12 min
+  deterministic table-init job loop to a 0.2 s restore. In `PB_INIT_CACHE_MODE=save`, hooks on the
+  job dispatcher (`0x52ef94`) and worker return (`0x39af9c`) record only the 4 KiB guest pages
+  written by those jobs into a zlib-compressed snapshot (`PBS3` magic, allocator state + coalesced
+  page runs, ~20.5 MB). In `load`, the restore is deferred until the init thread entry `0x50b494`
+  (preserving fresh `JNI_OnLoad`/`RegisterNatives` startup state), injects the pages, patches
+  `0x50b494` to `ret`, and sets the table-init flag `0x4537a644=1`. Validated load: `[CACHE]
+  restored ... (0.2s, 30.3 MB in 8 runs)`, `[WAIT] table init ready after 0 wait(s)`, 0 asserts/
+  faults/UCERR, `vkQueuePresentKHR x973` over a 150 s hold, audio enqueue `#1200`. `play_native.cmd`
+  auto-enables the snapshot when `.runtime-data/init_snap.bin` exists; `PB_NO_INIT_CACHE=1` forces
+  a full cold init and `PB_INIT_CACHE_MODE=save` regenerates it.
+- `runtime/a64runtime.py`: OpenSLES shim + real WinMM `waveOut` audio output. `slCreateEngine` and
+  the `SL_IID_*` interface IDs now resolve to a full object/vtable model matching AOSP
+  `OpenSLES.h`/`OpenSLES_Android.h`; a 48 kHz stereo 16-bit `waveOutOpen` sink plays the guest's
+  PCM buffers and `_tick_audio()` recycles completed `WAVEHDR`s while firing the engine's
+  `Queue.RegisterCallback` (`0x40114010`) on a new guest thread so `Queue.Enqueue` continues.
+  Verified: `waveOutOpen OK: 48000 Hz, 2 ch, 16 bit`, `Queue.Enqueue #11700` over a 1202 s hold,
+  0 faults.
+- `--log FILE` (runtime) and `PB_CAPTURE_START` / `PB_CAPTURE_STRIDE` (bridge): experiment-only
+  diagnostics so long runs can redirect the log away from the versioned `analysis/native_runtime.log`
+  and sample presented frames across the whole session instead of only the first `PB_CAPTURE_MAX`.
 
 ### Fixed
 - `runtime/a64runtime.py`: thread/TLS/stack slot exhaustion. `new_thread()` previously assigned

@@ -242,7 +242,16 @@ Notes:
   unrelated-range hook; a global hook would be ~600x slower). Reaching 10-30 fps is not possible
   with this execution engine; the Android emulator with hardware acceleration
   (`scripts/enable_emulator_accel.cmd` + `play_on_pc.cmd`) is the practical playable-fps route.
-- **Audio**: OpenSLES still returns `SL_RESULT_CONTENT_UNSUPPORTED`; the engine runs silently.
+- **Startup time (improved)**: the ~11-12 min deterministic table-init job loop is now skippable via
+  the validated `PBS3` init-table snapshot (`PB_INIT_CACHE`, auto-enabled by `play_native.cmd` when
+  `.runtime-data/init_snap.bin` exists). It captures only the 4 KiB guest pages written by the init
+  jobs (`0x52ef94` -> `0x39af9c`) plus allocator state, restores them in 0.2 s at the init thread
+  entry `0x50b494`, patches that entry to `ret` and sets `0x4537a644=1`. Load validation: 0 asserts/
+  faults/UCERR, `table init ready after 0 wait(s)`, `vkQueuePresentKHR x973` over a 150 s hold.
+  Sustained fps is unchanged (~7 fps, still TCG-bound); `PB_NO_INIT_CACHE=1` forces a cold init.
+- **Audio**: OpenSLES is now implemented with a real WinMM `waveOut` 48 kHz stereo 16-bit sink;
+  `slCreateEngine` succeeds and the buffer-queue callback drives continuous `Queue.Enqueue`
+  (verified to `#1200`, 0 faults). Output is the guest's PCM stream, not a simulated tone.
 - **Java-side services** beyond the lifecycle and input events return neutral values (cloud save, Play
   Games, billing, ads, share, `getWindowInsets` details, etc.). The engine tolerates them so far.
 - **Surface size vs window**: the surface is reported at the bridge window's client size (1264x681) and

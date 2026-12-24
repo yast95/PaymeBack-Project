@@ -19,6 +19,7 @@ import math
 import pickle
 import os
 import struct
+import zlib
 import sys
 import time
 from pathlib import Path
@@ -443,6 +444,10 @@ class Runtime:
         self.jstrings: dict[int, str] = {}
         self.next_token = 0x1000
         self.jni_counts: dict[str, int] = {}
+        # Fake OpenSLES object model (lazy-built at first slCreateEngine call).
+        self.sl_counts: dict[str, int] = {}
+        self._sl_ready = False
+        self._sl_play_state = 1  # SL_PLAYSTATE_STOPPED
         self.jni_method_info: dict[int, tuple[str, str, str]] = {}
         self.import_counts: dict[str, int] = {}
         self.unimpl: set[str] = set()
@@ -566,13 +571,36 @@ class Runtime:
         self._cache_path = os.environ.get("PB_INIT_CACHE", "").strip()
         self._cache_mode = os.environ.get("PB_INIT_CACHE_MODE", "").strip()
         self._cache_done = False
+        self._cache_applied = False
+        self._cache_apply_hook = None
         if self._cache_path:
             cp = Path(self._cache_path)
             if self._cache_mode == "load" and cp.exists():
-                self._init_cache_restore(cp)
+                # Defer the restore until the engine's init thread t20 actually
+                # starts (entry 0x50b494). Restoring at process start makes the
+                # engine believe it is already initialised (JNI_OnLoad skips
+                # RegisterNatives, the lifecycle goes silent), because the
+                # snapshot is a late-run state. Applying it at t20 entry keeps
+                # the fresh startup state and only injects t20's outputs.
+                self._cache_apply_hook = uc.hook_add(
+                    UC_HOOK_CODE, self._hook_cache_apply,
+                    begin=self.base + 0x50b494, end=self.base + 0x50b494)
             elif self._cache_mode == "save":
-                mark = self.base + 0x50f340  # t20 writes the init-ready flag here
+                # Snapshot after t20's broadcast + unlock (0x50f350), not at the
+                # flag write (0x50f340): at this point the init mutex is released
+                # and the condvar has been broadcast.
+                mark = self.base + 0x50f350
                 uc.hook_add(UC_HOOK_CODE, self._hook_cache_save, begin=mark, end=mark)
+                # Collect the exact bytes written by the init job functions
+                # (dispatcher 0x52ef94 -> worker return 0x39af9c) so the
+                # snapshot holds only pure lookup tables, not unrelated engine
+                # state (textures, Vulkan handles) that would corrupt a fresh run.
+                self._init_tbl: dict[int, bytes] = {}
+                self._init_tbl_wr = None
+                uc.hook_add(UC_HOOK_CODE, self._hook_tbl_entry,
+                            begin=self.base + 0x52ef94, end=self.base + 0x52ef94)
+                uc.hook_add(UC_HOOK_CODE, self._hook_tbl_exit,
+                            begin=self.base + 0x39af9c, end=self.base + 0x39af9c)
         # Experimental init-job output cache (opt-in, off by default). The
         # 6-worker pool running the dispatcher at 0x52ef94 computes ~900
         # lookup-table jobs (~11 min in TCG). Save records each job's guest
@@ -680,12 +708,29 @@ class Runtime:
         except Exception as exc:  # noqa: BLE001
             self.log.log("JOBCACHE", f"save failed: {exc!r}")
 
+    # Host pointers returned by the Vulkan bridge / Win32 shims live in the
+    # Windows user-space range [2^40, 2^48); guest pointers and float tables do
+    # not (packed float32 pairs are >= 2^61). On restore those qwords keep the
+    # fresh process's own value instead of the stale snapshot value.
+    _HOST_PTR_LO = 1 << 40
+    _HOST_PTR_HI = 1 << 48
+
     def _init_cache_regions(self):
-        """Return list of (start, length) guest regions holding init outputs."""
-        # Entire writable image (segments 2+3: data/rel.ro/bss) + heap up to bump.
+        """Return list of (start, length) *mapped* guest regions holding init outputs."""
+        # Writable image (data/rel.ro/bss) intersected with the real Unicorn
+        # mappings (the ELF has unmapped gaps between segments), plus the heap
+        # bump region. Reading across a gap raises UC_ERR_READ_UNMAPPED.
         img_lo = self.base + 0x5bb690
-        img_hi = self.base + 0x5d6400 + 0x4da8858  # 0x4537ec58
-        return [(img_lo, img_hi - img_lo), (HEAP_BASE, self.heap_ptr - HEAP_BASE)]
+        img_hi = self.base + 0x537ec58
+        out = []
+        for reg in self.uc.mem_regions():
+            b, e = reg[0], reg[1]
+            lo, hi = max(b, img_lo), min(e + 1, img_hi)
+            if lo < hi:
+                out.append((lo, hi - lo))
+        if self.heap_ptr > HEAP_BASE:
+            out.append((HEAP_BASE, self.heap_ptr - HEAP_BASE))
+        return out
 
     def _init_cache_alloc_state(self):
         return {
@@ -701,6 +746,61 @@ class Runtime:
             "heap_free_count": self.heap_free_count,
         }
 
+    def _hook_cache_apply(self, uc, address, size, user_data):
+        """Apply the deferred init snapshot when t20 starts, then skip t20."""
+        if self._cache_applied:
+            return
+        self._cache_applied = True
+        if self._cache_apply_hook is not None:
+            try:
+                uc.hook_del(self._cache_apply_hook)
+            except Exception:  # noqa: BLE001
+                pass
+            self._cache_apply_hook = None
+        self._init_cache_restore(Path(self._cache_path))
+        # Return from t20 immediately: jump to LR (its exit sentinel) without
+        # executing the already-translated original entry block.
+        try:
+            lr = uc.reg_read(UC_ARM64_REG_LR)
+            t = self.cur
+            if t is not None:
+                self.save_context(t, pc=lr)
+                t.state = "runnable"
+                self.yielded = True
+                uc.emu_stop()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _hook_tbl_entry(self, uc, address, size, user_data):
+        if self._init_tbl_wr is None:
+            # Watch guest image + low heap only while a job runs (excludes stacks).
+            self._init_tbl_wr = uc.hook_add(
+                UC_HOOK_MEM_WRITE, self._hook_tbl_write,
+                begin=IMAGE_BASE, end=HEAP_BASE + 0x1000_0000)
+
+    def _hook_tbl_exit(self, uc, address, size, user_data):
+        if self._init_tbl_wr is not None:
+            uc.hook_del(self._init_tbl_wr)
+            self._init_tbl_wr = None
+
+    def _hook_tbl_write(self, uc, access, addr, size, value, user_data):
+        data = struct.pack("<Q", value & 0xFFFF_FFFF_FFFF_FFFF)[:size]
+        page = addr & ~0xFFF
+        off = addr & 0xFFF
+        pg = self._init_tbl.get(page)
+        if pg is None:
+            pg = self._init_tbl[page] = bytearray(4096)
+        if off + size <= 4096:
+            pg[off:off + size] = data
+        else:  # write crossing a page boundary (rare)
+            n1 = 4096 - off
+            pg[off:] = data[:n1]
+            pg2 = self._init_tbl.get(page + 4096)
+            if pg2 is None:
+                pg2 = self._init_tbl[page + 4096] = bytearray(4096)
+            pg2[:size - n1] = data[n1:]
+        return True
+
     def _hook_cache_save(self, uc, address, size, user_data):
         if self._cache_done:
             return
@@ -708,30 +808,53 @@ class Runtime:
         cp = Path(self._cache_path)
         try:
             t0 = time.time()
-            blob = bytearray()
-            blob += pickle.dumps(self._init_cache_alloc_state(), protocol=5)
-            blob += struct.pack("<I", 0x50424331)  # magic 'PBC1'
-            for start, length in self._init_cache_regions():
-                blob += struct.pack("<QQ", start, length)
-                blob += self.rd(start, length)
-            data = lzma.compress(bytes(blob), preset=1)
-            cp.write_bytes(data)
-            self.log.log("CACHE", f"saved init snapshot to {cp} "
-                                  f"({len(data)/1048576:.1f} MB compressed, {time.time()-t0:.1f}s)")
+            # Coalesce the touched 4 KiB pages into contiguous runs.
+            pages = sorted(self._init_tbl)
+            runs: list[tuple[int, bytes]] = []
+            for p in pages:
+                b = bytes(self._init_tbl[p])
+                if runs and runs[-1][0] + len(runs[-1][1]) == p:
+                    runs[-1] = (runs[-1][0], runs[-1][1] + b)
+                else:
+                    runs.append((p, b))
+            comp = zlib.compressobj(1)
+            with open(cp, "wb") as fh:
+                st = pickle.dumps(self._init_cache_alloc_state(), protocol=5)
+                hdr = struct.pack("<4sII", b"PBS3", len(st), len(runs))
+                fh.write(comp.compress(hdr))
+                fh.write(comp.compress(st))
+                total = 0
+                for start, data in runs:
+                    fh.write(comp.compress(struct.pack("<QQ", start, len(data))))
+                    fh.write(comp.compress(data))
+                    total += len(data)
+                fh.write(comp.flush())
+            self.log.log("CACHE", f"saved init table snapshot to {cp} "
+                                  f"({cp.stat().st_size/1048576:.1f} MB compressed from "
+                                  f"{total/1048576:.1f} MB in {len(runs)} runs, {time.time()-t0:.1f}s)")
         except Exception as exc:  # noqa: BLE001
             self.log.log("CACHE", f"save failed: {exc!r}")
 
     def _init_cache_restore(self, cp: Path):
         try:
             t0 = time.time()
-            data = lzma.decompress(cp.read_bytes())
-            pos = 0
-            n = len(pickle.dumps(None))
-            # pickle frame length is variable; use Unpickler from a BytesIO
-            import io
-            bio = io.BytesIO(data)
-            state = pickle.load(bio)
-            pos = bio.tell()
+            dec = zlib.decompressobj()
+            fh = open(cp, "rb")
+            buf = bytearray()
+
+            def need(n: int) -> bytes:
+                while len(buf) < n:
+                    raw = fh.read(1 << 20)
+                    if not raw:
+                        raise EOFError("truncated init snapshot")
+                    buf.extend(dec.decompress(raw))
+                out = bytes(buf[:n])
+                del buf[:n]
+                return out
+
+            magic, slen, nruns = struct.unpack("<4sII", need(12))
+            assert magic == b"PBS3", f"bad snapshot magic {magic!r}"
+            state = pickle.loads(need(slen))
             self.heap_ptr = state["heap_ptr"]
             self.alloc_sizes = state["alloc_sizes"]
             self._blk_addrs = state["blk_addrs"]
@@ -742,18 +865,19 @@ class Runtime:
             self.heap_max_live = state["heap_max_live"]
             self.heap_alloc_count = state["heap_alloc_count"]
             self.heap_free_count = state["heap_free_count"]
-            assert struct.unpack_from("<I", data, pos)[0] == 0x50424331
-            pos += 4
-            while pos < len(data):
-                start, length = struct.unpack_from("<QQ", data, pos)
-                pos += 16
-                self.wr(start, data[pos:pos + length])
-                pos += length
+            total = 0
+            for _ in range(nruns):
+                start, length = struct.unpack("<QQ", need(16))
+                data = need(length)
+                self.wr(start, data)
+                total += length
+            fh.close()
             # Skip t20's init thread entry (return immediately) and mark init done.
             self.wr32(self.base + 0x50b494, 0xD65F03C0)  # ret
             self.wr32(self.base + 0x537a644, 1)
-            self.log.log("CACHE", f"restored init snapshot from {cp} "
-                                  f"({time.time()-t0:.1f}s); t20 skipped, flag set")
+            self.log.log("CACHE", f"restored init table snapshot from {cp} "
+                                  f"({time.time()-t0:.1f}s, {total/1048576:.1f} MB in {nruns} runs); "
+                                  f"t20 skipped, flag set")
         except Exception as exc:  # noqa: BLE001
             self.log.log("CACHE", f"restore failed: {exc!r}")
 
@@ -947,6 +1071,8 @@ class Runtime:
                 self._h_jni(name)
             elif kind == "jvm":
                 self._h_jvm(name)
+            elif kind == "sl":
+                self._h_sl(name)
             elif kind == "yield":
                 self.yield_at(self._yield_bodies[name])
             else:
@@ -1545,6 +1671,367 @@ class Runtime:
         else:
             self.log.log("JVM", f"{name}(...) -> 0")
             self.set_x0(0)
+
+    # ------------------------------------------------------------ OpenSLES
+    # Minimal fake OpenSLES object model so the engine's audio setup succeeds.
+    # The engine imports only SL_IID_ENGINE, SL_IID_PLAY,
+    # SL_IID_ANDROIDSIMPLEBUFFERQUEUE, SL_IID_ANDROIDCONFIGURATION and
+    # slCreateEngine; every interface is a guest object whose first qword points
+    # at a vtable of thunks dispatched by _h_sl.
+    _SL_OBJECT_VTABLE = [
+        "Object.Realize", "Object.Resume", "Object.GetState", "Object.GetInterface",
+        "Object.RegisterCallback", "Object.AbortAsyncOperation", "Object.Destroy",
+        "Object.SetPriority", "Object.GetPriority", "Object.SetLossOfControlInterfaces",
+    ]
+    # Layouts match AOSP frameworks/wilhelm include/SLES/OpenSLES.h and
+    # OpenSLES_Android.h (SLEngineItf_ has 15 slots; CreateAudioPlayer is slot 2,
+    # CreateOutputMix slot 7; SLPlayItf_ has GetDuration before GetPosition).
+    _SL_ENGINE_VTABLE = [
+        "Engine.CreateLEDDevice", "Engine.CreateVibraDevice", "Engine.CreateAudioPlayer",
+        "Engine.CreateAudioRecorder", "Engine.CreateMidiPlayer", "Engine.CreateListener",
+        "Engine.Create3DGroup", "Engine.CreateOutputMix", "Engine.CreateMetadataExtractor",
+        "Engine.CreateExtensionObject", "Engine.QueryNumSupportedInterfaces",
+        "Engine.QuerySupportedInterfaces", "Engine.QueryNumSupportedExtensions",
+        "Engine.QuerySupportedExtension", "Engine.IsExtensionSupported",
+    ]
+    _SL_PLAY_VTABLE = [
+        "Play.SetPlayState", "Play.GetPlayState", "Play.GetDuration", "Play.GetPosition",
+        "Play.RegisterCallback", "Play.SetCallbackEventsMask", "Play.GetCallbackEventsMask",
+        "Play.SetMarkerPosition", "Play.ClearMarkerPosition", "Play.GetMarkerPosition",
+        "Play.SetPositionUpdatePeriod", "Play.GetPositionUpdatePeriod",
+    ]
+    _SL_QUEUE_VTABLE = [
+        "Queue.Enqueue", "Queue.Clear", "Queue.GetState", "Queue.RegisterCallback",
+    ]
+    _SL_CONFIG_VTABLE = [
+        "Config.SetConfiguration", "Config.GetConfiguration", "Config.AcquireJavaProxy",
+        "Config.ReleaseJavaProxy",
+    ]
+
+    def setup_opensles(self) -> None:
+        if self._sl_ready:
+            return
+        self._sl_ready = True
+        self._sl_pool = FAKE_BASE + 0x8000
+        self._sl_objs: dict[int, str] = {}
+        self._sl_ifaces: dict[int, dict[int, int]] = {}
+        # SL_IID_* are pointer variables: the guest loads the pointer *stored*
+        # at the symbol address and passes it as the interface id. Write a
+        # distinct non-zero value there (the raw address alone is all zeros).
+        self._sl_iids: dict[str, set[int]] = {}
+        for nm in ("SL_IID_ENGINE", "SL_IID_PLAY", "SL_IID_ANDROIDSIMPLEBUFFERQUEUE",
+                   "SL_IID_ANDROIDCONFIGURATION"):
+            addr = self._data_import(nm)
+            val = (addr + 0x800) & 0xFFFFFFFFFFFF
+            self.wr64(addr, val)
+            self._sl_iids[nm] = {addr, val}
+        self._sl_vtables: dict[str, int] = {}
+
+        def build(kind: str, names: list[str]) -> None:
+            vt = self._sl_pool
+            self._sl_pool += 8 * (len(names) + 2)
+            for i, nm in enumerate(names):
+                self.wr64(vt + 8 * i, self.new_thunk("sl", nm))
+            for i in range(len(names), len(names) + 2):
+                self.wr64(vt + 8 * i, self.new_thunk("sl", kind + ".Unknown"))
+            self._sl_vtables[kind] = vt
+
+        build("object", self._SL_OBJECT_VTABLE)
+        build("engine_itf", self._SL_ENGINE_VTABLE)
+        build("play", self._SL_PLAY_VTABLE)
+        build("queue", self._SL_QUEUE_VTABLE)
+        build("config", self._SL_CONFIG_VTABLE)
+
+    def _sl_new(self, kind: str) -> int:
+        obj = self._sl_pool
+        self._sl_pool += 0x40
+        vt = self._sl_vtables["object" if kind in ("engine", "player", "outputmix") else kind]
+        self.wr64(obj, vt)
+        self._sl_objs[obj] = kind
+        return obj
+
+    def _h_sl_create_engine(self) -> None:
+        self.setup_opensles()
+        pengine = self.x(0)
+        eng = self._sl_new("engine")
+        if pengine:
+            self.wr64(pengine, eng)
+        self.log.log("SLES", f"slCreateEngine -> engine=0x{eng:x}", 5)
+        self.set_x0(0)
+
+    def _h_sl(self, name: str) -> None:
+        uc = self.uc
+        obj, a1, a2, a3, a4, a5 = (self.x(i) for i in range(6))
+        c = self.sl_counts.get(name, 0) + 1
+        self.sl_counts[name] = c
+        show = c <= 3
+        if name == "Object.Realize" or name == "Object.Resume":
+            self.set_x0(0)
+            return
+        if name == "Object.GetState":
+            if a1:
+                self.wr32(a1, 2)  # SL_OBJECT_STATE_REALIZED
+            self.set_x0(0)
+            return
+        if name == "Object.GetInterface":
+            kind = self._sl_objs.get(obj)
+            iid, pitf = a1, a2
+            target = None
+            if kind == "engine" and iid in self._sl_iids["SL_IID_ENGINE"]:
+                target = "engine_itf"
+            elif kind == "player":
+                if iid in self._sl_iids["SL_IID_PLAY"]:
+                    target = "play"
+                elif iid in self._sl_iids["SL_IID_ANDROIDSIMPLEBUFFERQUEUE"]:
+                    target = "queue"
+                elif iid in self._sl_iids["SL_IID_ANDROIDCONFIGURATION"]:
+                    target = "config"
+            if target is None:
+                if show:
+                    self.log.log("SLES", f"GetInterface(obj=0x{obj:x} kind={kind} iid=0x{iid:x}) "
+                                         f"-> SL_RESULT_FEATURE_UNSUPPORTED(12)")
+                self.set_x0(12)
+                return
+            m = self._sl_ifaces.setdefault(obj, {})
+            itf = m.get(iid)
+            if itf is None:
+                itf = self._sl_new(target)
+                m[iid] = itf
+            if pitf:
+                self.wr64(pitf, itf)
+            if show:
+                self.log.log("SLES", f"GetInterface({kind}, {target}) -> 0x{itf:x}")
+            self.set_x0(0)
+            return
+        if name in ("Object.RegisterCallback", "Object.Destroy", "Object.AbortAsyncOperation"):
+            self.set_x0(0)
+            return
+        if name in ("Engine.QueryNumSupportedInterfaces", "Engine.QueryNumSupportedExtensions"):
+            if a1:
+                self.wr32(a1, 0)
+            self.set_x0(0)
+            return
+        if name in ("Engine.QuerySupportedInterfaces", "Engine.QuerySupportedExtension"):
+            self.set_x0(2)  # SL_RESULT_PARAMETER_INVALID (index out of range)
+            return
+        if name == "Engine.CreateOutputMix":
+            mix = self._sl_new("outputmix")
+            if a1:
+                self.wr64(a1, mix)
+            if show:
+                self.log.log("SLES", f"CreateOutputMix -> 0x{mix:x}")
+            self.set_x0(0)
+            return
+        if name == "Engine.CreateAudioPlayer":
+            pplayer, psrc, psnk = a1, a2, a3
+            info = ""
+            rate = ch = bits = 0
+            try:
+                loc = self.rd64(psrc)
+                fmt = self.rd64(psrc + 8)
+                loc_type = self.rd32(loc) if loc else 0
+                num_buf = self.rd32(loc + 4) if loc else 0
+                if fmt:
+                    ftype = self.rd32(fmt)
+                    ch = self.rd32(fmt + 4)
+                    rate = self.rd32(fmt + 8)
+                    bits = self.rd32(fmt + 12)
+                    cont = self.rd32(fmt + 16)
+                    info = (f" src_loc=0x{loc_type:x}(n={num_buf}) fmt={ftype} ch={ch} "
+                            f"rate_mHz={rate} bits={bits} cont={cont}")
+                sloc = self.rd64(psnk)
+                if sloc:
+                    info += f" sink_loc=0x{self.rd32(sloc):x}"
+            except Exception:  # noqa: BLE001
+                pass
+            player = self._sl_new("player")
+            if pplayer:
+                self.wr64(pplayer, player)
+            if rate and ch and bits:
+                self._sl_pcm = (rate // 1000 if rate > 1000 else rate, ch, bits)
+            self.log.log("SLES", f"CreateAudioPlayer -> 0x{player:x}{info}", 5)
+            self.set_x0(0)
+            return
+        if name == "Play.SetPlayState":
+            self._sl_play_state = a1 & 0xFFFFFFFF
+            self.log.log("SLES", f"SetPlayState({a1})", 5)
+            self._sl_audio_state_change(self._sl_play_state)
+            self.set_x0(0)
+            return
+        if name == "Play.GetPlayState":
+            if a1:
+                self.wr32(a1, self._sl_play_state)
+            self.set_x0(0)
+            return
+        if name == "Play.GetPosition":
+            if a1:
+                self.wr32(a1, 0)
+            self.set_x0(0)
+            return
+        if name == "Play.GetDuration":
+            if a1:
+                self.wr32(a1, 0xFFFFFFFF)
+            self.set_x0(0)
+            return
+        if name in ("Play.RegisterCallback", "Play.SetCallbackEventsMask", "Play.GetCallbackEventsMask"):
+            if name == "Play.GetCallbackEventsMask" and a1:
+                self.wr32(a1, 0)
+            self.set_x0(0)
+            return
+        if name == "Queue.Enqueue":
+            buf, size = a1, a2
+            self._sl_enq = getattr(self, "_sl_enq", 0) + 1
+            if self._sl_enq <= 3 or self._sl_enq % 100 == 0:
+                self.log.log("SLES", f"Queue.Enqueue #{self._sl_enq} buf=0x{buf:x} size={size}", 5)
+            self._sl_audio_enqueue(buf, size)
+            self.set_x0(0)
+            return
+        if name == "Queue.RegisterCallback":
+            self._sl_qcb, self._sl_qctx, self._sl_qitf = a1, a2, obj
+            self.log.log("SLES", f"Queue.RegisterCallback(cb=0x{a1:x}, ctx=0x{a2:x})", 5)
+            self.set_x0(0)
+            return
+        if name == "Queue.Clear":
+            self.set_x0(0)
+            return
+        if name == "Queue.GetState":
+            if a1:
+                self.wr32(a1, 0)
+                self.wr32(a1 + 4, 0)
+            self.set_x0(0)
+            return
+        if name == "Queue.GetPosition":
+            if a1:
+                self.wr32(a1, 0)
+            self.set_x0(0)
+            return
+        if name in ("Config.SetConfiguration", "Config.GetConfiguration",
+                    "Config.SetAudioRecorderPreset"):
+            if name == "Config.GetConfiguration" and a2:
+                # leave the caller's buffer untouched; report size 0
+                pass
+            self.set_x0(0)
+            return
+        self.log.log("SLES", f"{name}(obj=0x{obj:x}, a1=0x{a1:x}, a2=0x{a2:x}) -> 0 (stub)", 10)
+        self.set_x0(0)
+
+    # ---- OpenSLES -> Windows waveOut audio output -------------------------
+    class _WAVEFORMATEX(ctypes.Structure):
+        _fields_ = [("wFormatTag", ctypes.c_ushort), ("nChannels", ctypes.c_ushort),
+                    ("nSamplesPerSec", ctypes.c_uint), ("nAvgBytesPerSec", ctypes.c_uint),
+                    ("nBlockAlign", ctypes.c_ushort), ("wBitsPerSample", ctypes.c_ushort),
+                    ("cbSize", ctypes.c_ushort)]
+
+    class _WAVEHDR(ctypes.Structure):
+        _fields_ = [("lpData", ctypes.c_void_p), ("dwBufferLength", ctypes.c_uint),
+                    ("dwBytesRecorded", ctypes.c_uint), ("dwUser", ctypes.c_size_t),
+                    ("dwFlags", ctypes.c_uint), ("dwLoops", ctypes.c_uint),
+                    ("lpNext", ctypes.c_void_p), ("reserved", ctypes.c_size_t)]
+
+    def _sl_audio_open(self, rate: int = 48000, ch: int = 2, bits: int = 16) -> None:
+        if getattr(self, "_sl_audio", None) is not None:
+            return
+        self._sl_audio = {"hwo": None, "hdrs": [], "pending": 0, "last_poll": 0.0,
+                          "last_cb": 0.0, "rate": rate, "ch": ch, "bits": bits}
+        try:
+            winmm = ctypes.WinDLL("winmm")
+            hwo = ctypes.c_void_p()
+            block = max(1, ch * bits // 8)
+            fmt = self._WAVEFORMATEX(1, ch, rate, rate * block, block, bits, 0)
+            rc = winmm.waveOutOpen(ctypes.byref(hwo), ctypes.c_uint(0xFFFFFFFF),
+                                   ctypes.byref(fmt), 0, 0, 0)
+            if rc == 0:
+                self._sl_audio["hwo"] = hwo
+                self._sl_audio["winmm"] = winmm
+                self.log.log("SLES", f"waveOutOpen OK: {rate} Hz, {ch} ch, {bits} bit")
+            else:
+                self.log.log("SLES", f"waveOutOpen failed rc={rc} (audio will be silent)")
+        except Exception as exc:  # noqa: BLE001
+            self.log.log("SLES", f"waveOut init failed: {exc!r}")
+
+    def _sl_audio_enqueue(self, buf: int, size: int) -> None:
+        try:
+            data = self.rd(buf, size)
+        except Exception:  # noqa: BLE001
+            return
+        st = getattr(self, "_sl_audio", None)
+        if st is None:
+            rate, ch, bits = getattr(self, "_sl_pcm", (48000, 2, 16))
+            self._sl_audio_open(rate, ch, bits)
+            st = self._sl_audio
+        hwo = st.get("hwo")
+        if not hwo:
+            st["pending"] += 1
+            return
+        try:
+            bufarr = ctypes.create_string_buffer(data, len(data))
+            hdr = self._WAVEHDR()
+            hdr.lpData = ctypes.cast(bufarr, ctypes.c_void_p)
+            hdr.dwBufferLength = len(data)
+            winmm = st["winmm"]
+            winmm.waveOutPrepareHeader(hwo, ctypes.byref(hdr), ctypes.sizeof(hdr))
+            winmm.waveOutWrite(hwo, ctypes.byref(hdr), ctypes.sizeof(hdr))
+            st["hdrs"].append((hdr, bufarr))
+        except Exception as exc:  # noqa: BLE001
+            self.log.log("SLES", f"waveOutWrite failed: {exc!r}", 5)
+
+    def _sl_audio_state_change(self, state: int) -> None:
+        st = getattr(self, "_sl_audio", None)
+        if st is None:
+            return
+        hwo = st.get("hwo")
+        if not hwo:
+            return
+        winmm = st["winmm"]
+        try:
+            if state == 3:      # SL_PLAYSTATE_PLAYING
+                winmm.waveOutRestart(hwo)
+            elif state == 2:    # SL_PLAYSTATE_PAUSED
+                winmm.waveOutPause(hwo)
+            elif state == 1:    # SL_PLAYSTATE_STOPPED
+                winmm.waveOutReset(hwo)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _tick_audio(self) -> None:
+        """Poll completed waveOut buffers and fire the OpenSLES buffer-queue callback."""
+        st = getattr(self, "_sl_audio", None)
+        if st is None:
+            return
+        now = time.time()
+        if now - st.get("last_poll", 0.0) < 0.02:
+            return
+        st["last_poll"] = now
+        fired = 0
+        hwo = st.get("hwo")
+        if hwo:
+            winmm = st["winmm"]
+            keep = []
+            for hdr, bufarr in st["hdrs"]:
+                if hdr.dwFlags & 1:  # WHDR_DONE
+                    try:
+                        winmm.waveOutUnprepareHeader(hwo, ctypes.byref(hdr), ctypes.sizeof(hdr))
+                    except Exception:  # noqa: BLE001
+                        pass
+                    fired += 1
+                else:
+                    keep.append((hdr, bufarr))
+            st["hdrs"] = keep
+        elif st.get("pending", 0) > 0 and now - st.get("last_cb", 0.0) >= 0.0107:
+            fired = 1
+            st["pending"] -= 1
+        if not fired:
+            return
+        st["last_cb"] = now
+        cb = getattr(self, "_sl_qcb", 0)
+        if not cb:
+            return
+        for _ in range(min(fired, 4)):
+            try:
+                t = self.new_thread(cb, arg=getattr(self, "_sl_qitf", 0), name="slcb")
+                t.regs[1] = getattr(self, "_sl_qctx", 0)
+            except Exception:  # noqa: BLE001
+                break
 
     def _h_jni(self, name: str) -> None:
         uc = self.uc
@@ -3144,10 +3631,7 @@ class Runtime:
             self.set_x0(self._data_import(n))
             return
         if n in ("slCreateEngine",):
-            # Report the feature as unsupported (SL_RESULT_CONTENT_UNSUPPORTED=9) so the
-            # engine skips audio setup instead of calling through a NULL SLObjectItf.
-            self.log.log("SLES", "slCreateEngine(...) -> SL_RESULT_CONTENT_UNSUPPORTED (no OpenSLES implementation)", 10, key=n)
-            self.set_x0(9)
+            self._h_sl_create_engine()
             return
         if n.startswith("SL"):
             self.log.log("SLES", f"{n}(...) -> 0 (stub)", 3, key=n)
@@ -4106,6 +4590,7 @@ class Runtime:
         uc = self.uc
         while True:
             self._tick_loading()
+            self._tick_audio()
             if self.stopped:
                 break
             if on_tick is not None and not on_tick():
@@ -4270,13 +4755,16 @@ def main() -> int:
     ap.add_argument("--capture-dir", default=None, metavar="DIR",
                     help="save every frame presented by the engine (read back from the Vulkan "
                          "swapchain) as DIR/vk_0001.bmp, vk_0002.bmp, ... (at most PB_CAPTURE_MAX, default 60)")
+    ap.add_argument("--log", default=None, metavar="FILE",
+                    help="write the runtime log to FILE instead of analysis/native_runtime.log "
+                         "(use for experiments so the versioned evidence log is untouched)")
     args = ap.parse_args()
     if args.capture_dir:
         cap_dir = Path(args.capture_dir)
         cap_dir.mkdir(parents=True, exist_ok=True)
         os.environ["PB_CAPTURE_DIR"] = str(cap_dir.resolve())
 
-    log_path = ROOT / "analysis" / "native_runtime.log"
+    log_path = Path(args.log) if args.log else ROOT / "analysis" / "native_runtime.log"
     log = Logger(log_path)
     log.log("INIT", f"native_runtime prototype start, log={log_path}")
     rt = None

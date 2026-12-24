@@ -5567,6 +5567,9 @@ static void capture_swapchain_frame(VkQueue queue, const std::vector<u64>& chain
     static int enabled = -1;
     static std::string dir;
     static u64 max_frames = 60;
+    static u64 start_frame = 0;
+    static u64 stride = 1;
+    static u64 present_idx = 0;
     if (enabled < 0) {
         const char* d = getenv("PB_CAPTURE_DIR");
         if (d && *d) {
@@ -5577,11 +5580,25 @@ static void capture_swapchain_frame(VkQueue queue, const std::vector<u64>& chain
                 long v = atol(m);
                 if (v > 0) max_frames = static_cast<u64>(v);
             }
+            const char* s = getenv("PB_CAPTURE_START");
+            if (s) {
+                long v = atol(s);
+                if (v > 0) start_frame = static_cast<u64>(v);
+            }
+            const char* st = getenv("PB_CAPTURE_STRIDE");
+            if (st) {
+                long v = atol(st);
+                if (v > 0) stride = static_cast<u64>(v);
+            }
         } else {
             enabled = 0;
         }
     }
-    if (!enabled || g_state.capture_count >= max_frames) return;
+    if (!enabled) return;
+    const u64 this_present = present_idx++;
+    if (g_state.capture_count >= max_frames) return;
+    if (this_present < start_frame) return;
+    if ((this_present - start_frame) % stride != 0) return;
     if (chains.empty() || indices.empty()) return;
     if (!g_state.vk.CmdPipelineBarrier || !g_state.vk.CmdCopyImageToBuffer) return;
     size_t si = swapchain_index(chains[0]);
