@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import heapq
 import ctypes
 import lzma
 import math
@@ -23,6 +24,13 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# Prefer the locally patched LTCG Unicorn 2.1.4 build (Windows TCG fixes and
+# ~10% faster code generation) over the bundled upstream DLL. Set
+# LIBUNICORN_PATH explicitly (or PB_UNICORN_UPSTREAM=1) to override.
+_local_uc = ROOT / "tools" / "unicorn_local" / "unicorn.dll"
+if _local_uc.is_file() and not os.environ.get("LIBUNICORN_PATH") and \
+        os.environ.get("PB_UNICORN_UPSTREAM", "0") not in ("1", "true", "yes"):
+    os.environ["LIBUNICORN_PATH"] = str(_local_uc.parent)
 sys.path.insert(0, str(ROOT / "tools" / "pylib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -465,6 +473,11 @@ class Runtime:
         self.threads: dict[int, Thread] = {}
         self.cur: Thread | None = None
         self.next_tid = 1
+        # Recycle tid/TLS/stack slots when threads exit: the engine spawns
+        # thousands of short-lived helper threads during startup and gameplay,
+        # which otherwise exhaust the 256-slot TLS and stack regions.
+        self.free_tids: list[int] = []
+        self.dead_threads: dict[int, Thread] = {}
         self.last_tid = None
         self.yielded = False
         self.mutex_owner: dict[int, int] = {}
@@ -560,6 +573,112 @@ class Runtime:
             elif self._cache_mode == "save":
                 mark = self.base + 0x50f340  # t20 writes the init-ready flag here
                 uc.hook_add(UC_HOOK_CODE, self._hook_cache_save, begin=mark, end=mark)
+        # Experimental init-job output cache (opt-in, off by default). The
+        # 6-worker pool running the dispatcher at 0x52ef94 computes ~900
+        # lookup-table jobs (~11 min in TCG). Save records each job's guest
+        # writes keyed by (fn, w1, w2); load replays those writes and returns
+        # from the dispatcher directly. NOTE: job writes also depend on
+        # evolving global state, so the same key can produce different outputs
+        # across batches; this cache is therefore not enabled by default.
+        # Enable with PB_JOB_CACHE=<path> (PB_JOB_CACHE_MODE=save|load).
+        self._job_cache_path = os.environ.get("PB_JOB_CACHE", "").strip()
+        self._job_cache_mode = os.environ.get("PB_JOB_CACHE_MODE", "").strip()
+        self._job_cache: dict[tuple[int, int, int], list[tuple[int, bytes]]] = {}
+        self._job_cap: dict[int, bytearray] | None = None
+        self._job_key: tuple[int, int, int] | None = None
+        self._job_hits = 0
+        self._job_misses = 0
+        self._job_saved = 0
+        self._job_wr_hook = None
+        if self._job_cache_path:
+            jp = Path(self._job_cache_path)
+            if self._job_cache_mode != "save" and jp.exists():
+                try:
+                    self._job_cache = pickle.loads(lzma.decompress(jp.read_bytes()))
+                    self.log.log("JOBCACHE", f"loaded {len(self._job_cache)} job outputs from {jp}")
+                except Exception as exc:  # noqa: BLE001
+                    self.log.log("JOBCACHE", f"load failed: {exc!r}")
+            jd = self.base + 0x52ef94
+            jret = self.base + 0x39af9c
+            uc.hook_add(UC_HOOK_CODE, self._hook_job_entry, begin=jd, end=jd)
+            uc.hook_add(UC_HOOK_CODE, self._hook_job_exit, begin=jret, end=jret)
+
+    def _hook_job_entry(self, uc, address, size, user_data):
+        x0 = uc.reg_read(UC_ARM64_REG_X0)
+        try:
+            fn = self.rd64(x0 + 8)
+            w1 = self.rd32(x0 + 0x10)
+            w2 = self.rd32(x0 + 0x14)
+        except Exception:  # noqa: BLE001
+            return
+        key = (fn, w1, w2)
+        writes = self._job_cache.get(key)
+        if writes is not None and self._job_cache_mode != "save":
+            for addr, data in writes:
+                self.wr(addr, data)
+            lr = uc.reg_read(UC_ARM64_REG_LR)
+            t = self.cur
+            self.save_context(t, pc=lr)
+            t.state = "runnable"
+            self.yielded = True
+            uc.emu_stop()
+            self._job_hits += 1
+            return
+        # Save mode (or a load-mode miss): capture the job's guest writes.
+        self._job_misses += 1
+        self._job_key = key
+        self._job_cap = {}
+        if self._job_wr_hook is None:
+            # Cover guest image + low heap; excludes stacks (0xD0000000+).
+            # Install only while a job runs, to avoid slowing startup.
+            self._job_wr_hook = uc.hook_add(
+                UC_HOOK_MEM_WRITE, self._hook_job_write,
+                begin=IMAGE_BASE, end=HEAP_BASE + 0x1000_0000)
+
+    def _hook_job_exit(self, uc, address, size, user_data):
+        cap, key = self._job_cap, self._job_key
+        self._job_cap = None
+        self._job_key = None
+        if self._job_wr_hook is not None:
+            uc.hook_del(self._job_wr_hook)
+            self._job_wr_hook = None
+        if cap and key is not None and key not in self._job_cache:
+            # Coalesce adjacent writes into contiguous runs so replay needs only
+            # a handful of uc.mem_write calls instead of tens of thousands.
+            runs: list[tuple[int, bytes]] = []
+            for a in sorted(cap):
+                b = cap[a]
+                if runs and runs[-1][0] + len(runs[-1][1]) == a:
+                    runs[-1] = (runs[-1][0], runs[-1][1] + bytes(b))
+                else:
+                    runs.append((a, bytes(b)))
+            self._job_cache[key] = runs
+            self._job_saved += 1
+            if self._job_saved % 100 == 0:
+                self._job_cache_flush()
+
+    def _hook_job_write(self, uc, access, addr, size, value, user_data):
+        if self._job_cap is not None:
+            # Unicorn passes 8-byte write values as signed int64 in Python.
+            data = struct.pack("<Q", value & 0xFFFF_FFFF_FFFF_FFFF)[:size]
+            prev = self._job_cap.get(addr)
+            if prev is None:
+                self._job_cap[addr] = bytearray(data)
+            else:
+                prev[:len(data)] = data
+        return True
+
+    def _job_cache_flush(self):
+        if not self._job_cache_path or not self._job_cache:
+            return
+        try:
+            t0 = time.time()
+            data = lzma.compress(pickle.dumps(self._job_cache, protocol=5), preset=1)
+            Path(self._job_cache_path).write_bytes(data)
+            self.log.log("JOBCACHE", f"saved {len(self._job_cache)} job outputs "
+                                     f"({len(data)/1024:.0f} KiB, {time.time()-t0:.1f}s)")
+        except Exception as exc:  # noqa: BLE001
+            self.log.log("JOBCACHE", f"save failed: {exc!r}")
 
     def _init_cache_regions(self):
         """Return list of (start, length) guest regions holding init outputs."""
@@ -1182,7 +1301,7 @@ class Runtime:
         for t in self.threads.values():
             if t.handle == handle:
                 return t
-        return None
+        return self.dead_threads.get(handle)
 
     def block_current(self, kind: str, obj: int, ret: int = 0, mutex_reacquire: int | None = None) -> None:
         """Block the running thread as if the stub returned `ret`; stop emulation to reschedule."""
@@ -1246,14 +1365,23 @@ class Runtime:
         t.state = "runnable"
 
     def new_thread(self, pc: int, arg: int = 0, on_exit=None, name: str | None = None) -> Thread:
-        tid = self.next_tid
-        self.next_tid += 1
+        if self.free_tids:
+            tid = heapq.heappop(self.free_tids)
+        else:
+            tid = self.next_tid
+            self.next_tid += 1
         tls = TLS_BASE + 0x1000 + tid * 0x4000
         t = Thread(tid=tid, handle=0x2000 + tid, tls=tls)
         t.pc = pc
         t.regs[0] = arg & MASK64
         t.regs[30] = t.exit_sentinel
         t.sp = (STACK_BASE + STACK_SIZE - 0x1000 - tid * THREAD_STACK) & ~0xF
+        # Clear the recycled TLS slot so stale thread-specific values from the
+        # previous owner of this tid cannot leak into the new thread.
+        try:
+            self.wr(tls, b"\x00" * 0x4000)
+        except UcError:
+            pass
         t.on_exit = on_exit
         t.state = "runnable"
         if name:
@@ -1275,6 +1403,15 @@ class Runtime:
                 t.on_exit(t)
             except Exception as exc:  # noqa: BLE001
                 self.log.log("ERROR", f"on_exit of {t.name}: {exc!r}")
+        # Recycle the tid/TLS/stack slot so long sessions cannot exhaust the
+        # 256-slot regions. Keep the exited Thread object (with its retval) in
+        # dead_threads so a later pthread_join still sees it.
+        if t.tid != 0:
+            self.threads.pop(t.tid, None)
+            self.dead_threads[t.handle] = t
+            while len(self.dead_threads) > 4096:
+                self.dead_threads.pop(next(iter(self.dead_threads)))
+            heapq.heappush(self.free_tids, t.tid)
 
     def _pick_thread(self) -> Thread | None:
         # Round-robin over runnable threads, starting after the last one scheduled.
@@ -4355,10 +4492,16 @@ def main() -> int:
                            f"{HEAP_SIZE / 1048576:.0f} MB, live {rt.heap_live / 1048576:.1f} MB, "
                            f"peak live {rt.heap_max_live / 1048576:.1f} MB, blocks {len(rt._blk_addrs)}, "
                            f"free blocks {len(rt._free_sorted)}, allocs {rt.heap_alloc_count}, frees {rt.heap_free_count}")
+        if rt._job_cache_path:
+            log.log("JOBCACHE", f"hits={rt._job_hits} misses={rt._job_misses} "
+                                f"entries={len(rt._job_cache)}")
         return 0
     finally:
-        if rt is not None and rt.vk_bridge is not None:
-            rt.vk_bridge.close()
+        if rt is not None:
+            if rt._job_cache_path:
+                rt._job_cache_flush()
+            if rt.vk_bridge is not None:
+                rt.vk_bridge.close()
         log.close()
 
 

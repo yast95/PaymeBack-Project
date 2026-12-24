@@ -33,6 +33,9 @@ if not exist "%ROOT%runtime\vk_bridge\vk_bridge.dll" (
   exit /b 1
 )
 set "PYTHONIOENCODING=utf-8"
+rem Experimental init-job cache (opt-in): set PB_JOB_CACHE to a .bin path to
+rem capture/replay deterministic init-table jobs. Disabled by default while
+rem context-dependent jobs are still being validated.
 if "%~1"=="" (
   %PY% "%ROOT%runtime\a64runtime.py" --call all --timeout 900 --enable-vk-bridge --show-window --hold 0
 ) else (

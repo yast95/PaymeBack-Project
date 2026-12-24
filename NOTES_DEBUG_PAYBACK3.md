@@ -332,3 +332,92 @@ py -3 .tmp/find_callers.py 0x4050aa84
   doivent durer au moins 450 s pour voir l'assert.
 - `PB_POKE` écrit un word 32 bits (pas un byte) : `0x4537a644=1` met 1 dans le word,
   le `ldrb` lit bien 1.
+
+---
+
+## 8. Suite du 2026-12-24 (session suivante) — cache des jobs d'init & Unicorn LTCG
+
+### 8.1 Unicorn LTCG patché enfin utilisé par défaut
+- `runtime/a64runtime.py` positionne `LIBUNICORN_PATH` vers `tools/unicorn_local/unicorn.dll`
+  (build LTCG patché, 1,85 Mo) avant l'import `unicorn`. Avant ce changement, le runtime chargeait
+  le DLL upstream 9,6 Mo de `tools/pylib/unicorn/lib/` (les notes parlaient d'une installation dans
+  `C:/Users/Ramzz/...`, profil absent sur cette machine). `PB_UNICORN_UPSTREAM=1` permet de revenir
+  à l'upstream. Micro-bench sur un job : ~13,0 MIPS (LTCG) vs ~12,2 MIPS (upstream), ~7 %.
+- `tools/unicorn_local/README.txt` documente les 3 patches et la signature `CN=y.as95`.
+
+### 8.2 Solution #6 confirmée : crash post-chargement résolu
+- `PB_WAIT_INIT=1 PB_WAIT_WORLD=1` (actifs par défaut) : `.tmp/waitworld1.log` (~23 min),
+  **0 assert, 0 FAULT, 0 UCERR, 0 deadlock**, rendu continu (`vk_calls` 13 843 → 58 576 en 72 s).
+- `t1` attend le drapeau `0x4537a644` puis la table monde `count=0xd76b` avant `ROAD_CheckWorldSignature`.
+
+### 8.3 Solution #7 améliorée : cache déterministe des jobs d'init (`PB_JOB_CACHE`)
+- Le goulot ~17 min est `t20` (`0x50b494`) qui enfile ~900 jobs pur calcul via le dispatcher
+  `0x52ef94` → `0x52c710`, `0x52f604`, ... (clé `(fn, w1, w2)` lue dans la struct de job pointée par x0).
+- `PB_JOB_CACHE=<path>` (déjà activé par défaut dans `play_native.cmd` vers
+  `.runtime-data/job_cache.bin`) :
+  - **mode save** (ou cache vide / miss) : hook `UC_HOOK_MEM_WRITE` installé **dynamiquement** pendant
+    l'exécution du job uniquement (plage `[0x40000000, 0x60000000)`, hors stacks), enregistre les
+    écritures guest par clé `(fn, w1, w2)`, flush lzma+pickle toutes les 100 jobs et à la sortie.
+  - **mode load** : au dispatcher, réapplique les écritures mémorisées puis saute directement au
+    LR (`save_context(t, pc=lr); yielded=True; emu_stop()`), sans exécuter le TCG du job.
+  - Les missed en mode load sont capturés aussi → le cache se complète incrémentalement.
+- Validé sur 45 s : 35 hits / 4 misses / 39 entrées, 0 erreur, réapplique ~192 écritures/job
+  (images BSS `0x4457a278` + tampons heap `0x562cxxxx`).
+- **Avantage clé vs `PB_INIT_CACHE`** (snapshot brut data/bss+heap) : aucun pointeur hôte n'est
+  stocké, donc le cache est réutilisable entre processus sans risque de pointeurs périmés.
+- Run de construction complète en cours : `.tmp/cache_build.log` (`PB_JOB_CACHE` + `PB_INIT_CACHE`
+  save, `--hold 1300`), à valider ensuite par un run `load` (~7 min au lieu de ~23 min attendu).
+
+---
+
+## 9. Session du 2026-12-24 (fin) — 7,2 fps stables, 0 fault, 30 min, recycling des threads
+
+### 9.1 Patch Unicorn LTCG enfin chargé par défaut
+- `runtime/a64runtime.py` pose `LIBUNICORN_PATH` = `tools/unicorn_local/unicorn.dll` avant
+  `import unicorn` (`PB_UNICORN_UPSTREAM=1` pour revenir à l'upstream 9,6 Mo).
+- Jusqu'ici le runtime chargeait le DLL upstream de `tools/pylib/unicorn/lib` ; le DLL patché
+  (3 patches Windows TCG, LTCG, 1,85 Mo) était présent mais inutilisé. Micro-bench job :
+  ~13,0 MIPS vs ~12,2 MIPS (~7 %).
+
+### 9.2 Solution #6 confirmée (0 crash post-chargement)
+- `PB_WAIT_INIT=1 PB_WAIT_WORLD=1` actifs par défaut ; `.tmp/definitive.log` (hold 1800 s) :
+  **0 assert, 0 FAULT, 0 UCERR, 0 deadlock**, `table init ready after 387 wait(s)`.
+
+### 9.3 Bug réel corrigé : épuisement des slots TLS/stack (t1561)
+- `new_thread()` n'assignait jamais de `tid` libéré : `next_tid` montait à 1561, la formule
+  `tls = 0x20001000 + tid*0x4000` et `sp = ... - tid*0x20_0000` sortaient des régions
+  TLS (4 Mo / 16 Ko = 255 slots) et stack (512 Mo / 2 Mo = 256 slots) →
+  `UC_ERR_WRITE_UNMAPPED` à `0x2cdfefa0` dans `t1561` (`.tmp/clean_long.log`).
+- Fix dans `runtime/a64runtime.py` : `free_tids` (min-heap `heapq`), `dead_threads` (gardé
+  pour `pthread_join` retval, borné à 4096), `thread_by_handle` cherche les deux dicts,
+  `_on_thread_exit` recycle le tid, `new_thread` remet à zéro le bloc TLS 16 Ko du slot
+  recyclé. Validé sur un hold 40 s puis le run définitif 30 min.
+
+### 9.4 Résultat définitif (`.tmp/definitive.log`, hold 1800 s, `--autotouch`, capture)
+- **~7,2 fps soutenus** : 8 046 `vkQueuePresentKHR` / 1 115 s de rendu actif (après
+  ~685 s d'init), ~497 793 appels `vk*` au total, 0 `vk*` non implémenté.
+- Frames réelles capturées (`.tmp/finalcaps/vk_0001..0040.bmp`) : logo « A » animé du jeu
+  avec bandes colorées et spinner de chargement, `nonzeroPixels` 0 → 13 056/860 784,
+  `maxChannel` 242. Le moteur affiche donc son propre rendu Vulkan, pas un écran noir.
+- `input_events=614` (autotouch), heap live ~568 Mo / 2048 Mo, 0 faute mémoire.
+- Le plafond précédent (~0,08 fps) était mesuré sur l'écran de chargement bloqué ;
+  une fois le monde construit, l'émulation atteint ~7 fps (proche de l'objectif 10 fps).
+
+### 9.5 Cache des jobs d'init (`PB_JOB_CACHE`) — expérimental, désactivé par défaut
+- Tentative de cache par clé `(fn, w1, w2)` des écritures des ~900 jobs de `t20` (`0x52ef94`).
+- 256 entrées capturées (coalescence des écritures contiguës → 1-2 runs/job, 15 Mo lzma),
+  replay validé (35/35 hits, 0 miss sur un test court), mais **les écritures dépendent
+  de l'état global évolutif** : même `(fn,w1,w2)` produit des sorties différentes selon
+  le lot → `UC_ERR_FETCH_UNMAPPED` sur `pc=0x3e8640003e85c000` (valeurs float prises pour PC).
+- `PB_JOB_CACHE` reste opt-in (non défini par défaut dans `play_native.cmd`) ; à remplacer
+  par un snapshot des plages de tables pures filtrées des pointeurs hôte si l'on veut
+  réduire les ~11 min d'init.
+
+### 9.6 Vérification
+- `scripts/verify.ps1` : 5/5 (compile, vk coverage 93/93, stub selftest, differential fuzz,
+  C harness 3/3 CTest) après nettoyage des variables `HTTPS_PROXY`/`https_proxy` en doublon
+  (bug MSBuild de cet environnement, pas du projet).
+- V128 TCG (NEON 128 bits natif) toujours bloqué par le segfault Windows TCG vector temps ;
+  `choose_vector_type=0` (chemin scalaire) obligatoire. Piste non explorée davantage :
+  corriger l'allocateur de temps vecteur dans `qemu/tcg/tcg.c` pourrait doubler/tripler le
+  débit NEON, mais risque élevé de déstabiliser le DLL patché fonctionnel.

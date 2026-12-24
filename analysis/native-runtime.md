@@ -224,15 +224,23 @@ Notes:
 
 ## Limits and what is still missing
 
-- **Speed**: frames render and present, but at ≈0.08–0.1 fps (one frame per 10–20 s of wall time)
-  because every guest instruction is executed by Unicorn's TCG engine; start-up to the hold takes
-  ~43 s with the default native stubs and the engine's first ~150 s of hold are spent streaming
-  assets. A 45 s hold profile (`.tmp/profile_hold.out`) attributes 88% of wall time to
-  `uc.emu_start` (TCG guest execution) and ~10% to Python import hooks / Vulkan bridge, so removing
-  all Python overhead would gain at most ~1.1x. A Unicorn microbenchmark (20 M-iteration ARM64 loop)
-  shows the restricted `UC_HOOK_CODE` on `STUB_BASE` adds no overhead to other code (0.06 s with or
-  without the unrelated-range hook; a global hook would be ~600x slower). Reaching 10-30 fps is not
-  possible with this execution engine; the Android emulator with hardware acceleration
+- **Speed**: once the engine's one-time lookup-table init (`t20`, ~685 s in emulation) and world
+  generation (`t27`) finish, the render loop sustains **≈7.2 fps** (8,046 `vkQueuePresentKHR` over
+  ~1,115 s of active rendering in the 1,800 s definitive hold, `.tmp/definitive.log`) with 40
+  captured frames showing the title's animated logo/spinner. The earlier ≈0.08–0.1 fps figure was
+  measured on the loading screen before the world was built; the startup sync hooks
+  (`PB_WAIT_INIT=1`, `PB_WAIT_WORLD=1`, on by default) are what let the engine reach its render loop
+  without the `ROAD_CheckWorldSignature` assert. Startup to active rendering is ~12 min, dominated
+  by the pure-compute init jobs (~900 float-table jobs in TCG) and asset streaming; both startup and
+  the ~7 fps ceiling are TCG-bound. A 45 s hold profile (`.tmp/profile_hold.out`) attributes 88% of
+  wall time to `uc.emu_start` (TCG guest execution) and ~10% to Python import hooks / Vulkan bridge,
+  so removing all Python overhead would gain at most ~1.1x. The locally patched LTCG Unicorn DLL
+  (`tools/unicorn_local/unicorn.dll`, selected by default, ~7% faster) and V128 TCG disabled on
+  Windows (`choose_vector_type=0`, scalar path because Windows TCG vector temps segfault) bound the
+  achievable throughput. A Unicorn microbenchmark (20 M-iteration ARM64 loop) shows the restricted
+  `UC_HOOK_CODE` on `STUB_BASE` adds no overhead to other code (0.06 s with or without the
+  unrelated-range hook; a global hook would be ~600x slower). Reaching 10-30 fps is not possible
+  with this execution engine; the Android emulator with hardware acceleration
   (`scripts/enable_emulator_accel.cmd` + `play_on_pc.cmd`) is the practical playable-fps route.
 - **Audio**: OpenSLES still returns `SL_RESULT_CONTENT_UNSUPPORTED`; the engine runs silently.
 - **Java-side services** beyond the lifecycle and input events return neutral values (cloud save, Play

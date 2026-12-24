@@ -79,6 +79,16 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
 - `.gitattributes`: LF normalization for text files, binary marking for
   binaries, byte-for-byte preservation of `analysis/*.log`.
 
+### Fixed
+- `runtime/a64runtime.py`: thread/TLS/stack slot exhaustion. `new_thread()` previously assigned
+  monotonically increasing tids without ever recycling them, so the thousands of short-lived helper
+  threads spawned during startup and gameplay eventually pushed the TLS pointer
+  (`TLS_BASE + 0x1000 + tid*0x4000`, 256 slots) and stack pointer
+  (`STACK_BASE + ... - tid*THREAD_STACK`, 256 slots) out of their mapped regions, causing
+  `UC_ERR_WRITE_UNMAPPED` at tid 1561 (~20 min). Exited tids are now recycled through a min-heap
+  (`free_tids`), exited `Thread` objects (with their return value) are kept in a bounded
+  `dead_threads` map so `pthread_join` still works, and each recycled TLS block is zeroed.
+
 ### Changed
 - `scripts/play_on_pc.ps1`: detects when the game process has died 3 s after launch and prints the PairIP
   license-check diagnosis from logcat; falls back to `Process.Start` when `Start-Process` throws on
@@ -174,6 +184,19 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
   fixed. The 366,586 rejected ASTC blocks in the 900 s run are blank sentinel
   blocks in compute-generated textures (zero-filled, no crash) and their visual
   impact is not yet verified.
+- Startup sync and speed (native path): the engine's one-time lookup-table init (`t20`, ~11 min in
+  emulation) and world generation (`t27`) must complete before the main thread's
+  `ROAD_CheckWorldSignature` check, otherwise the signature assert fires on an empty record table.
+  `PB_WAIT_INIT=1` / `PB_WAIT_WORLD=1` (on by default) park `t1` until the init-ready flag and the
+  world record table are populated. `runtime/a64runtime.py` now selects the locally patched LTCG
+  Unicorn DLL (`tools/unicorn_local/unicorn.dll`, ~7% faster, `PB_UNICORN_UPSTREAM=1` to override).
+  A **1,800 s** hold with synthetic input and frame capture (`.tmp/definitive.log`) completed with
+  **0 asserts, 0 faults, 0 UCERR, 0 deadlocks**, 8,046 presents over ~1,115 s of active rendering
+  (**~7.2 fps** once the world is built), ~497,793 `vk*` calls, 0 unimplemented imports, and 40
+  captured frames showing the title's animated logo/spinner — a substantial improvement over the
+  earlier ~0.08 fps loading-screen figure. The remaining ~11 min startup and the ~7 fps ceiling are
+  both TCG-bound (vector temps disabled on Windows); `PB_JOB_CACHE` is an experimental opt-in job
+  output cache that is not enabled by default because init job writes depend on evolving global state.
 - Emulator path (`play_on_pc.cmd`): acceleration is now **enabled** (AEHD 2.2 installed by the user,
   `emulator -accel-check` → `accel: 0`, cold boot 57.5 s, host GTX 1650 Vulkan detected). The launcher
   installs all 20 splits and starts `PaybackActivity`, but the APK is wrapped with Google Play **PairIP**:
