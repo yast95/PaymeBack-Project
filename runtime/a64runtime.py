@@ -470,6 +470,16 @@ class Runtime:
         self.java_obj_class: dict[int, int] = {}
         self.jni_method_ids: dict[tuple[int, str, str, str], int] = {}
         self.jni_method_cls: dict[int, int] = {}
+        # Opt-in experiment override for neutral Java method returns, e.g.
+        # PB_JAVA_RET="GMS_isSignedIn=1,ANDROID_GetAdViewed=1". Off by default.
+        self.java_ret_override: dict[str, int] = {}
+        for tok in os.environ.get("PB_JAVA_RET", "").split(","):
+            if "=" in tok:
+                k, v = tok.split("=", 1)
+                try:
+                    self.java_ret_override[k.strip()] = int(v.strip(), 0)
+                except ValueError:
+                    pass
         self.ga_handle = 0
         self.input_log_count = 0
         self.input_event_count = 0
@@ -2167,6 +2177,15 @@ class Runtime:
                 if self.input_log_count < 300:
                     self.input_log_count += 1
                     self.log.log("INPUT", f"{obj.get('kind', 'obj')}.{info[0]}{info[1]} -> {val!r}")
+                return
+            ov = self.java_ret_override.get(info[0]) if info is not None else None
+            if ov is not None:
+                if name.endswith("FloatMethod") or name.endswith("FloatMethodV") or name.endswith("FloatMethodA"):
+                    self.ret_float(float(ov))
+                elif name.endswith("DoubleMethod") or name.endswith("DoubleMethodV") or name.endswith("DoubleMethodA"):
+                    self.ret_double(float(ov))
+                else:
+                    self.set_x0(ov & 0xFFFF_FFFF_FFFF_FFFF)
                 return
             if name.endswith("FloatMethod") or name.endswith("FloatMethodV") or name.endswith("FloatMethodA"):
                 self.ret_float(0.0)

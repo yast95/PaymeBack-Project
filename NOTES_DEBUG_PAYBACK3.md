@@ -723,9 +723,28 @@ ci-dessous ont été réellement lancées ; les résultats sont ceux observés d
       `capture_count` (bug initial corrigé : stride bloquait à 1 frame). `vk_bridge.dll` rebuild
       via MSVC (`INCLUDE`/`LIB` explicites, SDK `10.0.26100.0`) → vérifié `vk_0001..0003.bmp`
       avec `PB_CAPTURE_STRIDE=30`.
-47. Run long de progression du contenu lancé en arrière-plan (`.tmp/content_progress.log`,
-    `--hold 2400`, `--autotouch`, `PB_CAPTURE_START=8000 PB_CAPTURE_STRIDE=800 PB_CAPTURE_MAX=20`)
-    pour voir si le logo « A » finit par laisser place au menu après chargement complet des textures.
+47. Run long de progression du contenu **terminé** (`.tmp/content_progress.log`, `--hold 2400`,
+    `--autotouch`, `PB_CAPTURE_START=8000 PB_CAPTURE_STRIDE=800 PB_CAPTURE_MAX=20`) : **0 `[STOP]`/
+    `__assert2`/`FAULT`/`UCERR`** sur 40 min, `vkQueuePresentKHR x30521` (~12,7 fps),
+    `Queue.Enqueue #32400`, `RegisterNatives x23`, 0 import neutre, heap live 507,8 Mo,
+    20 frames `.tmp/content_caps/vk_0001..0020.bmp` : le logo animé « PAY A K I » (lettres qui
+    apparaissent une à une) + spinner en bas à droite, **pas de menu/jeu** même après 40 min.
+    Tous les `.amct` de textures de base (50/107) et 336 assets distincts chargés ; les 57 `.amct`
+    restants sont `Caustics*.amct`/`Sample*.amct` (spécifiques au monde), et 214 assets `NOT FOUND`
+    sont `Data/Speech/*.ama` (optionnels) + 3 `.spv` absents de `extracted/assets`.
+51. **Découverte clé sur le blocage du splash** : le jeu appelle en boucle les méthodes Java
+    `GMS_isSignedIn()Z`, `ANDROID_isUK()Z`, `ANDROID_GetAdViewed()I` via `CallBooleanMethodV`/
+    `CallIntMethodV` qui renvoient tous `0` (neutral). Ajout d'un override opt-in
+    `PB_JAVA_RET="GMS_isSignedIn=1,..."` (désactivé par défaut) dans `_h_jni`. Avec
+    `GMS_isSignedIn=1`, **le jeu passe en écriture de sauvegarde réelle** : `Backup.sav` et
+    `Payback.ini` (41 472 octets, chiffrés) écrits 309× en 240 s vs 0× sans l'override
+    (`.tmp/java_ret_test.log`). **Test long 900 s terminé** (`.tmp/java_ret_long.log`) :
+    0 `[STOP]`/`FAULT`/`UCERR`, `vkQueuePresentKHR x5433`, 5433 écritures `Backup.sav`,
+    9 frames `.tmp/java_ret_long_caps/vk_0001..0009.bmp` = toujours le logo animé « PAY A K I »
+    + spinner, **pas de menu**. Conclusion : `GMS_isSignedIn=1` déclenche l'écriture périodique
+    de la sauvegarde (1×/frame) mais ne lève pas le blocage du splash ; le gate du spinner est
+    ailleurs (probablement un service en ligne / état de compte indisponible hors ligne).
+    `PB_JAVA_RET` reste un diagnostic opt-in désactivé par défaut.
 48. `analysis/native_runtime.log` écrasé par les runs → restauré par
     `git checkout HEAD -- analysis/native_runtime.log` avant commit. Fichiers stray `t.obj`,
     `v128_crash.obj` supprimés.
@@ -740,10 +759,12 @@ ci-dessous ont été réellement lancées ; les résultats sont ceux observés d
 ### 11.5 Ce qu'il RESTE à faire (état courant)
 1. Confirmer le run long `PBS3` 1200 s : **FAIT** (0 assert/fault, 10470 presents ~8,7 fps,
    audio #11700, 60 frames logo « A »).
-2. Point 3 (contenu au-delà du logo/spinner) : run `--hold 2400 --autotouch` en cours avec
-   `PB_CAPTURE_START=8000 PB_CAPTURE_STRIDE=800` pour échantillonner les frames tardives ;
-   vérifier si le menu apparaît après chargement des 107 `.amct`, sinon tracer le blocage.
-3. Restaurer `analysis/native_runtime.log` (`git checkout HEAD -- ...`) puis committer le travail
-   validé (`runtime/a64runtime.py`, `runtime/vk_bridge/vk_bridge.cpp`, `play_native.cmd`,
-   `CHANGELOG.md`, `analysis/native-runtime.md`, `NOTES_DEBUG_PAYBACK3.md`) avec message
-   `feat(native): ...` / `fix(audio): ...` et note « AI assistance » si requis par `AGENTS.md`.
+2. Run long `--hold 2400 --autotouch` : **FAIT** (0 assert/fault, 30521 presents ~12,7 fps,
+   audio #32400, 20 frames tardives = logo « PAY A K I » + spinner, toujours pas de menu).
+3. Point 3 (contenu au-delà du splash) : **toujours ouvert**. `PB_JAVA_RET="GMS_isSignedIn=1"`
+   (commité, opt-in) débloque l'écriture de `Backup.sav`/`Payback.ini` mais le splash reste
+   affiché après 900 s. Piste suivante : identifier le flag global « frontend prêt » qui garde
+   le spinner (probablement lié aux services en ligne / au compte, voir `AGENTS.md` offline-only).
+4. Commit `d7a1cbc` « feat(native): PBS3 init snapshot, OpenSLES+WinMM audio, capture/log
+   diagnostics » + commit suivant `PB_JAVA_RET` opt-in (5/5 + CTest 3/3,
+   `analysis/native_runtime.log` restauré).

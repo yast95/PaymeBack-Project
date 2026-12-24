@@ -99,6 +99,11 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
 - `--log FILE` (runtime) and `PB_CAPTURE_START` / `PB_CAPTURE_STRIDE` (bridge): experiment-only
   diagnostics so long runs can redirect the log away from the versioned `analysis/native_runtime.log`
   and sample presented frames across the whole session instead of only the first `PB_CAPTURE_MAX`.
+- `PB_JAVA_RET` (runtime, opt-in, off by default): override neutral Java method returns during
+  experiments, e.g. `PB_JAVA_RET="GMS_isSignedIn=1,ANDROID_GetAdViewed=1"`. Setting
+  `GMS_isSignedIn=1` triggers the title's periodic `Backup.sav`/`Payback.ini` save-initialisation
+  path (5,433 frames / 900 s, 0 faults), but the startup splash/spinner still does not transition
+  to the menu, so the remaining gate is likely an online/account service.
 
 ### Fixed
 - `runtime/a64runtime.py`: thread/TLS/stack slot exhaustion. `new_thread()` previously assigned
