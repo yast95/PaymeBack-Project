@@ -13,7 +13,9 @@ from __future__ import annotations
 import argparse
 import bisect
 import ctypes
+import lzma
 import math
+import pickle
 import os
 import struct
 import sys
@@ -437,8 +439,16 @@ class Runtime:
         self.import_counts: dict[str, int] = {}
         self.unimpl: set[str] = set()
         self._rand_state = 1
+        self._rand_tbl = None
+        self._rand_fptr = 3
+        self._rand_rptr = 0
+        self._sort_jobs: dict[int, dict] = {}
         self.class_tokens: dict[str, int] = {}
         self.vk_bridge = None  # opt-in runtime/vk_bridge.py (--enable-vk-bridge)
+        self._load_start = time.time()
+        self._load_last_draw = 0.0
+        self._load_done = False
+        self._load_100_time = None
         self.java_natives: dict[int, dict[str, tuple[str, int]]] = {}
         # Minimal Java object model: tokens handed to the guest for MotionEvent /
         # KeyEvent objects and the method IDs returned by GetMethodID (stable per
@@ -478,6 +488,20 @@ class Runtime:
         if load_lib:
             self.lib = Elf(ROOT / "extracted" / "arm64" / "lib" / "arm64-v8a" / "libpayback3.so")
             self.load_elf(self.lib)
+            # Optional startup memory pokes: PB_POKE="0x4537a644=1,0x...=0x1234"
+            poke = os.environ.get("PB_POKE", "").strip()
+            if poke:
+                for tok in poke.split(","):
+                    tok = tok.strip()
+                    if not tok or "=" not in tok:
+                        continue
+                    a_s, v_s = tok.split("=", 1)
+                    pa = int(a_s.strip(), 16)
+                    pv = int(v_s.strip(), 0)
+                    if pa < IMAGE_BASE:
+                        pa += IMAGE_BASE
+                    uc.mem_write(pa, struct.pack("<I", pv & 0xFFFFFFFF))
+                    self.log.log("POKE", f"wrote 0x{pv & 0xFFFFFFFF:x} at 0x{pa:x} (rva 0x{pa - self.base:x})")
         self.setup_jni()
         uc.hook_add(UC_HOOK_CODE, self._hook_thunk, begin=STUB_BASE, end=STUB_BASE + STUB_SIZE - 1)
         uc.hook_add(UC_HOOK_MEM_INVALID, self._hook_mem_invalid)
@@ -495,6 +519,215 @@ class Runtime:
             uc.hook_add(UC_HOOK_MEM_WRITE, self._hook_watch, begin=max(wa - 0x40, 0), end=wa + wl + 0x40)
         self.setup_regs()
         self.stopped = False
+        # Optional function-entry probes: PB_PROBES="0x3a1788,0x489f44,..."
+        # Addresses are ELF vaddrs (IMAGE_BASE is added automatically).
+        self._probe_counts: dict[int, int] = {}
+        # Optional: make the main loading function (0x3a1788) wait until the engine's
+        # one-time table init thread has set its ready flag (0x4537a644).
+        # Startup synchronization (enabled by default): the engine's one-time
+        # lookup-table init (t20, ~17 min in emulation) and world generation
+        # (t27) must finish before the main thread (t1) runs the loading-loop
+        # signature check, otherwise ROAD_CheckWorldSignature asserts on an
+        # empty record table. Set PB_WAIT_INIT=0 / PB_WAIT_WORLD=0 to disable.
+        self._wait_init_hits = 0
+        if os.environ.get("PB_WAIT_INIT", "1").strip() not in ("", "0"):
+            wi = self.base + 0x3a1788
+            uc.hook_add(UC_HOOK_CODE, self._hook_wait_init, begin=wi, end=wi)
+        self._wait_world_hits = 0
+        if os.environ.get("PB_WAIT_WORLD", "1").strip() not in ("", "0"):
+            for wa in (self.base + 0x3a1be0, self.base + 0x3a2204):
+                uc.hook_add(UC_HOOK_CODE, self._hook_wait_world, begin=wa, end=wa)
+        probes = os.environ.get("PB_PROBES", "").strip()
+        if probes:
+            for tok in probes.split(","):
+                tok = tok.strip()
+                if not tok:
+                    continue
+                pa = int(tok, 16)
+                if pa < IMAGE_BASE:
+                    pa += IMAGE_BASE
+                self._probe_counts[pa] = 0
+                uc.hook_add(UC_HOOK_CODE, self._hook_probe, user_data=pa, begin=pa, end=pa)
+        # Optional init-table cache: save/restore the deterministic one-time
+        # lookup tables computed by t20 so subsequent launches skip ~17 min.
+        self._cache_path = os.environ.get("PB_INIT_CACHE", "").strip()
+        self._cache_mode = os.environ.get("PB_INIT_CACHE_MODE", "").strip()
+        self._cache_done = False
+        if self._cache_path:
+            cp = Path(self._cache_path)
+            if self._cache_mode == "load" and cp.exists():
+                self._init_cache_restore(cp)
+            elif self._cache_mode == "save":
+                mark = self.base + 0x50f340  # t20 writes the init-ready flag here
+                uc.hook_add(UC_HOOK_CODE, self._hook_cache_save, begin=mark, end=mark)
+
+    def _init_cache_regions(self):
+        """Return list of (start, length) guest regions holding init outputs."""
+        # Entire writable image (segments 2+3: data/rel.ro/bss) + heap up to bump.
+        img_lo = self.base + 0x5bb690
+        img_hi = self.base + 0x5d6400 + 0x4da8858  # 0x4537ec58
+        return [(img_lo, img_hi - img_lo), (HEAP_BASE, self.heap_ptr - HEAP_BASE)]
+
+    def _init_cache_alloc_state(self):
+        return {
+            "heap_ptr": self.heap_ptr,
+            "alloc_sizes": self.alloc_sizes,
+            "blk_addrs": self._blk_addrs,
+            "blk_sizes": self._blk_sizes,
+            "free_set": self._free_set,
+            "free_sorted": self._free_sorted,
+            "heap_live": self.heap_live,
+            "heap_max_live": self.heap_max_live,
+            "heap_alloc_count": self.heap_alloc_count,
+            "heap_free_count": self.heap_free_count,
+        }
+
+    def _hook_cache_save(self, uc, address, size, user_data):
+        if self._cache_done:
+            return
+        self._cache_done = True
+        cp = Path(self._cache_path)
+        try:
+            t0 = time.time()
+            blob = bytearray()
+            blob += pickle.dumps(self._init_cache_alloc_state(), protocol=5)
+            blob += struct.pack("<I", 0x50424331)  # magic 'PBC1'
+            for start, length in self._init_cache_regions():
+                blob += struct.pack("<QQ", start, length)
+                blob += self.rd(start, length)
+            data = lzma.compress(bytes(blob), preset=1)
+            cp.write_bytes(data)
+            self.log.log("CACHE", f"saved init snapshot to {cp} "
+                                  f"({len(data)/1048576:.1f} MB compressed, {time.time()-t0:.1f}s)")
+        except Exception as exc:  # noqa: BLE001
+            self.log.log("CACHE", f"save failed: {exc!r}")
+
+    def _init_cache_restore(self, cp: Path):
+        try:
+            t0 = time.time()
+            data = lzma.decompress(cp.read_bytes())
+            pos = 0
+            n = len(pickle.dumps(None))
+            # pickle frame length is variable; use Unpickler from a BytesIO
+            import io
+            bio = io.BytesIO(data)
+            state = pickle.load(bio)
+            pos = bio.tell()
+            self.heap_ptr = state["heap_ptr"]
+            self.alloc_sizes = state["alloc_sizes"]
+            self._blk_addrs = state["blk_addrs"]
+            self._blk_sizes = state["blk_sizes"]
+            self._free_set = state["free_set"]
+            self._free_sorted = state["free_sorted"]
+            self.heap_live = state["heap_live"]
+            self.heap_max_live = state["heap_max_live"]
+            self.heap_alloc_count = state["heap_alloc_count"]
+            self.heap_free_count = state["heap_free_count"]
+            assert struct.unpack_from("<I", data, pos)[0] == 0x50424331
+            pos += 4
+            while pos < len(data):
+                start, length = struct.unpack_from("<QQ", data, pos)
+                pos += 16
+                self.wr(start, data[pos:pos + length])
+                pos += length
+            # Skip t20's init thread entry (return immediately) and mark init done.
+            self.wr32(self.base + 0x50b494, 0xD65F03C0)  # ret
+            self.wr32(self.base + 0x537a644, 1)
+            self.log.log("CACHE", f"restored init snapshot from {cp} "
+                                  f"({time.time()-t0:.1f}s); t20 skipped, flag set")
+        except Exception as exc:  # noqa: BLE001
+            self.log.log("CACHE", f"restore failed: {exc!r}")
+
+    def _hook_wait_init(self, uc, address, size, user_data):
+        """PB_WAIT_INIT: park the caller at 0x3a1788 until the table-init flag is set."""
+        try:
+            ready = self.rd32(self.base + 0x537a644) & 0xFF
+        except Exception:  # noqa: BLE001
+            return
+        if ready:
+            self.log.log("WAIT", f"table init ready after {self._wait_init_hits} wait(s); "
+                                 f"loading loop may start")
+            return
+        self._wait_init_hits += 1
+        if self._wait_init_hits == 1 or self._wait_init_hits % 15 == 0:
+            self.log.log("WAIT", f"loading loop waiting for table init (poll #{self._wait_init_hits})")
+        t = self.cur
+        self.save_context(t, pc=address)
+        t.state = "blocked"
+        t.wait_kind = "sleep"
+        t.wait_obj = 0
+        t.wake_time = time.time() + 1.0
+        self.yielded = True
+        uc.emu_stop()
+
+    def _hook_wait_world(self, uc, address, size, user_data):
+        """PB_WAIT_WORLD: park the caller at a ROAD_CheckWorldSignature call site
+        until the world record table (count @0x445607c8) is populated."""
+        try:
+            cnt = self.rd32(self.base + 0x45607c8)
+            ptr = self.rd64(self.base + 0x45607c0)
+        except Exception:  # noqa: BLE001
+            return
+        if cnt == 0xD76B:
+            self.log.log("WAITW", f"world table ready (count={cnt}, ptr=0x{ptr:x}) after "
+                                  f"{self._wait_world_hits} wait(s); proceeding to check")
+            return
+        self._wait_world_hits += 1
+        if self._wait_world_hits == 1 or self._wait_world_hits % 20 == 0:
+            self.log.log("WAITW", f"waiting for world table (poll #{self._wait_world_hits}, "
+                                  f"count={cnt}, ptr=0x{ptr:x})")
+        if self._wait_world_hits > 600:
+            self.log.log("WAITW", "giving up after 600 polls (world table never filled)")
+            return
+        t = self.cur
+        self.save_context(t, pc=address)
+        t.state = "blocked"
+        t.wait_kind = "sleep"
+        t.wait_obj = 0
+        t.wake_time = time.time() + 1.0
+        self.yielded = True
+        uc.emu_stop()
+
+    def _hook_probe(self, uc, address, size, user_data):
+        pa = user_data
+        c = self._probe_counts.get(pa, 0) + 1
+        self._probe_counts[pa] = c
+        if c <= 40:
+            t = self.cur
+            lr = uc.reg_read(UC_ARM64_REG_LR)
+            self.log.log("PROBE", f"0x{pa - self.base:x} hit#{c} thread={t.name} "
+                                  f"x0=0x{self.x(0):x} x1=0x{self.x(1):x} x2=0x{self.x(2):x} "
+                                  f"lr=0x{lr:x} ({self.describe(lr)})")
+
+    def _backtrace(self, max_frames: int = 24) -> str:
+        """Walk the guest x29 frame-pointer chain for diagnostics."""
+        uc = self.uc
+        out = []
+        try:
+            fp = uc.reg_read(UC_ARM64_REG_FP)
+            lr = uc.reg_read(UC_ARM64_REG_LR)
+        except Exception:  # noqa: BLE001
+            return ""
+        out.append(f"lr=0x{lr:x}({self.describe(lr)})")
+        seen = set()
+        for _ in range(max_frames):
+            if fp == 0 or fp in seen or fp & 7:
+                break
+            seen.add(fp)
+            if not (STACK_BASE <= fp < STACK_BASE + STACK_SIZE):
+                break
+            try:
+                nxt = self.rd64(fp)
+                ret = self.rd64(fp + 8)
+            except Exception:  # noqa: BLE001
+                break
+            if not (IMAGE_BASE <= ret < IMAGE_BASE + 0x8000000):
+                break
+            out.append(f"0x{ret - self.base:x}({self.describe(ret)})")
+            if nxt <= fp:
+                break
+            fp = nxt
+        return " <- ".join(out)
 
     # ------------------------------------------------------------------ ELF
     def load_elf(self, elf: Elf) -> None:
@@ -602,9 +835,7 @@ class Runtime:
                 if name == "expf":
                     self._fast_expf()
                 elif name == "rand":
-                    s = (self._rand_state * 1103515245 + 12345) & 0x7FFFFFFF
-                    self._rand_state = s
-                    uc.reg_write(UC_X[0], s)
+                    uc.reg_write(UC_X[0], self._rand_next())
                 else:
                     self._h_import(name)
                 if self._yield_enabled and not self.yielded and not self.stopped:
@@ -1407,6 +1638,211 @@ class Runtime:
         fps = [self.d(i) for i in range(8)]
         return ints, fps
 
+    # ---- cooperative libc callbacks (qsort / bsearch) ---------------------
+    def _qsort_gen(self, elems):
+        """Bottom-up merge sort generator: yields (elem_a, elem_b), receives cmp result."""
+        n = len(elems)
+        src = list(elems)
+        dst = [None] * n
+        width = 1
+        while width < n:
+            for left in range(0, n, 2 * width):
+                mid = min(left + width, n)
+                right = min(left + 2 * width, n)
+                i, j, k = left, mid, left
+                while i < mid and j < right:
+                    r = yield (src[i], src[j])
+                    if r <= 0:
+                        dst[k] = src[i]
+                        i += 1
+                    else:
+                        dst[k] = src[j]
+                        j += 1
+                    k += 1
+                while i < mid:
+                    dst[k] = src[i]
+                    i += 1
+                    k += 1
+                while j < right:
+                    dst[k] = src[j]
+                    j += 1
+                    k += 1
+            src, dst = dst, src
+            width *= 2
+        return src
+
+    def _qsort_start(self, base: int, nmemb: int, size: int, compar: int) -> None:
+        self.log.log("LIBC", f"qsort(base=0x{base:x}, n={nmemb}, size={size}, compar=0x{compar:x})")
+        if nmemb <= 1 or size <= 0 or not compar:
+            return
+        try:
+            raw = self.rd(base, nmemb * size)
+        except Exception:  # noqa: BLE001
+            return
+        elems = [raw[i * size:(i + 1) * size] for i in range(nmemb)]
+        token = self.next_token
+        self.next_token += 8
+        job = {
+            "base": base, "size": size, "compar": compar,
+            "gen": self._qsort_gen(elems), "waiter": self.cur, "token": token,
+            "scratch": self.alloc(size * 2),
+        }
+        self._sort_jobs[token] = job
+        self._qsort_advance(job)
+        self.block_current("qsort", token, ret=0)
+
+    def _qsort_advance(self, job: dict, cmp_res: int | None = None) -> None:
+        try:
+            pair = next(job["gen"]) if cmp_res is None else job["gen"].send(cmp_res)
+        except StopIteration as done:
+            try:
+                self.wr(job["base"], b"".join(done.value))
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                self.free_block(job["scratch"])
+            except Exception:  # noqa: BLE001
+                pass
+            self._sort_jobs.pop(job["token"], None)
+            waiter = job["waiter"]
+            if waiter is not None and waiter.state == "blocked":
+                self._make_runnable(waiter, 0)
+            return
+        a, b = pair
+        scratch = job["scratch"]
+        size = job["size"]
+        self.wr(scratch, a)
+        self.wr(scratch + size, b)
+
+        def _cmp_done(t, _job=job):
+            r = t.retval & 0xFFFFFFFF
+            if r >= 0x80000000:
+                r -= 0x100000000
+            self._qsort_advance(_job, r)
+
+        t = self.new_thread(job["compar"], scratch, on_exit=_cmp_done, name="qsort")
+        t.regs[1] = (scratch + size) & MASK64
+
+    def _bsearch_gen(self, base: int, nmemb: int, size: int, elems):
+        lo, hi = 0, nmemb
+        while lo < hi:
+            mid = (lo + hi) // 2
+            r = yield elems[mid]
+            if r == 0:
+                return base + mid * size
+            if r < 0:
+                hi = mid
+            else:
+                lo = mid + 1
+        return 0
+
+    def _bsearch_start(self, key: int, base: int, nmemb: int, size: int, compar: int) -> None:
+        self.log.log("LIBC", f"bsearch(key=0x{key:x}, base=0x{base:x}, n={nmemb}, size={size})")
+        if nmemb <= 0 or size <= 0 or not compar:
+            self.set_x0(0)
+            return
+        try:
+            raw = self.rd(base, nmemb * size)
+        except Exception:  # noqa: BLE001
+            self.set_x0(0)
+            return
+        elems = [raw[i * size:(i + 1) * size] for i in range(nmemb)]
+        token = self.next_token
+        self.next_token += 8
+        job = {
+            "key": key, "base": base, "size": size, "compar": compar,
+            "gen": self._bsearch_gen(base, nmemb, size, elems),
+            "waiter": self.cur, "token": token, "scratch": self.alloc(size),
+        }
+        self._sort_jobs[token] = job
+        self._bsearch_advance(job)
+        self.block_current("bsearch", token, ret=0)
+
+    def _bsearch_advance(self, job: dict, cmp_res: int | None = None) -> None:
+        try:
+            elem = next(job["gen"]) if cmp_res is None else job["gen"].send(cmp_res)
+        except StopIteration as done:
+            result = done.value or 0
+            try:
+                self.free_block(job["scratch"])
+            except Exception:  # noqa: BLE001
+                pass
+            self._sort_jobs.pop(job["token"], None)
+            waiter = job["waiter"]
+            if waiter is not None and waiter.state == "blocked":
+                self._make_runnable(waiter, result)
+            return
+        scratch = job["scratch"]
+        self.wr(scratch, elem)
+
+        def _cmp_done(t, _job=job):
+            r = t.retval & 0xFFFFFFFF
+            if r >= 0x80000000:
+                r -= 0x100000000
+            self._bsearch_advance(_job, r)
+
+        t = self.new_thread(job["compar"], job["key"], on_exit=_cmp_done, name="bsearch")
+        t.regs[1] = scratch & MASK64
+
+    # ---- Android/Bionic-compatible random()/rand() -------------------------
+    # Bionic (libc/upstream-netbsd/common/lib/libc/stdlib/random.c, built with
+    # USE_BETTER_RANDOM) uses the NetBSD/BSD 31-entry additive-feedback table.
+    # rand()/srand() are aliases of random()/srandom() in bionic (bionic/rand.cpp).
+    _BIONIC_RANDTBL = (
+        0x991539b1, 0x16a5bce3, 0x6774a4cd, 0x3e01511e, 0x4e508aaa, 0x61048c05,
+        0xf5500617, 0x846b7115, 0x6a19892c, 0x896a97af, 0xdb48f936, 0x14898454,
+        0x37ffd106, 0xb58bff9c, 0x59e17104, 0xcf918a49, 0x09378c83, 0x52c7a471,
+        0x8d293ea9, 0x1f4fc301, 0xc3db71be, 0x39b44e1c, 0xf8a44ef9, 0x4c8b80b1,
+        0x19edc328, 0x87bf4bdd, 0xc9b240e5, 0xe9ee4b1b, 0x4382aee7, 0x535b6b41,
+        0xf3bec5da,
+    )
+
+    def _rand_reset(self) -> None:
+        self._rand_tbl = list(self._BIONIC_RANDTBL)
+        self._rand_fptr = 3
+        self._rand_rptr = 0
+
+    def _rand_seed(self, seed: int) -> None:
+        # srandom_unlocked(): state[0] = seed; state[i] = Park-Miller(state[i-1]).
+        st = [0] * 31
+        st[0] = seed & 0xFFFFFFFF
+        for i in range(1, 31):
+            prev = st[i - 1]
+            if prev >= 0x80000000:  # C int is signed; match truncating / and %
+                prev -= 0x100000000
+            hi = int(prev / 127773)  # truncate toward zero like C
+            lo = prev - hi * 127773
+            test = 16807 * lo - 2836 * hi
+            if test <= 0:
+                test += 0x7FFFFFFF
+            st[i] = test & 0xFFFFFFFF
+        self._rand_tbl = st
+        self._rand_fptr = 3
+        self._rand_rptr = 0
+        for _ in range(310):
+            self._rand_next()
+
+    def _rand_next(self) -> int:
+        if self._rand_tbl is None:
+            self._rand_reset()
+        st = self._rand_tbl
+        f = self._rand_fptr
+        r = self._rand_rptr
+        v = (st[f] + st[r]) & 0xFFFFFFFF
+        st[f] = v
+        val = (v >> 1) & 0x7FFFFFFF
+        f += 1
+        if f >= 31:
+            f = 0
+            r += 1
+        else:
+            r += 1
+            if r >= 31:
+                r = 0
+        self._rand_fptr = f
+        self._rand_rptr = r
+        return val
+
     def _h_import(self, name: str) -> None:
         uc = self.uc
         x = self.x
@@ -1441,16 +1877,48 @@ class Runtime:
                 if n == "__android_log_assert":
                     details = f"cond='{self.rd_cstr(x(0))}', tag='{self.rd_cstr(x(1))}', fmt='{self.rd_cstr(x(2))}'"
                 elif n == "__assert2":
-                    details = (f"file='{self.rd_cstr(x(0)).decode('utf-8', 'replace')}', line={x(1)}, "
-                               f"func='{self.rd_cstr(x(2)).decode('utf-8', 'replace')}', "
-                               f"expr='{self.rd_cstr(x(3)).decode('utf-8', 'replace')}'")
+                    fname = self.rd_cstr(x(0)).decode("utf-8", "replace")
+                    funcname = self.rd_cstr(x(2)).decode("utf-8", "replace")
+                    expr = self.rd_cstr(x(3)).decode("utf-8", "replace")
+                    details = f"file='{fname}', line={x(1)}, func='{funcname}', expr='{expr}'"
+                    if "ROAD_CheckWorldSignature" in funcname:
+                        try:
+                            b = self.base
+                            cnt = self.rd32(b + 0x45607c8)
+                            f2 = self.rd32(b + 0x45607fc)
+                            f3 = self.rd32(b + 0x4560800)
+                            f4 = self.rd32(b + 0x4560758)
+                            ptr = self.rd64(b + 0x45607c0)
+                            cap = self.rd32(b + 0x45607cc)
+                            sig = (f"SIG count={cnt} (exp {0xd76b}) f2=0x{f2:x} (exp 0x6a0e) "
+                                   f"f3=0x{f3:x} (exp 0x7f8a) f4=0x{f4:x} (exp 0x126b) "
+                                   f"cap={cap} ptr=0x{ptr:x}")
+                            if 0 < cnt <= 200000 and ptr:
+                                raw = self.rd(ptr, cnt * 0x88)
+                                h = 0x811C9DC5
+                                for off in range(0, cnt * 0x88, 0x88):
+                                    v1 = int.from_bytes(raw[off + 0x48:off + 0x4c], "little")
+                                    v2 = int.from_bytes(raw[off + 0x50:off + 0x54], "little")
+                                    v3 = int.from_bytes(raw[off + 0x2c:off + 0x30], "little")
+                                    h = ((h ^ v1) * 0x01000193) & 0xFFFFFFFF
+                                    h = ((h ^ v2) * 0x01000193) & 0xFFFFFFFF
+                                    h = ((h ^ v3) * 0x01000193) & 0xFFFFFFFF
+                                rec0 = raw[:0x88]
+                                sig += (f" | hash=0x{h:08x} (exp 0xe71157a0) "
+                                        f"rec0[2c]={int.from_bytes(rec0[0x2c:0x30],'little'):#x} "
+                                        f"rec0[48]={int.from_bytes(rec0[0x48:0x4c],'little'):#x} "
+                                        f"rec0[50]={int.from_bytes(rec0[0x50:0x54],'little'):#x}")
+                            self.log.log("STOP", sig)
+                        except Exception as sig_exc:  # noqa: BLE001
+                            self.log.log("STOP", f"SIG dump failed: {sig_exc!r}")
                 elif n == "android_set_abort_message":
                     details = f"msg='{self.rd_cstr(x(0)).decode('utf-8', 'replace')}'"
                 elif n in ("_exit", "exit"):
                     details = f"code={x(0)}"
             except Exception:  # noqa: BLE001
                 pass
-            self.log.log("STOP", f"{n} called ({details}) from {self.describe(x(30))}")
+            self.log.log("STOP", f"{n} called ({details}) from {self.describe(x(30))} "
+                                  f"[thread={self.cur.name} bt: {self._backtrace()}]")
             raise StopExecution(n)
 
         # ---- memory --------------------------------------------------
@@ -1697,9 +2165,11 @@ class Runtime:
                 v -= 1 << 64
             self.set_x0(abs(v))
             return
-        if n in ("qsort", "bsearch"):
-            self.log.log("LIBC", f"{n}(base=0x{x(0):x}, n={x(1)}, size={x(2)}) -> unhandled (returning unchanged/NULL)")
-            self.set_x0(0)
+        if n == "qsort":
+            self._qsort_start(x(0), x(1), x(2), x(3))
+            return
+        if n == "bsearch":
+            self._bsearch_start(x(0), x(1), x(2), x(3), x(4))
             return
 
         # ---- stdio / formatting -------------------------------------
@@ -2248,12 +2718,25 @@ class Runtime:
             self.log.log("DL", f"{n}(...) -> 0")
             self.set_x0(0)
             return
-        if n in ("arc4random", "random"):
+        if n == "arc4random":
             self.set_x0(0x12345678)
             return
-        if n == "srand":
-            self._rand_state = x(0) & 0x7FFFFFFF
+        if n in ("random", "rand"):
+            self.set_x0(self._rand_next())
+            return
+        if n in ("srand", "srandom"):
+            self._rand_seed(x(0))
             self.set_x0(0)
+            return
+        if n == "rand_r":
+            # bionic (netbsd rand_r.c): (*seed = *seed * 1103515245 + 12345) & RAND_MAX
+            sp = x(0)
+            if sp:
+                nv = (self.rd32(sp) * 1103515245 + 12345) & 0xFFFFFFFF
+                self.wr32(sp, nv)
+                self.set_x0(nv & 0x7FFFFFFF)
+            else:
+                self.set_x0(0)
             return
         if n in ("arc4random_buf",):
             import os as _os
@@ -3450,9 +3933,42 @@ class Runtime:
         finally:
             self._yield_enabled = False
 
+    def _tick_loading(self) -> None:
+        """Drive the native charging/progress bar during engine startup (throttled)."""
+        if self._load_done or self.vk_bridge is None:
+            return
+        now = time.time()
+        if now - self._load_last_draw < 0.12:
+            return
+        self._load_last_draw = now
+        try:
+            counts = getattr(self.vk_bridge, "call_names", {})
+            pipes = counts.get("vkCreateGraphicsPipelines", 0) if hasattr(counts, "get") else 0
+            presents = counts.get("vkQueuePresentKHR", 0) if hasattr(counts, "get") else 0
+            elapsed = now - self._load_start
+            if presents >= 3:
+                pct = 100
+                status = "Loading complete - starting game..."
+                if self._load_100_time is None:
+                    self._load_100_time = now
+                elif now - self._load_100_time > 1.5:
+                    self.vk_bridge.set_loading(-1)
+                    self._load_done = True
+                    return
+            else:
+                # Smooth time curve + real pipeline compilation progress
+                t_part = 1.0 - math.exp(-elapsed / 48.0)
+                p_part = min(pipes / 950.0, 1.0)
+                pct = max(2, min(96, int(45 * t_part + 55 * p_part)))
+                status = f"Loading game data & compiling shaders ({min(pipes, 950)}/~950)..."
+            self.vk_bridge.set_loading(pct, status)
+        except Exception:  # noqa: BLE001
+            self._load_done = True
+
     def _pump_loop(self, end: float | None, on_tick) -> None:
         uc = self.uc
         while True:
+            self._tick_loading()
             if self.stopped:
                 break
             if on_tick is not None and not on_tick():
@@ -3460,6 +3976,7 @@ class Runtime:
             now = time.time()
             if end is not None and now >= end:
                 break
+            self._timeout_timedwaits(now)
             t = self._pick_thread()
             if t is None:
                 if self._timeout_timedwaits(now):
@@ -3515,6 +4032,8 @@ class Runtime:
         main_done = False
         stop_reason = "unknown"
         while True:
+            self._tick_loading()
+            self._timeout_timedwaits(time.time())
             t = self._pick_thread()
             if t is None:
                 # Nothing runnable: let timed waits expire, otherwise deadlock.

@@ -1773,6 +1773,100 @@ static i32 host_device_ext_list(VkPhysicalDevice phys, const char* layer,
     return res;
 }
 
+// ---- Startup loading / charging bar overlay (drawn until first real frames) ----
+static int g_loading_pct = -1;           // <0 = hidden; 0..100 = visible
+static std::wstring g_loading_status = L"Starting engine...";
+static DWORD g_loading_last_draw = 0;
+
+static void vkb_fill_rect(HDC hdc, int x, int y, int w, int h, COLORREF col) {
+    RECT r{x, y, x + w, y + h};
+    HBRUSH b = CreateSolidBrush(col);
+    FillRect(hdc, &r, b);
+    DeleteObject(b);
+}
+
+static void vkb_text(HDC hdc, const wchar_t* s, const RECT& r, HFONT f, COLORREF col) {
+    HFONT old = static_cast<HFONT>(SelectObject(hdc, f));
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, col);
+    RECT tmp = r;
+    DrawTextW(hdc, s, -1, &tmp, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SelectObject(hdc, old);
+}
+
+static void draw_loading_screen(HDC hdc) {
+    if (!g_state.hwnd || g_loading_pct < 0) return;
+    RECT cr{};
+    GetClientRect(g_state.hwnd, &cr);
+    int w = cr.right - cr.left;
+    int h = cr.bottom - cr.top;
+    if (w <= 0 || h <= 0) return;
+
+    static HFONT f_title = nullptr, f_pct = nullptr, f_sub = nullptr, f_text = nullptr, f_foot = nullptr;
+    if (!f_title) {
+        f_title = CreateFontW(40, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        f_pct = CreateFontW(30, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        f_sub = CreateFontW(16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        f_text = CreateFontW(19, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+        f_foot = CreateFontW(17, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    }
+
+    vkb_fill_rect(hdc, 0, 0, w, h, RGB(13, 17, 26));
+    vkb_fill_rect(hdc, w / 2 - 120, h / 2 - 128, 240, 3, RGB(45, 180, 255));
+
+    int top_y = h / 2 - 110;
+    RECT rt{0, top_y, w, top_y + 52};
+    vkb_text(hdc, L"PaymeBack 3", rt, f_title, RGB(236, 243, 255));
+    RECT rs{0, top_y + 54, w, top_y + 84};
+    vkb_text(hdc, L"Native ARM64 Runtime  -  Loading", rs, f_sub, RGB(110, 185, 255));
+
+    int pct = std::max(0, std::min(100, g_loading_pct));
+    wchar_t pbuf[16];
+    swprintf(pbuf, 16, L"%d%%", pct);
+    RECT rp{0, top_y + 88, w, top_y + 132};
+    vkb_text(hdc, pbuf, rp, f_pct, RGB(70, 215, 255));
+
+    // Segmented charging bar (24 segments)
+    const int segs = 24;
+    int bar_w = std::min(w - 100, 640);
+    if (bar_w < 120) bar_w = w > 40 ? w - 40 : 80;
+    int bx = (w - bar_w) / 2;
+    int by = top_y + 146;
+    vkb_fill_rect(hdc, bx - 3, by - 3, bar_w + 6, 40, RGB(55, 95, 140));
+    vkb_fill_rect(hdc, bx, by, bar_w, 34, RGB(24, 31, 44));
+    int gap = 3;
+    int seg_w = (bar_w - (segs - 1) * gap) / segs;
+    int lit = (pct * segs + 50) / 100;
+    DWORD tick = GetTickCount();
+    int pulse_idx = lit < segs ? lit : -1;
+    bool pulse_on = ((tick / 180) % 2) == 0;
+    for (int i = 0; i < segs; ++i) {
+        int sx = bx + i * (seg_w + gap);
+        COLORREF c = RGB(26, 34, 48);
+        if (i < lit) {
+            c = (i < lit / 3) ? RGB(30, 150, 255) : (i < 2 * lit / 3) ? RGB(35, 190, 255) : RGB(60, 225, 255);
+        } else if (i == pulse_idx && pulse_on) {
+            c = RGB(70, 120, 160);
+        }
+        vkb_fill_rect(hdc, sx, by + 2, seg_w, 30, c);
+    }
+
+    RECT rst{0, by + 52, w, by + 82};
+    vkb_text(hdc, g_loading_status.c_str(), rst, f_text, RGB(205, 215, 230));
+
+    RECT rf{0, h - 52, w, h - 22};
+    vkb_text(hdc, L"Creator: y.as95 (Discord)", rf, f_foot, RGB(255, 205, 90));
+}
+
+static void vkb_draw_loading_now() {
+    if (!g_state.hwnd || g_loading_pct < 0) return;
+    HDC hdc = GetDC(g_state.hwnd);
+    if (!hdc) return;
+    draw_loading_screen(hdc);
+    ReleaseDC(g_state.hwnd, hdc);
+    g_loading_last_draw = GetTickCount();
+}
+
 static LRESULT CALLBACK vkb_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto push = [](int type, int x, int y, int extra) {
         if (g_state.input_queue.size() < 512) g_state.input_queue.push_back({type, x, y, extra});
@@ -1785,7 +1879,17 @@ static LRESULT CALLBACK vkb_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
     case WM_SIZE:
         g_state.client_w = LOWORD(lp);
         g_state.client_h = HIWORD(lp);
+        if (g_loading_pct >= 0) InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
+    case WM_PAINT:
+        if (g_loading_pct >= 0) {
+            PAINTSTRUCT ps{};
+            HDC hdc = BeginPaint(hwnd, &ps);
+            EndPaint(hwnd, &ps);
+            vkb_draw_loading_now();
+            return 0;
+        }
+        break;
     case WM_LBUTTONDOWN:
         SetCapture(hwnd);
         push(0, static_cast<int>(static_cast<short>(LOWORD(lp))), static_cast<int>(static_cast<short>(HIWORD(lp))), 0);
@@ -8441,7 +8545,7 @@ extern "C" __declspec(dllexport) void vkb_add_guest_region(u64 base, u64 size) {
 extern "C" __declspec(dllexport) void vkb_show_window(int show) {
     if (!g_state.hwnd) return;
     if (show) {
-        SetWindowTextW(g_state.hwnd, L"PaymeBack aarch64 runtime");
+        SetWindowTextW(g_state.hwnd, L"PaymeBack 3 Native Runtime - Creator: y.as95 (Discord)");
         ShowWindow(g_state.hwnd, SW_SHOW);
         UpdateWindow(g_state.hwnd);
         SetForegroundWindow(g_state.hwnd);
@@ -8451,6 +8555,23 @@ extern "C" __declspec(dllexport) void vkb_show_window(int show) {
                  g_state.win_width, g_state.win_height);
     } else {
         ShowWindow(g_state.hwnd, SW_HIDE);
+    }
+}
+
+extern "C" __declspec(dllexport) void vkb_set_loading(int percent, const char* status) {
+    g_loading_pct = (percent < 0) ? -1 : std::min(100, std::max(0, percent));
+    if (status && *status) {
+        int n = MultiByteToWideChar(CP_UTF8, 0, status, -1, nullptr, 0);
+        if (n > 0) {
+            std::wstring ws(static_cast<size_t>(n - 1), L'\0');
+            MultiByteToWideChar(CP_UTF8, 0, status, -1, ws.data(), n);
+            g_loading_status = ws;
+        }
+    }
+    if (g_loading_pct < 0) {
+        if (g_state.hwnd) InvalidateRect(g_state.hwnd, nullptr, TRUE);
+    } else {
+        vkb_draw_loading_now();
     }
 }
 
@@ -8466,6 +8587,9 @@ extern "C" __declspec(dllexport) int vkb_pump_messages(void) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
         if (++pumped >= 256) break;
+    }
+    if (g_loading_pct >= 0 && GetTickCount() - g_loading_last_draw >= 150) {
+        vkb_draw_loading_now();
     }
     return g_state.window_closed ? 1 : 0;
 }

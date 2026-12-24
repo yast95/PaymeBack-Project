@@ -474,6 +474,19 @@ class VulkanBridge:
         except Exception:  # noqa: BLE001
             return False
 
+    def set_loading(self, percent: int, text: str = "") -> None:
+        """Show (0..100) or hide (-1) the native loading/charging bar overlay."""
+        dll = self.native_dll
+        if dll is None or not hasattr(dll, "vkb_set_loading"):
+            return
+        try:
+            fn = dll.vkb_set_loading
+            fn.argtypes = [ctypes.c_int, ctypes.c_char_p]
+            fn.restype = None
+            fn(int(percent), text.encode("utf-8", "replace"))
+        except Exception:  # noqa: BLE001
+            pass
+
     def poll_input(self) -> list[tuple[int, int, int, int]]:
         """Drain queued window input events as (type, x, y, extra) tuples.
 
