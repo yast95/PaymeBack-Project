@@ -13,6 +13,7 @@ rem   PB_SURFACE_W=2400 PB_SURFACE_H=1080   render at the game's design resoluti
 rem   PB_WINDOW_W=2400 PB_WINDOW_H=1080     set the window client size
 rem   PB_INIT_CACHE=<path>                  opt-in experimental init snapshot load
 rem   PB_INIT_CACHE_MODE=save               capture an init-table snapshot (diagnostic)
+rem   --profile                              scheduler profiler (loading/render reports, FPS, overhead)
 set "ROOT=%~dp0"
 set "PY="
 where py >nul 2>nul && set "PY=py -3"

@@ -320,6 +320,228 @@ class Logger:
             self.fh.close()
 
 
+class Profiler:
+    """Opt-in low-overhead profiler for the cooperative scheduler.
+
+    No per-instruction UC_HOOK_CODE: that would slow Unicorn's TCG by an order
+    of magnitude. Instead PC samples come from thread-slice boundaries, import
+    thunk calls and optional periodic emu_start timeouts (which interrupt long
+    slices and resume the same thread, so scheduling stays cooperative).
+
+    Three disjoint CPU/wall categories are reported:
+      * exec_s: emulation time in productive slices, per guest thread;
+      * spin_s: emulation time in short-slice yield loops that resume at the
+        same PC (spin-wait loops), tracked separately by PC;
+      * wait_s: wall time threads spend in `blocked` state, by wait_kind
+        (summed over threads, so it can exceed wall time on multi-thread runs).
+    Profiler instrumentation itself is timed with perf_counter() and reported.
+    """
+
+    WORLD_MARKER_OFF = 0x44920A4
+    WORLD_MARKER_VAL = 0x3F7FBE77
+
+    def __init__(self, threads: dict[int, Thread], directory: Path,
+                 sample_us: int = 50000, preempt: bool = True):
+        self.threads = threads
+        self.directory = directory
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.sample_us = max(1000, sample_us)
+        self.preempt = preempt
+        self.overhead_s = 0.0
+        self.overhead_calls = 0
+        self.desc_cache: dict[int, str] = {}
+        now = time.perf_counter()
+        self._last_check = now
+        self._phase_overhead = 0.0
+        self.reset_phase("loading", now)
+
+    def begin(self) -> float:
+        return time.perf_counter()
+
+    def end(self, t0: float) -> None:
+        self.overhead_s += time.perf_counter() - t0
+        self.overhead_calls += 1
+
+    def desc(self, rt, pc: int) -> str:
+        d = self.desc_cache.get(pc)
+        if d is None:
+            d = rt.describe(pc)
+            self.desc_cache[pc] = d
+        return d
+
+    def reset_phase(self, phase: str, now: float | None = None) -> None:
+        now = time.perf_counter() if now is None else now
+        self.phase = phase
+        self.start = now
+        self.wall_s = 0.0
+        self.guest_s = 0.0
+        self.host_s = 0.0
+        self.exec_s: dict[str, float] = {}
+        self.exec_slices: dict[str, int] = {}
+        self.spin_s: dict[str, float] = {}
+        self.spin_pc_s: dict[int, float] = {}
+        self.spin_pc_count: dict[int, int] = {}
+        self.wait_s: dict[str, float] = {}
+        self.wait_ticks: dict[str, int] = {}
+        self.pc_samples: dict[int, int] = {}
+        self.spin_samples: dict[int, int] = {}
+        self.thunk_counts: dict[str, int] = {}
+        self.slices = 0
+        self.spin_slices = 0
+        self.preempts = 0
+        self.samples = 0
+        self.presents_start = 0
+        self.presents_end = 0
+        self.cur_slice_samples: list[int] | None = None
+        self._slice_start_pc = 0
+        self._slice_t0 = now
+        self._last_slice_start_pc: dict[str, int] = {}
+        self._phase_overhead = self.overhead_s
+
+    def tick(self, dt: float, slice_dt: float) -> None:
+        """Attribute one scheduler interval to blocked waits and host time."""
+        self.wall_s += dt
+        self.guest_s += slice_dt
+        self.host_s += max(0.0, dt - slice_dt)
+        for th in self.threads.values():
+            if th.state == "blocked":
+                k = th.wait_kind or "unknown"
+                self.wait_s[k] = self.wait_s.get(k, 0.0) + dt
+                self.wait_ticks[k] = self.wait_ticks.get(k, 0) + 1
+
+    def on_slice_start(self, start_pc: int) -> None:
+        self.cur_slice_samples = [start_pc]
+        self._slice_start_pc = start_pc
+        self._slice_t0 = time.perf_counter()
+
+    def on_sample(self, pc: int) -> None:
+        if self.cur_slice_samples is not None:
+            self.cur_slice_samples.append(pc)
+
+    def on_slice_end(self, t: Thread, pc: int, yielded: bool, blocked: bool) -> float:
+        dt = time.perf_counter() - self._slice_t0
+        self.slices += 1
+        if self.cur_slice_samples is None:
+            self.cur_slice_samples = [pc]
+        else:
+            self.cur_slice_samples.append(pc)
+        name = t.name
+        prev_start = self._last_slice_start_pc.get(name)
+        # A short slice that yielded without blocking and resumes at the same PC
+        # is a cooperative spin-wait loop (sb/yield/nanosleep polling).
+        spin = (yielded and not blocked and dt < 0.05 and
+                prev_start is not None and abs(t.pc - prev_start) <= 16)
+        self._last_slice_start_pc[name] = self._slice_start_pc
+        samples = self.cur_slice_samples
+        self.cur_slice_samples = None
+        self.samples += len(samples)
+        if spin:
+            self.spin_slices += 1
+            self.spin_s[name] = self.spin_s.get(name, 0.0) + dt
+            self.spin_pc_s[pc] = self.spin_pc_s.get(pc, 0.0) + dt
+            self.spin_pc_count[pc] = self.spin_pc_count.get(pc, 0) + 1
+            for s in samples:
+                self.spin_samples[s] = self.spin_samples.get(s, 0) + 1
+        else:
+            self.exec_s[name] = self.exec_s.get(name, 0.0) + dt
+            self.exec_slices[name] = self.exec_slices.get(name, 0) + 1
+            for s in samples:
+                self.pc_samples[s] = self.pc_samples.get(s, 0) + 1
+        return dt
+
+    def _presents(self, rt) -> int:
+        vb = getattr(rt, "vk_bridge", None)
+        if vb is None:
+            return 0
+        return vb.call_names.get("vkQueuePresentKHR", 0)
+
+    def maybe_switch_phase(self, rt, log, now: float) -> bool:
+        if self.phase != "loading" or now - self._last_check < 1.0:
+            return False
+        self._last_check = now
+        try:
+            marker = rt.rd32(rt.base + self.WORLD_MARKER_OFF)
+        except Exception:  # noqa: BLE001
+            return False
+        if marker != self.WORLD_MARKER_VAL:
+            return False
+        self.write_report(rt, log, "loading", completed=True)
+        self.reset_phase("render", now)
+        self.presents_start = self._presents(rt)
+        log.log("PROF", "world completion marker reached -> switched to render phase")
+        return True
+
+    def write_report(self, rt, log, phase: str, completed: bool = True,
+                     reason: str = "") -> None:
+        now = time.perf_counter()
+        self.wall_s = max(self.wall_s, now - self.start)
+        self.guest_s = sum(self.exec_s.values()) + sum(self.spin_s.values())
+        self.host_s = max(0.0, self.wall_s - self.guest_s)
+        self.presents_end = self._presents(rt)
+        presents = max(0, self.presents_end - self.presents_start)
+        fps = presents / self.wall_s if self.wall_s > 0 else 0.0
+        ov = max(0.0, self.overhead_s - self._phase_overhead)
+        ov_pct = 100.0 * ov / self.wall_s if self.wall_s > 0 else 0.0
+
+        def top_funcs(pc_map: dict[int, int], n: int = 18) -> list[tuple[str, int]]:
+            agg: dict[str, int] = {}
+            for pc, cnt in pc_map.items():
+                nm = self.desc(rt, pc)
+                agg[nm] = agg.get(nm, 0) + cnt
+            return sorted(agg.items(), key=lambda kv: -kv[1])[:n]
+
+        lines = [
+            f"=== PROFILE REPORT: {phase} "
+            f"({'completed' if completed else 'incomplete'}"
+            + (f', {reason}' if reason else '') + ") ===",
+            f"wall_s={self.wall_s:.2f} guest_s={self.guest_s:.2f} "
+            f"host_s={self.host_s:.2f} (scheduler+shims+idle sleep)",
+            f"FPS={fps:.3f} (vkQueuePresentKHR delta={presents} over {self.wall_s:.2f}s)",
+            f"profiler_overhead_s={ov:.3f} ({ov_pct:.3f}% of wall, {self.overhead_calls} instrumentation calls) "
+            f"sample_us={self.sample_us} preempt={int(self.preempt)}",
+            f"slices={self.slices} preempt_samples={self.preempts} "
+            f"pc_samples={self.samples} (productive={self.samples - sum(self.spin_samples.values())}, "
+            f"spin={sum(self.spin_samples.values())})",
+            "",
+            "BLOCKED WAITS (wall time summed over threads, by wait_kind):",
+        ]
+        for k, v in sorted(self.wait_s.items(), key=lambda kv: -kv[1]):
+            lines.append(f"  {k:14s} {v:9.2f}s  ({self.wait_ticks.get(k, 0)} scheduler ticks)")
+        if not self.wait_s:
+            lines.append("  (none)")
+        lines += ["", "SPIN-WAIT LOOPS (emulation CPU time in short-slice yield loops):",
+                  f"  total={sum(self.spin_s.values()):.2f}s  spin_slices={self.spin_slices}  "
+                  f"by_thread=" + ", ".join(f"{k}:{v:.2f}s" for k, v in
+                                            sorted(self.spin_s.items(), key=lambda kv: -kv[1])[:12])]
+        for pc, v in sorted(self.spin_pc_s.items(), key=lambda kv: -kv[1])[:12]:
+            lines.append(f"  0x{pc:x} {self.desc(rt, pc):48s} {v:8.2f}s  "
+                         f"{self.spin_pc_count.get(pc, 0)} slices "
+                         f"{self.spin_samples.get(pc, 0)} samples")
+        lines += ["", "GUEST THREADS BY EMULATION TIME (exec = productive, spin = spin-wait loops):"]
+        totals = {k: self.exec_s.get(k, 0.0) + self.spin_s.get(k, 0.0)
+                  for k in set(self.exec_s) | set(self.spin_s)}
+        for nm, v in sorted(totals.items(), key=lambda kv: -kv[1])[:30]:
+            lines.append(f"  {nm:10s} {v:9.2f}s  exec={self.exec_s.get(nm, 0.0):8.2f}s "
+                         f"spin={self.spin_s.get(nm, 0.0):8.2f}s "
+                         f"slices={self.exec_slices.get(nm, 0):7d}")
+        if not totals:
+            lines.append("  (none)")
+        lines += ["", "TOP FUNCTIONS BY PRODUCTIVE PC SAMPLES:"]
+        for nm, v in top_funcs(self.pc_samples):
+            lines.append(f"  {v:8d}  {nm}")
+        lines += ["", "TOP IMPORT THUNKS BY CALLS:"]
+        for nm, v in sorted(self.thunk_counts.items(), key=lambda kv: -kv[1])[:20]:
+            lines.append(f"  {v:8d}  {nm}")
+        lines.append("")
+
+        text = "\n".join(lines)
+        path = self.directory / f"prof_{phase}.txt"
+        path.write_text(text, encoding="utf-8")
+        for line in lines:
+            log.log("PROF", line)
+        log.log("PROF", f"report written to {path}")
+
+
 class Thread:
     """A cooperative user-mode thread: saved aarch64 context + its own stack/TLS."""
 
@@ -504,6 +726,17 @@ class Runtime:
         self.handles: dict[int, Thread] = {}
         self.last_tid = None
         self.yielded = False
+        # Opt-in scheduler profiler (--profile / PB_PROFILE=1). Off by default:
+        # zero instrumentation cost in normal runs.
+        self._pin_thread: Thread | None = None
+        self.prof: Profiler | None = None
+        if os.environ.get("PB_PROFILE", "").strip() not in ("", "0"):
+            pdir = Path(os.environ.get("PB_PROFILE_DIR", "").strip()
+                        or (ROOT / ".runtime-data" / "profile"))
+            p_us = int(os.environ.get("PB_PROF_SAMPLE_US", "50000") or "50000")
+            preempt = os.environ.get("PB_PROF_PREEMPT", "1").strip() not in ("", "0")
+            self.prof = Profiler(self.threads, pdir, sample_us=p_us, preempt=preempt)
+            self.log.log("PROF", f"enabled: dir={pdir} sample_us={p_us} preempt={int(preempt)}")
         self.mutex_owner: dict[int, int] = {}
         self.mutex_count: dict[int, int] = {}
         self.mutex_waiters: dict[int, list[Thread]] = {}
@@ -581,6 +814,13 @@ class Runtime:
         if self._world_watch:
             uc.hook_add(UC_HOOK_MEM_WRITE, self._hook_world_sync_write,
                         begin=self.base + 0x4492058, end=self.base + 0x449205b)
+        # Opt-in dynamic watch for the NULL table pointers seen in the
+        # post-signature streaming crash (0x537a760 / 0x537a838).
+        self._table_watch = os.environ.get("PB_WATCH_TABLE", "").strip() == "1"
+        if self._table_watch:
+            uc.hook_add(UC_HOOK_MEM_WRITE, self._hook_table_write,
+                        begin=self.base + 0x537a740, end=self.base + 0x537a840)
+            self._table_watch_count = 0
         if probes:
             for tok in probes.split(","):
                 tok = tok.strip()
@@ -935,7 +1175,7 @@ class Runtime:
         t = self.cur
         self.save_context(t, pc=address)
         t.state = "blocked"
-        t.wait_kind = "sleep"
+        t.wait_kind = "poll_init"
         t.wait_obj = 0
         t.wake_time = time.time() + 1.0
         self.yielded = True
@@ -982,7 +1222,7 @@ class Runtime:
         t = self.cur
         self.save_context(t, pc=address)
         t.state = "blocked"
-        t.wait_kind = "sleep"
+        t.wait_kind = "poll_world"
         t.wait_obj = 0
         t.wake_time = time.time() + 1.0
         self.yielded = True
@@ -1006,6 +1246,20 @@ class Runtime:
                      f"write[{size}] off=0x{rel:x} (byte05a={addr <= self.base + 0x449205a < addr + size}) "
                      f"val=0x{v:x} thread={self.cur.name if self.cur else '?'} "
                      f"pc=0x{uc.reg_read(UC_ARM64_REG_PC):x} bt={self._backtrace(10)}", 200)
+
+    def _hook_table_write(self, uc, access, addr, size, value, user_data):
+        """Log writes touching the streaming table pointers 0x537a760 / 0x537a838."""
+        for off in (0x537a760, 0x537a838):
+            if addr <= off < addr + size:
+                self._table_watch_count += 1
+                v = value & ((1 << (size * 8)) - 1)
+                self.log.log("TWATCH",
+                             f"#{self._table_watch_count} write[{size}] off=0x{off:x} val=0x{v:x} "
+                             f"thread={self.cur.name if self.cur else '?'} "
+                             f"pc=0x{uc.reg_read(UC_ARM64_REG_PC):x} "
+                             f"({self.describe(uc.reg_read(UC_ARM64_REG_PC))}) "
+                             f"bt={self._backtrace(12)}", 400, key=f"tbl_{off:x}")
+                return
 
     def _waitgraph_dump(self, log):
         """Log exact join/mutex dependency edges for all blocked threads."""
@@ -1158,6 +1412,12 @@ class Runtime:
         if idx >= len(self.thunks):
             return
         kind, name = self.thunks[idx]
+        prof = self.prof
+        if prof is not None:
+            tp = prof.begin()
+            prof.thunk_counts[name] = prof.thunk_counts.get(name, 0) + 1
+            prof.on_sample(uc.reg_read(UC_ARM64_REG_LR))
+            prof.end(tp)
         try:
             if kind == "jni":
                 self._h_jni(name)
@@ -1443,6 +1703,8 @@ class Runtime:
                         return f"native stub {nm}"
                 return "native stub"
             return "-"
+        if self.lib is None:
+            return f"lib+0x{addr - self.base:x}"
         off = addr - self.base
         best = None
         for name, (val, typ) in self.lib.export.items():
@@ -1663,6 +1925,12 @@ class Runtime:
         return False
 
     def _pick_thread(self) -> Thread | None:
+        # A profiler preemption tick resumes the same thread (never switches at
+        # an arbitrary instruction) so cooperative state stays consistent.
+        pin = self._pin_thread
+        self._pin_thread = None
+        if pin is not None and pin.state == "runnable" and pin.tid in self.threads:
+            return pin
         # Round-robin over runnable threads, starting after the last one scheduled.
         tids = sorted(self.threads)
         start = 0
@@ -1688,7 +1956,7 @@ class Runtime:
                 t.wake_time = None
                 self._make_runnable(t, 110)  # ETIMEDOUT
                 woke = True
-            elif t.wait_kind == "sleep":
+            elif t.wait_kind in ("sleep", "poll_init", "poll_world"):
                 t.wake_time = None
                 self._make_runnable(t, 0)
                 woke = True
@@ -4717,6 +4985,32 @@ class Runtime:
             self.java_obj_class.pop(key_tok, None)
         return rc
 
+    def _prof_tick(self, dt: float, slice_dt: float) -> None:
+        prof = self.prof
+        if prof is None:
+            return
+        tp = prof.begin()
+        prof.tick(dt, slice_dt)
+        prof.maybe_switch_phase(self, self.log, time.perf_counter())
+        prof.end(tp)
+
+    def _prof_slice_start(self, start_pc: int) -> None:
+        prof = self.prof
+        if prof is None:
+            return
+        tp = prof.begin()
+        prof.on_slice_start(start_pc)
+        prof.end(tp)
+
+    def _prof_slice_end(self, t: Thread, pc: int, yielded: bool, blocked: bool) -> float:
+        prof = self.prof
+        if prof is None:
+            return 0.0
+        tp = prof.begin()
+        dt = prof.on_slice_end(t, pc, yielded, blocked)
+        prof.end(tp)
+        return dt
+
     def pump(self, duration_s: float | None = None, on_tick=None) -> None:
         """Keep the guest scheduler running cooperatively.
 
@@ -4771,7 +5065,14 @@ class Runtime:
 
     def _pump_loop(self, end: float | None, on_tick) -> None:
         uc = self.uc
+        prof = self.prof
+        last_ts = time.perf_counter()
+        last_slice_dt = 0.0
         while True:
+            ts = time.perf_counter()
+            if prof is not None:
+                self._prof_tick(ts - last_ts, last_slice_dt)
+            last_ts = ts
             self._tick_loading()
             self._tick_audio()
             if self.stopped:
@@ -4791,25 +5092,39 @@ class Runtime:
                     time.sleep(max(0.0, min(nxt - now, 0.01)))
                     continue
                 break  # all threads blocked and nothing pending
+            start_pc = t.pc
             self._restore_for_slice(t)
             self.last_tid = t.tid
             self.yielded = False
             until = SENTINEL if t.tid == 0 else t.exit_sentinel
+            self._prof_slice_start(start_pc)
+            s0 = time.perf_counter()
             try:
-                # timeout=0: run until the thread blocks/yields or exits.
-                uc.emu_start(t.pc, until, timeout=0)
+                # With the profiler on, cap one slice at sample_us so long
+                # compute loops produce periodic PC samples without switching
+                # to another guest thread.
+                uc.emu_start(t.pc, until,
+                             timeout=prof.sample_us if (prof is not None and prof.preempt) else 0)
             except UcError as exc:
                 pc = uc.reg_read(UC_ARM64_REG_PC)
                 self.log.log("UCERR", f"{exc} at pc=0x{pc:x} ({self.describe(pc)}) in {t.name}")
                 self.stopped = True
                 break
+            slice_dt = time.perf_counter() - s0
             pc = uc.reg_read(UC_ARM64_REG_PC)
+            if prof is not None:
+                tp = prof.begin()
+                prof.on_sample(pc)
+                prof.end(tp)
             if self.stopped:
                 self.save_context(t, pc=pc)
+                last_slice_dt = self._prof_slice_end(t, pc, self.yielded, False)
                 break
             if self.yielded:
+                last_slice_dt = self._prof_slice_end(t, pc, True, t.state == "blocked")
                 continue
             if pc == until:
+                last_slice_dt = self._prof_slice_end(t, pc, False, False)
                 if t.live_ctx:
                     # Context stays live in Unicorn; only the return value is
                     # needed by the exit callback.
@@ -4830,6 +5145,13 @@ class Runtime:
                 continue
             self.save_context(t, pc=pc)
             t.live_ctx = False
+            last_slice_dt = self._prof_slice_end(t, pc, False, False)
+            if prof is not None and prof.preempt and slice_dt >= prof.sample_us * 0.8e-6:
+                # Periodic sample tick: resume this same thread, do not switch.
+                tp = prof.begin()
+                prof.preempts += 1
+                prof.end(tp)
+                self._pin_thread = t
 
     def call(self, addr: int, argc: int = 0, args: list[int] | None = None, timeout_s: float = 20.0,
              stack_args: list[int] | None = None, float_args: list[float] | None = None) -> int:
@@ -4843,7 +5165,14 @@ class Runtime:
         main = self.threads[0]
         main_done = False
         stop_reason = "unknown"
+        prof = self.prof
+        last_ts = time.perf_counter()
+        last_slice_dt = 0.0
         while True:
+            ts = time.perf_counter()
+            if prof is not None:
+                self._prof_tick(ts - last_ts, last_slice_dt)
+            last_ts = ts
             self._tick_loading()
             self._timeout_timedwaits(time.time())
             t = self._pick_thread()
@@ -4868,27 +5197,41 @@ class Runtime:
             if remaining <= 0:
                 stop_reason = "timeout"
                 break
+            start_pc = t.pc
             self._restore_for_slice(t)
             self.last_tid = t.tid
             self.yielded = False
             until = SENTINEL if t is main else t.exit_sentinel
+            self._prof_slice_start(start_pc)
+            slice_us = int(max(remaining, 0.001) * 1_000_000)
+            if prof is not None and prof.preempt:
+                slice_us = min(slice_us, prof.sample_us)
+            s0 = time.perf_counter()
             try:
-                uc.emu_start(t.pc, until, timeout=int(max(remaining, 0.001) * 1_000_000))
+                uc.emu_start(t.pc, until, timeout=slice_us)
             except UcError as exc:
                 pc = uc.reg_read(UC_ARM64_REG_PC)
                 self.log.log("UCERR", f"{exc} at pc=0x{pc:x} ({self.describe(pc)}) in {t.name}")
                 self.stopped = True
                 stop_reason = f"fault in {t.name}"
                 break
+            slice_dt = time.perf_counter() - s0
             pc = uc.reg_read(UC_ARM64_REG_PC)
+            if prof is not None:
+                tp = prof.begin()
+                prof.on_sample(pc)
+                prof.end(tp)
             if self.stopped:
                 self.save_context(t, pc=pc)
+                last_slice_dt = self._prof_slice_end(t, pc, self.yielded, False)
                 stop_reason = f"stopped in {t.name}"
                 break
             if self.yielded:
                 # Context already saved by the blocking/yielding stub.
+                last_slice_dt = self._prof_slice_end(t, pc, True, t.state == "blocked")
                 continue
             if pc == until:
+                last_slice_dt = self._prof_slice_end(t, pc, False, False)
                 if t.live_ctx:
                     t.regs[0] = uc.reg_read(UC_ARM64_REG_X0)
                     t.pc = pc
@@ -4904,6 +5247,13 @@ class Runtime:
             # Wall-clock timeout inside a single thread slice.
             self.save_context(t, pc=pc)
             t.live_ctx = False
+            last_slice_dt = self._prof_slice_end(t, pc, False, False)
+            if prof is not None and prof.preempt and slice_dt >= prof.sample_us * 0.8e-6:
+                tp = prof.begin()
+                prof.preempts += 1
+                prof.end(tp)
+                self._pin_thread = t
+                continue
             stop_reason = f"timeout in {t.name} at 0x{pc:x} ({self.describe(pc)})"
             break
         dt = time.time() - t0
@@ -4957,7 +5307,26 @@ def main() -> int:
                     help="after the lifecycle, call these PaybackActivity native callbacks "
                          "from the emulated Java side (e.g. GAME_OnlinePermissionNotRequired). "
                          "Also settable with PB_JAVA_CALLBACKS; off by default.")
+    ap.add_argument("--profile", action="store_true",
+                    help="opt-in scheduler profiler: per-thread emulation time, PC samples, "
+                         "blocked waits and spin loops separated, two reports (loading / render) "
+                         "plus FPS and profiler overhead (PB_PROFILE=1)")
+    ap.add_argument("--profile-dir", default=None, metavar="DIR",
+                    help="directory for prof_loading.txt / prof_render.txt "
+                         "(default .runtime-data/profile; PB_PROFILE_DIR)")
+    ap.add_argument("--profile-sample-us", type=int, default=50000, metavar="US",
+                    help="periodic PC sampling interval in microseconds (PB_PROF_SAMPLE_US)")
+    ap.add_argument("--profile-no-preempt", action="store_true",
+                    help="disable periodic emu_start timeouts; sample only at slice boundaries")
     args = ap.parse_args()
+    if args.profile:
+        os.environ["PB_PROFILE"] = "1"
+    if args.profile_dir:
+        os.environ["PB_PROFILE_DIR"] = args.profile_dir
+    if args.profile:
+        os.environ["PB_PROF_SAMPLE_US"] = str(args.profile_sample_us)
+        if args.profile_no_preempt:
+            os.environ["PB_PROF_PREEMPT"] = "0"
     if args.capture_dir:
         cap_dir = Path(args.capture_dir)
         cap_dir.mkdir(parents=True, exist_ok=True)
@@ -5233,6 +5602,15 @@ def main() -> int:
         if rt._job_cache_path:
             log.log("JOBCACHE", f"hits={rt._job_hits} misses={rt._job_misses} "
                                 f"entries={len(rt._job_cache)}")
+        if rt.prof is not None:
+            if rt.prof.phase == "loading":
+                rt.prof.write_report(rt, log, "loading", completed=False,
+                                     reason="world completion marker not reached")
+                rt.prof.write_report(rt, log, "render", completed=False,
+                                     reason="world not built; render phase never started")
+            else:
+                rt.prof.write_report(rt, log, "render", completed=True,
+                                     reason="run ended")
         return 0
     finally:
         if rt is not None:
