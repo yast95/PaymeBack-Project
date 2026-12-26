@@ -9,6 +9,18 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
 ## Unreleased
 
 ### Added
+- `runtime/a64runtime.py`: opt-in scheduler profiler (`--profile` / `PB_PROFILE=1`,
+  `PB_PROFILE_DIR`, `PB_PROF_SAMPLE_US`). Reports per-guest-thread emulation time, PC samples
+  (slice boundaries and import-thunk caller LR), blocked waits by `wait_kind` separated from
+  short-slice spin-wait loops, FPS from `vkQueuePresentKHR`, and measured profiler self-overhead
+  in two phases (`prof_loading.txt` until the world completion marker, then `prof_render.txt`).
+  Overhead measured at 0.32% over a 92.6 s run. Also adds `PB_WATCH_TABLE=1` narrow write watch
+  on the two NULL table pointers seen in the post-signature streaming crash.
+- `runtime/a64runtime.py`: versioned init-job output cache (`PB_JOB_CACHE`, `PB_JOB_CACHE_MODE`).
+  Keys include the SHA-256 of `libpayback3.so` and the input checksum; cached entries use a v2
+  format and every loaded entry is verified against a normal computation on first use (plus
+  periodic drift checks), replacing mismatches with freshly computed output. Still opt-in and
+  off by default.
 - `runtime/arm64_stubs.py`: hand-assembled aarch64 implementations of the hottest imported libc/libm
   functions (`expf`, `sincosf`, `sinf`, `cosf`, `powf`, `memcpy`, `memmove`, `memset`, `memcmp`,
   `strncmp`, `strlen`, `strcmp`), mapped outside the hooked thunk page so calls run in Unicorn's
@@ -116,6 +128,11 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
   `dead_threads` map so `pthread_join` still works, and each recycled TLS block is zeroed.
 
 ### Changed
+- `runtime/a64runtime.py`: `PB_WAIT_INIT` / `PB_WAIT_WORLD` now wait for the world completion marker
+  `[0x44920a4]==0x3f7fbe77` in addition to the record count, and `qsort` reuses one comparator guest
+  thread per sort with a live-register fast path (~15x faster sorts). Profiler periodic `emu_start`
+  preemption is diagnostic-only (`--profile-preempt` / `PB_PROF_PREEMPT=1`) and off by default:
+  finite Unicorn timeouts on the patched Windows LTCG build alter guest state during Vulkan init.
 - `scripts/play_on_pc.ps1`: detects when the game process has died 3 s after launch and prints the PairIP
   license-check diagnosis from logcat; falls back to `Process.Start` when `Start-Process` throws on
   duplicate-case environment variables. When emulator acceleration is missing it invokes
