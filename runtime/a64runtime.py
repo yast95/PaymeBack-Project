@@ -346,6 +346,9 @@ class Thread:
         self.looper = 0
         self.wake_time: float | None = None
         self.looper_out: tuple[int, int, int] | None = None
+        # Reusable helper threads (qsort comparator) keep their context live in
+        # Unicorn between slices; only x0/x1/sp/lr are rewritten per call.
+        self.live_ctx = False
 
 
 class Runtime:
@@ -940,20 +943,34 @@ class Runtime:
 
     def _hook_wait_world(self, uc, address, size, user_data):
         """PB_WAIT_WORLD: park the caller at a ROAD_CheckWorldSignature call site
-        until the world record table (count @0x445607c8) is populated."""
+        until world generation has fully completed.
+
+        The world record table count (0x45607c8) reaches 0xD76B inside the
+        world thread's 0x4a2144 builder, but that thread still runs several
+        passes afterwards (point appends counted at 0x4560758, 0x187138,
+        0x4549a4, 0x3fec50, 0x1bda18, 0x209794). Only at the very end does it
+        write the completion marker 0x3f7fbe77 to 0x44920a4. Checking the
+        signature before that marker is set sees a half-built world (f4 and
+        the record hash are not final yet) and asserts in
+        ROAD_CheckWorldSignature (Road.cpp:2533)."""
         try:
             cnt = self.rd32(self.base + 0x45607c8)
             ptr = self.rd64(self.base + 0x45607c0)
+            f4 = self.rd32(self.base + 0x4560758)
+            marker = self.rd32(self.base + 0x44920a4)
         except Exception:  # noqa: BLE001
             return
-        if cnt == 0xD76B:
-            self.log.log("WAITW", f"world table ready (count={cnt}, ptr=0x{ptr:x}) after "
-                                  f"{self._wait_world_hits} wait(s); proceeding to check")
+        count_only = os.environ.get("PB_WAIT_WORLD_COUNT_ONLY", "").strip() == "1"
+        ready = cnt == 0xD76B and (count_only or marker == 0x3F7FBE77)
+        if ready:
+            self.log.log("WAITW", f"world table ready (count={cnt}, ptr=0x{ptr:x}, f4=0x{f4:x}, "
+                                  f"marker=0x{marker:x}) after {self._wait_world_hits} wait(s); "
+                                  f"proceeding to check")
             return
         self._wait_world_hits += 1
         if self._wait_world_hits == 1 or self._wait_world_hits % 20 == 0:
             self.log.log("WAITW", f"waiting for world table (poll #{self._wait_world_hits}, "
-                                  f"count={cnt}, ptr=0x{ptr:x})")
+                                  f"count={cnt}, ptr=0x{ptr:x}, f4=0x{f4:x}, marker=0x{marker:x})")
         # Never release t1 into ROAD_CheckWorldSignature on an incomplete table:
         # that is a guaranteed __assert2 (Road.cpp:2533). Default limit is 0
         # (wait indefinitely until the caller's own timeout); PB_WAIT_WORLD_POLLS
@@ -1457,8 +1474,8 @@ class Runtime:
         for row in (range(0, 8), range(8, 16), range(16, 24), range(24, 29)):
             regs = [f"x{i}=0x{uc.reg_read(UC_X[i]):x}" for i in row]
             self.log.log("REGS", " ".join(regs))
-        self.log.log("REGS", f"x29=0x{uc.reg_read(UC_ARM64_REG_X29):x} sp=0x{uc.reg_read(UC_ARM64_REG_SP):x} "
-                             f"fp=0x{uc.reg_read(UC_ARM64_REG_FP):x} "
+        fp = uc.reg_read(UC_ARM64_REG_FP)
+        self.log.log("REGS", f"x29/fp=0x{fp:x} sp=0x{uc.reg_read(UC_ARM64_REG_SP):x} "
                              f"lr=0x{uc.reg_read(UC_ARM64_REG_LR):x} pc=0x{uc.reg_read(UC_ARM64_REG_PC):x}")
 
     # --------------------------------------------------------------- setup
@@ -1498,6 +1515,21 @@ class Runtime:
         uc.reg_write(UC_ARM64_REG_TPIDR_EL0, t.tls)
         uc.reg_write(UC_ARM64_REG_PC, t.pc)
         self.cur = t
+
+    def _restore_for_slice(self, t: Thread) -> None:
+        if t.live_ctx:
+            # Fast path for reusable helper threads: the full register file is
+            # already in Unicorn from the previous slice, only the call frame
+            # (x0/x1 args, stack pointer, return sentinel) changed.
+            uc = self.uc
+            uc.reg_write(UC_ARM64_REG_X0, t.regs[0])
+            uc.reg_write(UC_ARM64_REG_X1, t.regs[1])
+            uc.reg_write(UC_ARM64_REG_SP, t.sp)
+            uc.reg_write(UC_ARM64_REG_LR, t.regs[30])
+            uc.reg_write(UC_ARM64_REG_TPIDR_EL0, t.tls)
+            self.cur = t
+        else:
+            self.restore_context(t)
 
     def thread_by_handle(self, handle: int) -> Thread | None:
         t = self.handles.get(handle)
@@ -1597,7 +1629,10 @@ class Runtime:
         self.threads[tid] = t
         return t
 
-    def _on_thread_exit(self, t: Thread) -> None:
+    def _on_thread_exit(self, t: Thread) -> bool:
+        """Finalize an exited thread. Returns True when an on_exit callback
+        re-armed the thread for more work (reusable qsort comparator) so the
+        thread must stay alive with its tid/stack/TLS slot."""
         t.retval = t.regs[0]
         for j in self.join_waiters.pop(t.tid, []):
             if j.join_retval_ptr:
@@ -1608,7 +1643,8 @@ class Runtime:
             self._make_runnable(j, 0)
         if t.on_exit:
             try:
-                t.on_exit(t)
+                if t.on_exit(t):
+                    return True
             except Exception as exc:  # noqa: BLE001
                 self.log.log("ERROR", f"on_exit of {t.name}: {exc!r}")
         # Recycle the tid/TLS/stack slot so long sessions cannot exhaust the
@@ -1624,6 +1660,7 @@ class Runtime:
                 for h in finished[:len(self.handles) - 8192]:
                     self.handles.pop(h, None)
             heapq.heappush(self.free_tids, t.tid)
+        return False
 
     def _pick_thread(self) -> Thread | None:
         # Round-robin over runnable threads, starting after the last one scheduled.
@@ -2405,12 +2442,16 @@ class Runtime:
             "base": base, "size": size, "compar": compar,
             "gen": self._qsort_gen(elems), "waiter": self.cur, "token": token,
             "scratch": self.alloc(size * 2),
+            "thread": None, "sp": 0,
         }
         self._sort_jobs[token] = job
         self._qsort_advance(job)
         self.block_current("qsort", token, ret=0)
 
-    def _qsort_advance(self, job: dict, cmp_res: int | None = None) -> None:
+    def _qsort_advance(self, job: dict, cmp_res: int | None = None) -> bool:
+        """Feed the next comparison pair to the job's reusable comparator thread.
+        Returns True when the thread was (re-)armed for another comparison and
+        must stay alive; False when the sort finished and the thread may exit."""
         try:
             pair = next(job["gen"]) if cmp_res is None else job["gen"].send(cmp_res)
         except StopIteration as done:
@@ -2423,24 +2464,48 @@ class Runtime:
             except Exception:  # noqa: BLE001
                 pass
             self._sort_jobs.pop(job["token"], None)
+            job["thread"] = None
             waiter = job["waiter"]
             if waiter is not None and waiter.state == "blocked":
                 self._make_runnable(waiter, 0)
-            return
+            return False
         a, b = pair
         scratch = job["scratch"]
         size = job["size"]
         self.wr(scratch, a)
         self.wr(scratch + size, b)
+        t = job["thread"]
+        if t is None:
+            # One comparator thread per sort, reused for every comparison:
+            # creating a fresh guest thread per comparison cost ~10 ms each and
+            # dominated world generation (hundreds of thousands of compares).
+            def _cmp_done(th, _job=job):
+                r = th.retval & 0xFFFFFFFF
+                if r >= 0x80000000:
+                    r -= 0x100000000
+                return self._qsort_advance(_job, r)
 
-        def _cmp_done(t, _job=job):
-            r = t.retval & 0xFFFFFFFF
-            if r >= 0x80000000:
-                r -= 0x100000000
-            self._qsort_advance(_job, r)
-
-        t = self.new_thread(job["compar"], scratch, on_exit=_cmp_done, name="qsort")
-        t.regs[1] = (scratch + size) & MASK64
+            t = self.new_thread(job["compar"], scratch, on_exit=_cmp_done, name="qsort")
+            t.regs[1] = (scratch + size) & MASK64
+            job["thread"] = t
+            job["sp"] = t.sp
+        else:
+            # Re-arm the existing comparator thread: the register file stays
+            # live in Unicorn, only the call frame is rewritten (see
+            # _restore_for_slice). ABI-wise the comparator never relies on
+            # incoming x2..x30/q[] values, so they are left as-is.
+            t.regs[0] = scratch & MASK64
+            t.regs[1] = (scratch + size) & MASK64
+            t.regs[30] = t.exit_sentinel
+            t.sp = job["sp"]
+            t.pc = job["compar"]
+            t.retval = 0
+            t.wait_kind = None
+            t.wait_obj = None
+            t.wait_mutex = None
+            t.state = "runnable"
+            t.live_ctx = True
+        return True
 
     def _bsearch_gen(self, base: int, nmemb: int, size: int, elems):
         lo, hi = 0, nmemb
@@ -4726,7 +4791,7 @@ class Runtime:
                     time.sleep(max(0.0, min(nxt - now, 0.01)))
                     continue
                 break  # all threads blocked and nothing pending
-            self.restore_context(t)
+            self._restore_for_slice(t)
             self.last_tid = t.tid
             self.yielded = False
             until = SENTINEL if t.tid == 0 else t.exit_sentinel
@@ -4745,7 +4810,13 @@ class Runtime:
             if self.yielded:
                 continue
             if pc == until:
-                self.save_context(t, pc=pc)
+                if t.live_ctx:
+                    # Context stays live in Unicorn; only the return value is
+                    # needed by the exit callback.
+                    t.regs[0] = uc.reg_read(UC_ARM64_REG_X0)
+                    t.pc = pc
+                else:
+                    self.save_context(t, pc=pc)
                 if t.tid == 0:
                     # Main thread returned: park it so worker threads keep the floor.
                     t.state = "blocked"
@@ -4754,10 +4825,11 @@ class Runtime:
                     t.wake_time = None
                     continue
                 t.state = "done"
-                self.log.log("PTHREAD", f"{t.name} exited (retval=0x{t.regs[0]:x})")
-                self._on_thread_exit(t)
+                if not self._on_thread_exit(t):
+                    self.log.log("PTHREAD", f"{t.name} exited (retval=0x{t.regs[0]:x})")
                 continue
             self.save_context(t, pc=pc)
+            t.live_ctx = False
 
     def call(self, addr: int, argc: int = 0, args: list[int] | None = None, timeout_s: float = 20.0,
              stack_args: list[int] | None = None, float_args: list[float] | None = None) -> int:
@@ -4796,7 +4868,7 @@ class Runtime:
             if remaining <= 0:
                 stop_reason = "timeout"
                 break
-            self.restore_context(t)
+            self._restore_for_slice(t)
             self.last_tid = t.tid
             self.yielded = False
             until = SENTINEL if t is main else t.exit_sentinel
@@ -4817,16 +4889,21 @@ class Runtime:
                 # Context already saved by the blocking/yielding stub.
                 continue
             if pc == until:
-                self.save_context(t, pc=pc)
+                if t.live_ctx:
+                    t.regs[0] = uc.reg_read(UC_ARM64_REG_X0)
+                    t.pc = pc
+                else:
+                    self.save_context(t, pc=pc)
                 if t is main:
                     main_done = True
                     break
                 t.state = "done"
-                self.log.log("PTHREAD", f"{t.name} exited (retval=0x{t.regs[0]:x})")
-                self._on_thread_exit(t)
+                if not self._on_thread_exit(t):
+                    self.log.log("PTHREAD", f"{t.name} exited (retval=0x{t.regs[0]:x})")
                 continue
             # Wall-clock timeout inside a single thread slice.
             self.save_context(t, pc=pc)
+            t.live_ctx = False
             stop_reason = f"timeout in {t.name} at 0x{pc:x} ({self.describe(pc)})"
             break
         dt = time.time() - t0

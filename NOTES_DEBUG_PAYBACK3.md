@@ -768,3 +768,48 @@ ci-dessous ont été réellement lancées ; les résultats sont ceux observés d
 4. Commit `d7a1cbc` « feat(native): PBS3 init snapshot, OpenSLES+WinMM audio, capture/log
    diagnostics » + commit suivant `PB_JAVA_RET` opt-in (5/5 + CTest 3/3,
    `analysis/native_runtime.log` restauré).
+
+### 11.6 Session 2026-12-26 — monde généré, signature ROAD validée, crash streaming
+
+52. **Chaîne de déblocage complète (run `run6`, `.tmp/run6.log`)** : init tables `0x50b494` (~549-550
+    polls) → `t23` (0x39b918) termine sa chaîne (dont `TERRAIN_TreeImpInit`, OK depuis `lroundf`) et
+    pose `ack 0x449205a=1` → `t27` (thread monde 0x3d28cc) dépasse l'attente d'ack (0x3d2928) et
+    entre dans `0x4a2144` (génération monde). Table monde `0x45607c8` remplie par phases :
+    15689 → 31129 → 43032 → 55147 (0xD76B), puis passes restantes → `f4 [0x4560758] = 0x126b`,
+    marqueur final `[0x44920a4] = 0x3f7fbe77` (écrit à `0x3d2970`), tous les probes `0x3d2954/58/5c/60/70`,
+    `0x4549a4`, `0x3fec50`, `0x1bda18`, `0x209794` touchés. **`ROAD_CheckWorldSignature` (0x479cdc)
+    PASSE** (count/f2/f3/f4/hash FNV-1a tous conformes) ; `t1` écrit `Backup.sav` + `Payback.ini`
+    puis continue le chargement.
+53. **Bug corrigé : libération prématurée de `PB_WAIT_WORLD`**. L'ancien hook relâchait `t1` dès
+    `count==0xD76B`, mais le thread monde travaille encore après (passes d'ajout de points `f4`,
+    `0x187138`, `0x4549a4`, `0x3fec50`, `0x1bda18`, `0x209794`). D'où l'assert Road.cpp:2533
+    (f4=0xac au lieu de 0x126b + hash faux). `_hook_wait_world` attend maintenant
+    `count==0xD76B` ET `[0x44920a4]==0x3f7fbe77` (env `PB_WAIT_WORLD_COUNT_ONLY=1` pour l'ancien
+    comportement) ; les polls loggent `f4` et `marker`. Le slot 0x44920a4 contient un float
+    transitoire pendant la génération, le marqueur 0x3f7fbe77 n'est écrit qu'à la toute fin.
+54. **Optimisation qsort (gain majeur ~15x)** : l'ancien shim créait un thread guest par comparaison
+    (~0,6-0,9 ms/comparaison, 247k threads/comparaisons et ~50 min perdues dans `run4`, logs
+    `qsort exited` à chaque comparaison). Désormais :
+    - un thread comparateur réutilisé par tri (`_qsort_advance` renvoie bool « keep »,
+      `_on_thread_exit` renvoie True si `on_exit` réarme le thread et ne recycle pas tid/stack/TLS,
+      pas de log d'exit) ;
+    - fast path `Thread.live_ctx` : le contexte du comparateur reste vivant dans Unicorn,
+      `_restore_for_slice` ne réécrit que x0/x1/sp/lr/tpidr (au lieu de 68 reg_read/reg_write par
+      comparaison).
+    Test autonome `.tmp/test_qsort_reuse.py` (Runtime load_lib=False, comparateur aarch64 4 ins) :
+    tailles 1..1500, doublons, 30 tris répétés, 0 thread fuité. Bench : n=3000 15,7 s → 1,03 s ;
+    n=20000 en 9,7 s (~35 µs/comparaison).
+55. **Nouveau crash après la signature (run6, hold ~3619 s)** : `t1` signale la condvar des workers
+    streaming `cv=0x44d972a8` → `t18` (worker 0x50f420) exécute `0x4ef2a4` → `0x4ce05c` avec
+    `x20=x4=0` → `[FAULT] invalid memory access type=19 addr=0xa54d size=1 pc=0x404cfaac
+    lr=0x404cf558` (ELF 0x4cfaac). `0x4ce05c` indexe une table 512×512 octets via
+    `x20` ; l'appelant `0x4fd430` fait `x4 = ([0x537a838] ? [0x537a838] : [0x537a760])` et les
+    deux pointeurs (struct 0x537a640 +0x120 / +0x1f8) sont NULL. Au moment du crash `t23` était
+    encore dans sa chaîne de tris `0x14601c/0x146128` (comparateur 0x1462dc, n=2966/1593/674/536…),
+    donc probablement **course** : le job streaming part avant que la table/le sous-système
+    (généré par t23 ou par une étape de chargement) soit prêt. Piste suivante : instrumenter
+    `[0x537a760]/[0x537a838]` dans LOADPROBE et attendre leur initialisation avant de laisser
+    `t1` déclencher le streaming (ou attendre la fin de la chaîne t23).
+56. **Dump REGS** : `UC_ARM64_REG_X29` n'existe pas dans les constantes unicorn importées
+    (`NameError` dans le dump de faute) → remplacé par `UC_ARM64_REG_FP` (alias x29).
+57. `verify.ps1 -Python "py.exe"` : 5/5 + CTest 3/3 OK après ces changements.
