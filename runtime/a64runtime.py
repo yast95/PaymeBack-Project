@@ -821,11 +821,14 @@ class Runtime:
                         begin=self.base + 0x4492058, end=self.base + 0x449205b)
         # Opt-in dynamic watch for the NULL table pointers seen in the
         # post-signature streaming crash (0x537a760 / 0x537a838).
-        self._table_watch = os.environ.get("PB_WATCH_TABLE", "").strip() == "1"
-        if self._table_watch:
-            uc.hook_add(UC_HOOK_MEM_WRITE, self._hook_table_write,
-                        begin=self.base + 0x537a740, end=self.base + 0x537a840)
-            self._table_watch_count = 0
+        # PB_WATCH_TABLE=1 installs immediately (slows startup ~1.8x because
+        # any mem-write hook disables TCG optimizations); PB_WATCH_TABLE=late
+        # installs only once the world completion marker is reached.
+        self._table_watch = os.environ.get("PB_WATCH_TABLE", "").strip()
+        self._table_watch_hook = None
+        self._table_watch_count = 0
+        if self._table_watch == "1":
+            self._install_table_watch()
         if probes:
             for tok in probes.split(","):
                 tok = tok.strip()
@@ -1320,6 +1323,14 @@ class Runtime:
                      f"write[{size}] off=0x{rel:x} (byte05a={addr <= self.base + 0x449205a < addr + size}) "
                      f"val=0x{v:x} thread={self.cur.name if self.cur else '?'} "
                      f"pc=0x{uc.reg_read(UC_ARM64_REG_PC):x} bt={self._backtrace(10)}", 200)
+
+    def _install_table_watch(self) -> None:
+        if self._table_watch_hook is not None:
+            return
+        self._table_watch_hook = self.uc.hook_add(
+            UC_HOOK_MEM_WRITE, self._hook_table_write,
+            begin=self.base + 0x537a740, end=self.base + 0x537a840)
+        self.log.log("TWATCH", "installed write watch on 0x537a740..0x537a840")
 
     def _hook_table_write(self, uc, access, addr, size, value, user_data):
         """Log writes touching the streaming table pointers 0x537a760 / 0x537a838."""
@@ -5065,7 +5076,9 @@ class Runtime:
             return
         tp = prof.begin()
         prof.tick(dt, slice_dt)
-        prof.maybe_switch_phase(self, self.log, time.perf_counter())
+        switched = prof.maybe_switch_phase(self, self.log, time.perf_counter())
+        if switched and self._table_watch == "late":
+            self._install_table_watch()
         prof.end(tp)
 
     def _prof_slice_start(self, start_pc: int) -> None:

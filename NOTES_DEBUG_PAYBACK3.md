@@ -861,6 +861,10 @@ ci-dessous ont été réellement lancées ; les résultats sont ceux observés d
 62. **Watch dynamique des pointeurs du crash** : `PB_WATCH_TABLE=1` installe un hook
     `UC_HOOK_MEM_WRITE` étroit sur `[0x537a740, 0x537a840)` et loggue `[TWATCH]` avec
     backtrace guest pour toute écriture touchant `0x537a760` ou `0x537a838`.
+    Mesure : `PB_WATCH_TABLE=1` dès le démarrage ralentit l'init ~1,8x (poll #30 à t=234 s au lieu
+    de t=129 s dans `run6`) car tout hook mem-write désactive les optimisations TCG ; mode
+    `PB_WATCH_TABLE=late` ajouté pour n'installer le watch qu'au marqueur monde (après le rapport
+    `loading`), évitant de pénaliser le chargement.
     Analyse statique complémentaire (`.tmp/scan_writers.py`, 1 502 628 instructions) :
     seul écrivain direct trouvé = `0x503714` (`str x8,[x20,#0x158]`, `x20=0x537a6e0`),
     précédé de `ldr x8,[0x537a760]` et, si NULL, de l'appel `0x402e57a4` qui charge
