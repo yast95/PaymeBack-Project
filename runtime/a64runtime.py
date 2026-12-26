@@ -842,10 +842,11 @@ class Runtime:
         if self._checkpoint_dir and self._checkpoint_pc:
             cpa = self.base + self._checkpoint_pc
             uc.hook_add(UC_HOOK_CODE, self._hook_checkpoint, begin=cpa, end=cpa)
-        # PB_TRACE_X4=1: log the two call sites that pass x4 into 0x4ce05c
-        # (0x4cdf08 reads [0x537a760]; 0x4fd430 selects [0x537a000]/[0x537a0d8]).
+        # PB_TRACE_X4=1: log all three call sites of 0x4ce05c plus its entry
+        # (0x4cdf08 reads [0x537a760]; 0x4fd430 selects [0x537a000]/[0x537a0d8];
+        # 0x4f04ec is the third caller).
         if os.environ.get("PB_TRACE_X4", "").strip() == "1":
-            for ta in (0x4cdf08, 0x4fd430, 0x4ce05c):
+            for ta in (0x4cdf08, 0x4f04ec, 0x4fd430, 0x4ce05c):
                 pa = self.base + ta
                 self._probe_counts[pa] = 0
                 uc.hook_add(UC_HOOK_CODE, self._hook_x4_trace, user_data=pa, begin=pa, end=pa)
