@@ -932,3 +932,31 @@ ci-dessous ont été réellement lancées ; les résultats sont ceux observés d
       40 324), le spin-wait associé disparaît, overhead profileur `0,320 % → 0,189 %`,
       progression Vulkan à t=10 s / t=20 s équivalente à la baseline (`4716/6280`
       vs `4838/6319` appels `vk*`) → aucune régression fonctionnelle.
+68. **Comparaison des paliers `inCIh2` vs `zKerny`** (`.tmp/milestones.py`, temps
+    `[HOLD] t=` approximatifs à 10 s près) :
+
+    | Palier | `inCIh2` (`prof_final.log`, `0e34e62`) | `zKerny` (`prof_v2.log`, `e9280f4`) | `run6` |
+    |---|---|---|---|
+    | `count=15689` | t=1973 s (poll #860) | non atteint | t=1940 s (#700) |
+    | `count=31129` | t=2474 s (poll #1320) | non atteint | t=2370 s (#1100) |
+    | `count=43032` | t=2906 s (poll #1720) | non atteint | t=2711 s (#1420) |
+    | `count=55147` | t=3419 s (poll #2180) | non atteint | t=3101 s (#1780) |
+    | marqueur `0x3f7fbe77` | non atteint | non atteint | t=3615 s (#2260) |
+
+    `zKerny` a **crashé tôt** à `t=1505 s` (`wcnt=0`, poll #340, `FPS=1,191`
+    / 2042 presents) : `[FAULT] invalid memory access type=19 addr=0x38 size=4
+    pc=0x404beddc (GameActivity_onCreate+0x9a22c) lr=0x404c0864` dans `t27`.
+    Cause racine : le stub natif `pthread_getspecific` lisait une **table globale
+    unique** partagée par tous les threads invités ; les valeurs TLS d'un thread
+    écrasaient celles d'un autre. `pthread_key_delete` ne remettait pas non plus
+    le slot à zéro (échec de `.tmp/test_tls_key_delete.py` : clé `0x1008` après
+    delete → `0xcafebabe`).
+69. **Correctif TLS** (commit `f4555fb`) : table de 64 Kio **par thread** à
+    `SPECIFIC_BASE + tid * 0x10000`, pointeur stocké dans le bloc TLS du thread
+    à `TLS_SPECIFIC_PTR_OFF=0x3F00` et initialisé dans `setup_regs` / `new_thread` ;
+    le stub natif fait `mrs x9, tpidr_el0 ; ldr x9, [x9, #0x3f00] ; ldr x0, [x9, x8]`.
+    `pthread_key_delete` vide le slot sur tous les threads vivants, et
+    `_specific_slot(t, key)` prend désormais le thread en argument.
+    Tests : `tools/native_stubs_selftest.py` (isolation inter-thread via
+    `tpidr_el0`), `.tmp/test_tls_key_delete.py` (delete/recreate, isolation,
+    cleanup à la sortie de thread) et `verify.ps1` 5/5 + CTest 3/3 OK.
