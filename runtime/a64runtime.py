@@ -597,6 +597,8 @@ class Runtime:
         self.uc = uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
         self._watch_lo = self._watch_hi = 0
         self._watch_count = 0
+        self._table_watch_hook = None
+        self._table_watch_count = 0
         self._yield_enabled = False
         self._yield_tick = 0
         uc.mem_map(STUB_BASE, STUB_SIZE, UC_PROT_ALL)
@@ -1573,10 +1575,25 @@ class Runtime:
                 import traceback as _tb
                 stack = " | ".join(f"{f.name}:{f.lineno}" for f in _tb.extract_stack()[-6:-1])
                 self.log.log("WATCH", f"PY-WRITE addr=0x{addr:x} n={n} value=0x{value:x} via {stack}")
+        # uc.mem_write() does not trigger UC_HOOK_MEM_WRITE; host-side shims
+        # (memcpy/memset) can therefore zero the streaming table pointers
+        # invisibly to _hook_table_write. Mirror those writes when armed.
+        if self._table_watch_hook is not None:
+            for off in (0x537a760, 0x537a838):
+                if addr <= self.base + off < addr + n:
+                    self._table_watch_count += 1
+                    if self._table_watch_count <= 200:
+                        import traceback as _tb
+                        stack = " | ".join(f"{f.name}:{f.lineno}" for f in _tb.extract_stack()[-6:-1])
+                        self.log.log("HWATCH",
+                                     f"#{self._table_watch_count} PY-WRITE off=0x{off:x} n={n} "
+                                     f"value=0x{value:x} thread={self.cur.name if self.cur else '?'} "
+                                     f"via {stack}", 400, key=f"htbl_{off:x}")
+                    break
 
     def wr(self, addr: int, data: bytes) -> None:
         if data:
-            if self._watch_hi and addr < self._watch_hi and addr + len(data) > self._watch_lo:
+            if self._watch_hi or self._table_watch_hook is not None:
                 val = int.from_bytes(data[:8], "little") if len(data) >= 8 else int.from_bytes(data, "little")
                 self._check_py_watch(addr, len(data), val)
             self.uc.mem_write(addr, data)

@@ -960,3 +960,66 @@ ci-dessous ont été réellement lancées ; les résultats sont ceux observés d
     Tests : `tools/native_stubs_selftest.py` (isolation inter-thread via
     `tpidr_el0`), `.tmp/test_tls_key_delete.py` (delete/recreate, isolation,
     cleanup à la sortie de thread) et `verify.ps1` 5/5 + CTest 3/3 OK.
+70. **Mesure propre sans watch ni profileur après correctif TLS** (`.tmp/clean_v3.log`,
+    tâche `4WaeCO`, `main` @ `171b051`) :
+    `py -3 runtime/a64runtime.py --call all --timeout 3600 --enable-vk-bridge
+    --show-window --autotouch --hold 3600 --log .tmp/clean_v3.log`.
+    Durée 58m03s, **0 `[FAULT]`**, 0 `[UNIMPL]`, 12 012 486 thunks (dont
+    `pthread_getspecific` absent du top, contre 27 373 255 dans `run6`),
+    145 249 appels `vk*` via le bridge, 2030 `vkQueuePresentKHR`.
+    Paliers (`.tmp/milestones.py`, `[HOLD] t=` à 10 s près) :
+
+    | Palier | `inCIh2` | `zKerny` | `run6` | `clean_v3` |
+    |---|---|---|---|---|
+    | `count=15689` | t=1973 s (#860) | non atteint | t=1940 s (#700) | **t=1817 s (#620)** |
+    | `count=31129` | t=2474 s (#1320) | non atteint | t=2370 s (#1100) | **t=2197 s (#980)** |
+    | `count=43032` | t=2906 s (#1720) | non atteint | t=2711 s (#1420) | **t=2518 s (#1280)** |
+    | `count=55147` | t=3419 s (#2180) | non atteint | t=3101 s (#1780) | **t=3029 s (#1740)** |
+    | marqueur `0x3f7fbe77` | non atteint | non atteint | t=3615 s (#2260) | **t=3471 s (#2160)** |
+
+    Gain ~2–7 % sur `run6` (sans stubs TLS natifs) et ~4–12 % sur `inCIh2`
+    (profilé). Le correctif TLS par thread est validé : aucune régression,
+    `pthread_getspecific` a disparu du chemin chaud.
+    **Mais le crash post-signature est reproductible de façon déterministe**
+    (donc pas une course TLS) : juste après `[WAITW] world table ready
+    (count=55147, ptr=0x545c6c40, f4=0x126b, marker=0x3f7fbe77)` et
+    `pthread_cond_signal(cv=0x44d972a8) woke 1 thread(s)`, `t18` fault :
+    `[FAULT] invalid memory access type=19 addr=0xa54d size=1 value=0x0
+    pc=0x404cfaac lr=0x404cf558` avec `x20=0x0 x4=0x0 x8=0xa400 x9=0x14d`
+    — registres **identiques** à `run6` (seul `x3/x23` diffère : `0x5002c40e`
+    vs `0x5002b48e`).
+71. **Chaîne d'appel exacte du crash post-signature** (désassemblage de
+    `extracted/arm64/lib/arm64-v8a/libpayback3.so`, `IMAGE_BASE=0x40000000`) :
+    - `0x4cdf00` : `ldr x4, [x9, #0x760]` (`x9=0x537a000` → `[0x537a760]`),
+      `bl #0x4ce05c` ;
+    - `0x4fd418` : `ldr x9, [x8, #0xd8]` (`[0x537a0d8]`), `0x4fd41c` :
+      `ldr x8, [x8]` (`[0x537a000]`), `0x4fd428` : `cmp x9,#0`,
+      `0x4fd42c` : `csel x4, x8, x9, eq`, `bl #0x4ce05c` ;
+    - `0x4ce05c` : énorme fonction de calcul (> 0x1900 octets) qui fait
+      `0x4ce11c: mov x20, x4` puis contient le bloc `0x404cfa08..0x4cfd..`
+      atteint par `0x404cf878: b.mi #0x4cfa08` ;
+    - `0x404cfa8c: fadd s21, s1, s21`, `0x404cfa90: fcvtzs w9, s21`,
+      `0x404cfa94: fcvtzs w8, s22`, `0x404cfaa0: ubfiz x8, x8, #9, #9`,
+      `0x404cfaa4: and x9, x9, #0x1ff`, `0x404cfaa8: add x8, x20, x8`,
+      **`0x404cfaac: ldrb w8, [x8, x9]`** → `0x0 + 0xa400 + 0x14d = 0xa54d`.
+    `x20` est donc le pointeur de table passé en `x4` (NULL au moment du fault) :
+    `0x404cfaac` est **à l'intérieur** de `0x4ce05c`, pas dans une fonction
+    séparée. Le bloc `0x404cfa08` lit une table de 512x512 octets indexée par
+    `(angle, elevation)` avec `x20` comme base.
+    Correction de l'analyse statique précédente (entry 64) : `0x4fd3c0..0x4fd430`
+    lit `[0x537a000]` et `[0x537a0d8]`, **pas** directement `[0x537a760]` /
+    `[0x537a838]` ; le lecteur de `[0x537a760]` est `0x4cdf00`, et l'écrivain
+    de `[0x537a838]` est `0x503714`.
+    Preuve dynamique en cours via `PB_WATCH_TABLE=late --profile`
+    (`.tmp/watch_v4.log`) : le watch ne s'arme qu'au marqueur monde, puis
+    enregistre chaque écriture sur `[0x537a760]` / `[0x537a838]` avec PC + backtrace.
+    Aucune attente ajoutée tant que la course n'est pas prouvée.
+72. **Limite du watch dynamique** : vérification directe avec Unicorn 2.1.4 —
+    `uc.mem_write()` **ne déclenche pas** `UC_HOOK_MEM_WRITE` (0 événement reçu sur
+    `0x1000..0x1fff`). Donc `PB_WATCH_TABLE` ne voit que les stores AArch64 émis
+    par le code invité, pas les `memcpy`/`memset` exécutés par les shims Python
+    via `self.wr` (lesquels ne journalisent pas leur destination). Cela explique
+    aussi pourquoi aucun store statique vers `[0x537a760]` n'a été trouvé : une
+    initialisation par `memset`/`memcpy` reste invisible pour le scanner statique.
+    Si `PB_WATCH_TABLE=late` ne capture aucun `[TWATCH]`, il faudra ajouter un
+    contrôle équivalent côté `Runtime.wr` (diagnostic seul) pour trancher.
