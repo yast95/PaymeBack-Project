@@ -1023,3 +1023,47 @@ ci-dessous ont été réellement lancées ; les résultats sont ceux observés d
     initialisation par `memset`/`memcpy` reste invisible pour le scanner statique.
     Si `PB_WATCH_TABLE=late` ne capture aucun `[TWATCH]`, il faudra ajouter un
     contrôle équivalent côté `Runtime.wr` (diagnostic seul) pour trancher.
+73. **Preuve dynamique `watch_v4`** (`.tmp/watch_v4.log`, `PB_WATCH_TABLE=late --profile`,
+    57m42s, `main` @ `c79fb8b`) : `[TWATCH] installed write watch on
+    0x537a740..0x537a840` au marqueur `0x3f7fbe77` (poll #2124, t≈3455 s),
+    puis **aucune écriture** (`[TWATCH]` = 1 ligne, l'installation) sur
+    `[0x537a760]` ou `[0x537a838]` avant le crash identique de `t18`
+    (`pc=0x404cfaac`, `x20=0`, `x4=0`, `addr=0xa54d`). Donc pas de course
+    d'initialisation de ces deux cases après le marqueur : **aucune attente
+    ajoutée** (conformément à l'instruction). Le watch tardif ne couvrait pas
+    les écritures avant le marqueur, et `UC_HOOK_MEM_WRITE` ne voit pas les
+    `uc.mem_write` des shims Python : une vérification sur toute la durée
+    (`PB_WATCH_TABLE=1` + `[HWATCH]` + trace `PB_TRACE_X4=1`) est lancée dans
+    `.tmp/watch_full_v5.log` (tâche `AU6TQq`) pour trancher définitivement et
+    identifier lequel des deux chemins (`0x4cdf08` = `[0x537a760]`, ou
+    `0x4fd430` = `[0x537a000]`/`[0x537a0d8]`) fournit `x4` à `0x4ce05c`.
+74. **Étude d'un point de sauvegarde juste avant le crash** (`runtime/checkpoint.py`,
+    opt-in `PB_CHECKPOINT_DIR` / `PB_CHECKPOINT_PC` / `PB_CHECKPOINT_THREAD` /
+    `PB_CHECKPOINT_X4_NULL`) :
+    - **Mémoire** : `uc.mem_regions()` (~2,8 Gio mappés), blocs non nuls de
+      256 Kio compressés zlib dans `mem.bin.z` + table d'index dans `state.json`
+      (test synthétique : 1,1 Mio non nuls → 13 Kio compressés, save ~20 s,
+      restore ~3 s) ;
+    - **Registres** : `save_context` du thread courant + `regs[0..30]`, `sp`,
+      `pc`, `nzcv`, `q[0..31]`, `tls`, `specific` pour **tous** les threads ;
+    - **Threads / ordonnanceur** : `state`, `wait_kind`/`wait_obj`/`wait_mutex`,
+      `pending_ret`, `retval`, `on_exit` (par nom de méthode), `join_retval_ptr`,
+      `looper`, `wake_time`, `handles`/`next_handle`/`free_tids`, mutex/cond/sem/
+      rwlock/barrier/join/once waiters ;
+    - **Shims** : allocateur (`heap_ptr`, `alloc_sizes`, `_blk_addrs`,
+      `_blk_sizes`, `_free_set`, `_free_sorted`, compteurs), `files`/`file_objs`,
+      `dlsym_cache`, `thunks`, `jstrings`, `java_objects`, `java_natives`,
+      `jni_method_ids`, `_rand_*`, `_sort_jobs`, `loopers`, `sl_*`, compteurs
+      d'imports et native stubs ;
+    - **Objets Vulkan** : `VulkanBridge` côté Python (instance, physical devices,
+      surfaces, hwnd, `call_names`, `unknown_names`) enregistrés dans `state.json`.
+      Les vrais objets hôtes (`VkDevice`, `VkImage`, `VkDeviceMemory`, mappings,
+      swapchains, ~165 768 appels `vk*`) appartiennent à `vk_bridge.dll` (15
+      exports `vkb_*`, **aucune** API de dump/restore d'état). Conclusion :
+      un **rollback in-process** (même processus, objets Vulkan conservés) est
+      faisable et permet d'itérer sur le crash sans refaire ~58 min de monde ;
+      une restauration **inter-processus** demanderait d'ajouter des exports
+      d'export/import d'état natifs dans `vk_bridge.cpp`, ou de recréer tous les
+      objets Vulkan.
+    - Validation : `.tmp/test_checkpoint.py` (round-trip mémoire/regs/threads/
+      shims), test du hook `PB_CHECKPOINT_PC`, `verify.ps1` 5/5 + CTest 3/3 OK.

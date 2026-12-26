@@ -830,6 +830,25 @@ class Runtime:
         if os.environ.get("PB_WAIT_WORLD", "1").strip() not in ("", "0"):
             for wa in (self.base + 0x3a1be0, self.base + 0x3a2204):
                 uc.hook_add(UC_HOOK_CODE, self._hook_wait_world, begin=wa, end=wa)
+        # Optional diagnostic checkpoint just before a known crash site.
+        # PB_CHECKPOINT_DIR=.runtime-data/checkpoint PB_CHECKPOINT_PC=0x4ce05c
+        # PB_CHECKPOINT_THREAD=t18 PB_CHECKPOINT_X4_NULL=1
+        cp_dir = os.environ.get("PB_CHECKPOINT_DIR", "").strip()
+        self._checkpoint_dir = Path(cp_dir) if cp_dir else None
+        self._checkpoint_pc = int(os.environ.get("PB_CHECKPOINT_PC", "0") or "0", 0)
+        self._checkpoint_thread = os.environ.get("PB_CHECKPOINT_THREAD", "").strip()
+        self._checkpoint_x4_null = os.environ.get("PB_CHECKPOINT_X4_NULL", "0").strip() in ("1", "true")
+        self._checkpoint_done = False
+        if self._checkpoint_dir and self._checkpoint_pc:
+            cpa = self.base + self._checkpoint_pc
+            uc.hook_add(UC_HOOK_CODE, self._hook_checkpoint, begin=cpa, end=cpa)
+        # PB_TRACE_X4=1: log the two call sites that pass x4 into 0x4ce05c
+        # (0x4cdf08 reads [0x537a760]; 0x4fd430 selects [0x537a000]/[0x537a0d8]).
+        if os.environ.get("PB_TRACE_X4", "").strip() == "1":
+            for ta in (0x4cdf08, 0x4fd430, 0x4ce05c):
+                pa = self.base + ta
+                self._probe_counts[pa] = 0
+                uc.hook_add(UC_HOOK_CODE, self._hook_x4_trace, user_data=pa, begin=pa, end=pa)
         probes = os.environ.get("PB_PROBES", "").strip()
         # PB_WORLD_WATCH=1: trace every guest write to the world-thread handoff
         # byte 0x449205a (and adjacent sync words) with guest backtrace.
@@ -1333,6 +1352,35 @@ class Runtime:
             self.log.log("PROBE", f"0x{pa - self.base:x} hit#{c} thread={t.name} "
                                   f"x0=0x{self.x(0):x} x1=0x{self.x(1):x} x2=0x{self.x(2):x} "
                                   f"lr=0x{lr:x} ({self.describe(lr)})")
+
+    def _hook_checkpoint(self, uc, address, size, user_data):
+        """Opt-in diagnostic checkpoint save (never modifies guest state)."""
+        if self._checkpoint_done:
+            return
+        if self._checkpoint_thread and (self.cur is None or self.cur.name != self._checkpoint_thread):
+            return
+        if self._checkpoint_x4_null and uc.reg_read(UC_X[4]) != 0:
+            return
+        from checkpoint import save
+        self._checkpoint_done = True
+        summary = save(self, self._checkpoint_dir,
+                       label=f"pc=0x{address - self.base:x} thread={self.cur.name if self.cur else '?'}")
+        self.log.log("CHECKPOINT", f"saved to {self._checkpoint_dir}: {summary}")
+
+    def _hook_x4_trace(self, uc, address, size, user_data):
+        """Diagnostic-only trace of the two paths that pass x4 into 0x4ce05c."""
+        pa = user_data
+        c = self._probe_counts.get(pa, 0) + 1
+        self._probe_counts[pa] = c
+        if c > 120:
+            return
+        regs = [uc.reg_read(UC_X[i]) for i in range(8)]
+        lr = uc.reg_read(UC_ARM64_REG_LR)
+        ptrs = [self.rd64(self.base + off) for off in (0x537a000, 0x537a0d8, 0x537a760, 0x537a838)]
+        self.log.log("X4", f"0x{pa - self.base:x} hit#{c} thread={self.cur.name if self.cur else '?'} "
+                           f"x0..x7={[hex(v) for v in regs]} lr=0x{lr:x} ({self.describe(lr)}) "
+                           f"tbl=[{', '.join(hex(v) for v in ptrs)}] bt={self._backtrace(12)}",
+                     400, key=f"x4_{pa - self.base:x}")
 
     def _hook_world_sync_write(self, uc, access, addr, size, value, user_data):
         rel = addr - self.base
