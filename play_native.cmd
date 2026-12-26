@@ -42,9 +42,11 @@ rem and skips non-job side effects of the 0x50b494 init thread (global buffer
 rem allocations, pointers), leaving later shader/world state inconsistent.
 rem Full uncached init runs cleanly; set PB_INIT_CACHE=<path> explicitly to
 rem experiment with snapshots, or PB_INIT_CACHE_MODE=save to record one.
-rem Experimental init-job cache (opt-in): set PB_JOB_CACHE to a .bin path to
-rem capture/replay deterministic init-table jobs. Disabled by default while
-rem context-dependent jobs are still being validated.
+rem Versioned init-job cache (opt-in): set PB_JOB_CACHE to a .bin path and
+rem PB_JOB_CACHE_MODE=save|load to capture/replay init-table jobs. Keys include
+rem the library SHA-256 version; every loaded entry is verified against a normal
+rem computation on first use (PB_JOB_CACHE_VERIFY=0 disables, _EVERY=N sets the
+rem periodic drift check). Disabled by default.
 if "%~1"=="" (
   %PY% "%ROOT%runtime\a64runtime.py" --call all --timeout 3600 --enable-vk-bridge --show-window --hold 0
 ) else (

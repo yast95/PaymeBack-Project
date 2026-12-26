@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import hashlib
 import heapq
 import ctypes
 import lzma
@@ -324,9 +325,11 @@ class Profiler:
     """Opt-in low-overhead profiler for the cooperative scheduler.
 
     No per-instruction UC_HOOK_CODE: that would slow Unicorn's TCG by an order
-    of magnitude. Instead PC samples come from thread-slice boundaries, import
-    thunk calls and optional periodic emu_start timeouts (which interrupt long
-    slices and resume the same thread, so scheduling stays cooperative).
+    of magnitude. Instead PC samples come from thread-slice boundaries and
+    import thunk calls (caller LR). Optional periodic emu_start timeouts
+    (--profile-preempt / PB_PROF_PREEMPT=1) are diagnostic-only and off by
+    default: on this Unicorn build, finite emu_start timeouts alter guest state
+    (observed aborting Vulkan init with a NULL vkCreateInstance).
 
     Three disjoint CPU/wall categories are reported:
       * exec_s: emulation time in productive slices, per guest thread;
@@ -734,9 +737,11 @@ class Runtime:
             pdir = Path(os.environ.get("PB_PROFILE_DIR", "").strip()
                         or (ROOT / ".runtime-data" / "profile"))
             p_us = int(os.environ.get("PB_PROF_SAMPLE_US", "50000") or "50000")
-            preempt = os.environ.get("PB_PROF_PREEMPT", "1").strip() not in ("", "0")
+            preempt = os.environ.get("PB_PROF_PREEMPT", "0").strip() not in ("", "0")
             self.prof = Profiler(self.threads, pdir, sample_us=p_us, preempt=preempt)
-            self.log.log("PROF", f"enabled: dir={pdir} sample_us={p_us} preempt={int(preempt)}")
+            self.log.log("PROF", f"enabled: dir={pdir} sample_us={p_us} preempt={int(preempt)} "
+                                 f"(slice-boundary + thunk-caller sampling; preempt=1 is "
+                                 f"diagnostic-only: Unicorn emu_start timeout alters guest state)")
         self.mutex_owner: dict[int, int] = {}
         self.mutex_count: dict[int, int] = {}
         self.mutex_waiters: dict[int, list[Thread]] = {}
@@ -866,35 +871,68 @@ class Runtime:
                             begin=self.base + 0x52ef94, end=self.base + 0x52ef94)
                 uc.hook_add(UC_HOOK_CODE, self._hook_tbl_exit,
                             begin=self.base + 0x39af9c, end=self.base + 0x39af9c)
-        # Experimental init-job output cache (opt-in, off by default). The
+        # Versioned init-job output cache (opt-in, off by default). The
         # 6-worker pool running the dispatcher at 0x52ef94 computes ~900
         # lookup-table jobs (~11 min in TCG). Save records each job's guest
-        # writes keyed by (fn, w1, w2); load replays those writes and returns
-        # from the dispatcher directly. NOTE: job writes also depend on
-        # evolving global state, so the same key can produce different outputs
-        # across batches; this cache is therefore not enabled by default.
+        # writes keyed by (lib_version, fn, w1, w2); load replays those writes
+        # and returns from the dispatcher directly. Because job writes can
+        # depend on evolving global state, every cached entry is verified
+        # against a normal computation on first use (and periodically after),
+        # and any mismatch replaces the entry with the freshly computed output.
         # Enable with PB_JOB_CACHE=<path> (PB_JOB_CACHE_MODE=save|load).
         self._job_cache_path = os.environ.get("PB_JOB_CACHE", "").strip()
         self._job_cache_mode = os.environ.get("PB_JOB_CACHE_MODE", "").strip()
-        self._job_cache: dict[tuple[int, int, int], list[tuple[int, bytes]]] = {}
+        self._job_version = self._job_lib_version() if self._job_cache_path else ""
+        _JobKey = tuple[str, int, int, int]
+        self._job_cache: dict[_JobKey, list[tuple[int, bytes]]] = {}
+        self._job_verified: set[_JobKey] = set()
         self._job_cap: dict[int, bytearray] | None = None
-        self._job_key: tuple[int, int, int] | None = None
+        self._job_key: _JobKey | None = None
+        self._job_verify_pending = False
+        self._job_verify = os.environ.get("PB_JOB_CACHE_VERIFY", "1").strip()
+        self._job_verify_every = int(os.environ.get("PB_JOB_CACHE_VERIFY_EVERY", "64") or "0")
         self._job_hits = 0
         self._job_misses = 0
         self._job_saved = 0
+        self._job_replays = 0
+        self._job_verify_hits = 0
+        self._job_verify_ok = 0
+        self._job_verify_mismatch = 0
         self._job_wr_hook = None
         if self._job_cache_path:
             jp = Path(self._job_cache_path)
             if self._job_cache_mode != "save" and jp.exists():
                 try:
-                    self._job_cache = pickle.loads(lzma.decompress(jp.read_bytes()))
-                    self.log.log("JOBCACHE", f"loaded {len(self._job_cache)} job outputs from {jp}")
+                    blob = pickle.loads(lzma.decompress(jp.read_bytes()))
+                    if isinstance(blob, tuple) and len(blob) == 2 and blob[0] == "PB_JOB_CACHE_V2":
+                        loaded = blob[1]
+                    else:
+                        self.log.log("JOBCACHE", "unversioned cache format discarded")
+                        loaded = {}
+                    if isinstance(loaded, dict):
+                        self._job_cache = {
+                            k: v for k, v in loaded.items()
+                            if isinstance(k, tuple) and len(k) == 4 and k[0] == self._job_version
+                        }
+                    dropped = len(loaded) - len(self._job_cache) if isinstance(loaded, dict) else 0
+                    self.log.log("JOBCACHE", f"loaded {len(self._job_cache)} v2 job outputs from {jp} "
+                                             f"(version={self._job_version}, dropped={dropped}); "
+                                             f"first use of every entry is verified against normal computation")
                 except Exception as exc:  # noqa: BLE001
                     self.log.log("JOBCACHE", f"load failed: {exc!r}")
             jd = self.base + 0x52ef94
             jret = self.base + 0x39af9c
             uc.hook_add(UC_HOOK_CODE, self._hook_job_entry, begin=jd, end=jd)
             uc.hook_add(UC_HOOK_CODE, self._hook_job_exit, begin=jret, end=jret)
+
+    @staticmethod
+    def _job_lib_version() -> str:
+        """Library-version tag included in every cache key."""
+        lib = ROOT / "extracted" / "arm64" / "lib" / "arm64-v8a" / "libpayback3.so"
+        inp = ROOT / "analysis" / "input.sha256"
+        lib_sha = hashlib.sha256(lib.read_bytes()).hexdigest()[:16] if lib.is_file() else "nolib"
+        xapk_sha = inp.read_text(encoding="utf-8").strip().split()[0][:16] if inp.is_file() else "noinput"
+        return f"{lib_sha}:{xapk_sha}"
 
     def _hook_job_entry(self, uc, address, size, user_data):
         x0 = uc.reg_read(UC_ARM64_REG_X0)
@@ -904,23 +942,36 @@ class Runtime:
             w2 = self.rd32(x0 + 0x14)
         except Exception:  # noqa: BLE001
             return
-        key = (fn, w1, w2)
+        key = (self._job_version, fn, w1, w2)
         writes = self._job_cache.get(key)
+        need_verify = False
         if writes is not None and self._job_cache_mode != "save":
-            for addr, data in writes:
-                self.wr(addr, data)
-            lr = uc.reg_read(UC_ARM64_REG_LR)
-            t = self.cur
-            self.save_context(t, pc=lr)
-            t.state = "runnable"
-            self.yielded = True
-            uc.emu_stop()
-            self._job_hits += 1
-            return
-        # Save mode (or a load-mode miss): capture the job's guest writes.
-        self._job_misses += 1
+            if self._job_verify not in ("0", "none", "off"):
+                self._job_replays += 1
+                if key not in self._job_verified:
+                    need_verify = True  # first use: verify against normal computation
+                elif self._job_verify_every > 0 and (self._job_replays % self._job_verify_every) == 0:
+                    need_verify = True  # periodic drift check
+            if not need_verify:
+                for addr, data in writes:
+                    self.wr(addr, data)
+                lr = uc.reg_read(UC_ARM64_REG_LR)
+                t = self.cur
+                self.save_context(t, pc=lr)
+                t.state = "runnable"
+                self.yielded = True
+                uc.emu_stop()
+                self._job_hits += 1
+                return
+        # Save mode, a load-mode miss, or a load-mode verification:
+        # execute the job normally and capture its guest writes.
+        if need_verify:
+            self._job_verify_hits += 1
+        else:
+            self._job_misses += 1
         self._job_key = key
         self._job_cap = {}
+        self._job_verify_pending = need_verify
         if self._job_wr_hook is None:
             # Cover guest image + low heap; excludes stacks (0xD0000000+).
             # Install only while a job runs, to avoid slowing startup.
@@ -928,24 +979,46 @@ class Runtime:
                 UC_HOOK_MEM_WRITE, self._hook_job_write,
                 begin=IMAGE_BASE, end=HEAP_BASE + 0x1000_0000)
 
+    @staticmethod
+    def _coalesce_writes(cap: dict[int, bytearray]) -> list[tuple[int, bytes]]:
+        """Coalesce adjacent writes into contiguous runs for fast replay."""
+        runs: list[tuple[int, bytes]] = []
+        for a in sorted(cap):
+            b = cap[a]
+            if runs and runs[-1][0] + len(runs[-1][1]) == a:
+                runs[-1] = (runs[-1][0], runs[-1][1] + bytes(b))
+            else:
+                runs.append((a, bytes(b)))
+        return runs
+
     def _hook_job_exit(self, uc, address, size, user_data):
-        cap, key = self._job_cap, self._job_key
+        cap, key, verify = self._job_cap, self._job_key, self._job_verify_pending
         self._job_cap = None
         self._job_key = None
+        self._job_verify_pending = False
         if self._job_wr_hook is not None:
             uc.hook_del(self._job_wr_hook)
             self._job_wr_hook = None
-        if cap and key is not None and key not in self._job_cache:
-            # Coalesce adjacent writes into contiguous runs so replay needs only
-            # a handful of uc.mem_write calls instead of tens of thousands.
-            runs: list[tuple[int, bytes]] = []
-            for a in sorted(cap):
-                b = cap[a]
-                if runs and runs[-1][0] + len(runs[-1][1]) == a:
-                    runs[-1] = (runs[-1][0], runs[-1][1] + bytes(b))
-                else:
-                    runs.append((a, bytes(b)))
+        if cap is None or key is None:
+            return
+        runs = self._coalesce_writes(cap)
+        if verify:
+            cached = self._job_cache.get(key)
+            if cached == runs:
+                self._job_verify_ok += 1
+                self._job_verified.add(key)
+            else:
+                self._job_verify_mismatch += 1
+                self._job_verified.discard(key)
+                self._job_cache[key] = runs
+                self.log.log("JOBCACHE", f"VERIFY MISMATCH fn=0x{key[1]:x} w1={key[2]} w2={key[3]}: "
+                                         f"cached_runs={len(cached or [])} fresh_runs={len(runs)}; "
+                                         f"replaced with normal computation")
+                if self._job_verify_mismatch % 100 == 0:
+                    self._job_cache_flush()
+        elif key not in self._job_cache:
             self._job_cache[key] = runs
+            self._job_verified.add(key)  # freshly computed normally
             self._job_saved += 1
             if self._job_saved % 100 == 0:
                 self._job_cache_flush()
@@ -966,10 +1039,11 @@ class Runtime:
             return
         try:
             t0 = time.time()
-            data = lzma.compress(pickle.dumps(self._job_cache, protocol=5), preset=1)
+            data = lzma.compress(pickle.dumps(("PB_JOB_CACHE_V2", self._job_cache), protocol=5), preset=1)
             Path(self._job_cache_path).write_bytes(data)
-            self.log.log("JOBCACHE", f"saved {len(self._job_cache)} job outputs "
-                                     f"({len(data)/1024:.0f} KiB, {time.time()-t0:.1f}s)")
+            self.log.log("JOBCACHE", f"saved {len(self._job_cache)} v2 job outputs "
+                                     f"(version={self._job_version}, {len(data)/1024:.0f} KiB, "
+                                     f"{time.time()-t0:.1f}s)")
         except Exception as exc:  # noqa: BLE001
             self.log.log("JOBCACHE", f"save failed: {exc!r}")
 
@@ -5316,8 +5390,9 @@ def main() -> int:
                          "(default .runtime-data/profile; PB_PROFILE_DIR)")
     ap.add_argument("--profile-sample-us", type=int, default=50000, metavar="US",
                     help="periodic PC sampling interval in microseconds (PB_PROF_SAMPLE_US)")
-    ap.add_argument("--profile-no-preempt", action="store_true",
-                    help="disable periodic emu_start timeouts; sample only at slice boundaries")
+    ap.add_argument("--profile-preempt", action="store_true",
+                    help="diagnostic-only: enable periodic emu_start timeouts (alters guest "
+                         "state on this Unicorn build; default off)")
     args = ap.parse_args()
     if args.profile:
         os.environ["PB_PROFILE"] = "1"
@@ -5325,8 +5400,8 @@ def main() -> int:
         os.environ["PB_PROFILE_DIR"] = args.profile_dir
     if args.profile:
         os.environ["PB_PROF_SAMPLE_US"] = str(args.profile_sample_us)
-        if args.profile_no_preempt:
-            os.environ["PB_PROF_PREEMPT"] = "0"
+        if args.profile_preempt:
+            os.environ["PB_PROF_PREEMPT"] = "1"
     if args.capture_dir:
         cap_dir = Path(args.capture_dir)
         cap_dir.mkdir(parents=True, exist_ok=True)
@@ -5600,14 +5675,20 @@ def main() -> int:
                            f"peak live {rt.heap_max_live / 1048576:.1f} MB, blocks {len(rt._blk_addrs)}, "
                            f"free blocks {len(rt._free_sorted)}, allocs {rt.heap_alloc_count}, frees {rt.heap_free_count}")
         if rt._job_cache_path:
-            log.log("JOBCACHE", f"hits={rt._job_hits} misses={rt._job_misses} "
-                                f"entries={len(rt._job_cache)}")
+            log.log("JOBCACHE", f"version={rt._job_version} hits={rt._job_hits} "
+                                f"misses={rt._job_misses} saved={rt._job_saved} "
+                                f"entries={len(rt._job_cache)} "
+                                f"verify(hits={rt._job_verify_hits}, ok={rt._job_verify_ok}, "
+                                f"mismatch={rt._job_verify_mismatch})")
         if rt.prof is not None:
             if rt.prof.phase == "loading":
                 rt.prof.write_report(rt, log, "loading", completed=False,
                                      reason="world completion marker not reached")
-                rt.prof.write_report(rt, log, "render", completed=False,
-                                     reason="world not built; render phase never started")
+                note = ("=== PROFILE REPORT: render (not reached) ===\n"
+                        "world completion marker 0x44920a4 == 0x3f7fbe77 was never reached; "
+                        "the render phase did not start.\n")
+                (rt.prof.directory / "prof_render.txt").write_text(note, encoding="utf-8")
+                log.log("PROF", "render phase not reached; wrote prof_render.txt")
             else:
                 rt.prof.write_report(rt, log, "render", completed=True,
                                      reason="run ended")
