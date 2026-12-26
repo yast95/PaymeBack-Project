@@ -8,6 +8,16 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
 
 ## Unreleased
 
+### Performance
+- `runtime/arm64_stubs.py`, `runtime/a64runtime.py`: `pthread_getspecific` now resolves to a
+  hand-assembled aarch64 stub reading a 64 KiB guest-memory thread-specific table (with a
+  cooperative yield gate and a slow-path fallback for unusual keys); `pthread_setspecific` and
+  thread exit keep the table in sync. The long scheduler profile showed `__emutls_get_address`
+  responsible for 10.4 M productive PC samples and 24.8 M `pthread_getspecific` thunk calls
+  (56% of productive CPU and the main source of the 4.57% profiler overhead in the 3942 s run).
+  With the native stub, the symbol disappears from the top import thunks, spin-wait on it is gone,
+  and profiler overhead on a 90 s run drops from 0.320% to 0.189%.
+
 ### Added
 - `runtime/a64runtime.py`: opt-in scheduler profiler (`--profile` / `PB_PROFILE=1`,
   `PB_PROFILE_DIR`, `PB_PROF_SAMPLE_US`). Reports per-guest-thread emulation time, PC samples

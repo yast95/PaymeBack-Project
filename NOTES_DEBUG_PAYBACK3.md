@@ -873,3 +873,62 @@ ci-dessous ont été réellement lancées ; les résultats sont ceux observés d
     transmis à une fonction. Le run instrumenté `.tmp/prof_run2.log` (avec `PB_WATCH_TABLE=1`)
     doit trancher dynamiquement.
 63. `verify.ps1 -Python "py.exe"` : 5/5 + CTest 3/3 OK après `5e04352`.
+64. **Analyse statique affinée des écrivains de `[0x537a760]` / `[0x537a838]`**
+    (`.tmp/scan_writers2.py`, propagation de constantes par fenêtre glissante de 4 Kio,
+    1 502 628 instructions) : le premier scanner réinitialisait son état à chaque branche
+    et manquait les stores dont le registre de base était calculé dans un autre bloc.
+    Résultat filtré par désassemblage :
+    - `[0x537a838]` a **deux** écrivains réels : `0x503714` (`str x8,[x20,#0x158]`,
+      `x20=0x537a6e0`, stocke `[0x537a760]` ou le résultat du chargement de
+      `'Data/Additional/TerrainDetail.dat'` via `0x2e57a4`) et `0x5047e0`
+      (`stp xzr,xzr,[x19,#0x118]`, `x19=0x537a720` → **remet à zéro** `[0x537a838]`
+      et `[0x537a840]` dans le chemin d'erreur/cleanup issu de `0x5036d0`, `w9==1`) ;
+    - les 12 seuls sites calculant une adresse dans `[0x537a6e0..0x537a840]`
+      (`0x4c18f4`, `0x4c3c28`, `0x4fd3c0`, `0x4fea1c`, `0x4fea64`, `0x503708`,
+      `0x504270`, `0x50476c`, `0x5047b4`, `0x5047e8`, `0x504914`, `0x52695c`)
+      n'écrivent **jamais** directement `[0x537a760]` ; les autres hits du scan
+      (`0x4c1290`, `0x4d7034`, `0x4ed434`, `0x4fc6bc`, `0x505c58`, `0x506244`,
+      `0x506b34`) sont des faux positifs (pointeurs dynamiques / pile) ;
+    - `0x4fd3c0..0x4fd430` lit `[0x537a760]` (`x8`) et `[0x537a838]` (`x9`),
+      puis `cmp x9,#0 ; csel x4,x8,x9,eq` avant `bl 0x4ce05c` : si `[0x537a838]`
+      est NULL, `x4 = [0x537a760]` (NULL dans `run6` → fault `0x4ce05c`).
+    - Conclusion : `[0x537a760]` n'est pas écrit par une instruction adressée
+      statiquement dans `.text` ; l'init doit passer par une adresse dérivée ou un
+      pointeur transmis. Le watch dynamique `PB_WATCH_TABLE=late` reste la preuve
+      définitive ; aucune attente n'a été ajoutée (course non prouvée).
+65. `verify.ps1 -Python "py.exe"` : 5/5 + CTest 3/3 OK après `0e34e62`.
+66. **Run profilé long (1 h, `.tmp/prof_final.log`, `.tmp/prof_final/prof_loading.txt`)** :
+    `PB_LOAD_PROBE=1 PB_WAITGRAPH=0 PB_WATCH_TABLE=late ... --hold 3600 --profile`.
+    `wall_s=3941.88`, `guest_s=3381.39`, `host_s=560.50`, **`FPS=0.323`
+    (1274 `vkQueuePresentKHR`)**, overhead profileur `180.131 s (4,570 %, 38 506 719 appels)`,
+    `slices=469729`, `pc_samples=38036989` (18 439 287 productifs / 19 597 702 spin).
+    Le marqueur monde `0x3f7fbe77` **n'est toujours pas atteint** en 1 h (`count=55147`,
+    `f4=0xac`, `marker=0x3f60c49c`, `poll #2340`) : `PB_WATCH_TABLE=late` ne s'est donc
+    jamais armé, aucun `[TWATCH]` ni `[FAULT]`, `prof_render.txt` = « not reached ».
+    Attentes (sommes sur threads) : `cond` 105 243 s, `mutex` 4909 s, `idle` 3093 s,
+    `sem` 2696 s, `poll_world` 2549 s, `qsort` 2412 s, `join` 1417 s, `poll_init` 923 s.
+    Spin-wait `1168.23 s` dont **924,95 s sur `thunk import:pthread_getspecific`**,
+    118,73 s `yield:memcpy`, 60,63 s `yield:memset`.
+    Threads les plus actifs : `t27` 544,95 s, `t17` 426,05 s, `t3` 384,18 s,
+    `t41` 288,85 s, `t40` 247,79 s, `t33` 217,06 s, `t16` 181,66 s.
+    **Découverte majeure** : `__emutls_get_address+0x30` (`0x5b19e4`, retour de
+    `bl #0x5bb030` → `pthread_getspecific`) concentre **10 411 481 échantillons PC
+    productifs (56 %)** et **24 835 614 appels de thunk** (`pthread_getspecific`),
+    loin devant `malloc` (1,26 M), `free` (4,95 M), `realloc` (3,20 M) et `cos` (1,04 M).
+67. **Optimisation TLS native** (branche `perf/tls-native`, commit `30e8681`) :
+    - `__emutls_get_address` (exporté par la bibliothèque à `0x5b19b4`, taille 492) lit
+      la clé TLS globale `[0x537e3cc]` puis appelle `pthread_getspecific` via le GOT ;
+      `pthread_key_create` distribue des clés 16 bits multiples de 8 (`next_token & 0xFFFF`) ;
+    - nouveau stub AArch64 `pthread_getspecific` dans `runtime/arm64_stubs.py` : table
+      `SPECIFIC_BASE = NATIVE_BASE + NATIVE_SIZE = 0x11010000` (64 Kio = 8192 x 8),
+      index `(key & 0xFFFF) >> 3`, garde de yield coopératif toute les 512 entrées,
+      slow-path vers le thunk Python pour les clés atypiques (non alignées) ;
+      `pthread_setspecific` écrit à la fois dans `cur.specific` et dans la table invité,
+      et `_on_thread_exit` remet à zéro les slots du thread avant recyclage du tid ;
+    - `tools/native_stubs_selftest.py` mis à jour (jeu par défaut + test fonctionnel du
+      stub natif sans passage par le thunk Python) ; `verify.ps1` 5/5 + CTest 3/3 OK ;
+    - bench 90 s `.tmp/tls_bench.log` / `.tmp/tls_bench/prof_loading.txt` :
+      `pthread_getspecific` disparaît totalement des thunks appelés (36 175 au lieu de
+      40 324), le spin-wait associé disparaît, overhead profileur `0,320 % → 0,189 %`,
+      progression Vulkan à t=10 s / t=20 s équivalente à la baseline (`4716/6280`
+      vs `4838/6319` appels `vk*`) → aucune régression fonctionnelle.
