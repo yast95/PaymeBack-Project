@@ -125,6 +125,13 @@ class Asm:
             raise ValueError(f"unsupported AND mask {mask:#x}")
         self.emit(0x12000000 | ((ones - 1) << 10) | (rn << 5) | rd)
 
+    def tst_w_imm(self, rn: int, mask: int) -> None:
+        """ANDS WZR, Wn, #mask (sets NZCV without writing a register)."""
+        ones = bin(mask).count("1")
+        if mask != (1 << ones) - 1 or ones == 0 or ones >= 32:
+            raise ValueError(f"unsupported TST mask {mask:#x}")
+        self.emit(0x72000000 | ((ones - 1) << 10) | (rn << 5) | WZR)
+
     def add_imm_x(self, rd: int, rn: int, imm: int) -> None:
         self.emit(0x91000000 | ((imm & 0xFFF) << 10) | (rn << 5) | rd)
 
@@ -831,6 +838,36 @@ def _emit_powf(a: Asm, counter_addr: int = 0) -> None:
     a.ret()
 
 
+def _emit_pthread_getspecific(a: Asm, counter_addr: int) -> None:
+    """Native pthread_getspecific(w0) backed by a guest-memory table.
+
+    pthread_key_create hands out 16-bit keys that are multiples of 8, so the
+    thread-specific value lives at ``specific_addr + ((key & 0xffff) >> 3) * 8``.
+    The profiler showed ~24.8 M calls from __emutls_get_address (56% of all
+    productive PC samples in the 3942 s run); moving the lookup into TCG removes
+    a full Python round-trip per TLS access. Misaligned or unusual keys go to
+    the Python import thunk via the slow-path slot.
+    """
+    _yield_gate(a, "getspecific", counter_addr)
+    a.label("getspecific")
+    slot = a.pool_q(0)
+    a.slow_slot = slot
+    base = getattr(a, "specific_addr", 0x1101_0000)
+    a.and_w_imm(8, 0, 0xFFFF)
+    a.tst_w_imm(8, 7)
+    a.b_cond(NE, "slow")
+    a.lsr_imm_w(8, 8, 3)
+    a.lsl_imm_x(8, 8, 3)           # byte offset = (key >> 3) * 8
+    a.movz_x(9, base & 0xFFFF)
+    a.movk_x(9, (base >> 16) & 0xFFFF, 16)
+    a.movk_x(9, (base >> 32) & 0xFFFF, 32)
+    a.ldr_x_reg(0, 9, 8)
+    a.ret()
+    a.label("slow")
+    a.ldr_lit_x(16, slot)
+    a.br(16)
+
+
 _STUB_BUILDERS = [
     ("memset", _emit_memset),
     ("memmove", _emit_memmove),
@@ -842,10 +879,11 @@ _STUB_BUILDERS = [
     ("expf", _emit_expf),
     ("sincosf", _emit_sincosf),
     ("powf", _emit_powf),
+    ("pthread_getspecific", _emit_pthread_getspecific),
 ]
 
 
-def build_stubs(counter_addr: int = 0) -> dict[str, tuple[bytes, int, dict[str, int]]]:
+def build_stubs(counter_addr: int = 0, specific_addr: int = 0x1101_0000) -> dict[str, tuple[bytes, int, dict[str, int]]]:
     """Assemble every stub into one blob.
 
     Returns ``{name: (code_bytes, offset_in_blob, labels)}``; labels are byte
@@ -854,6 +892,7 @@ def build_stubs(counter_addr: int = 0) -> dict[str, tuple[bytes, int, dict[str, 
     out: dict[str, tuple[bytes, int, dict[str, int]]] = {}
     for name, builder in _STUB_BUILDERS:
         a = Asm()
+        a.specific_addr = specific_addr
         builder(a, counter_addr)
         blob = a.assemble()
         labels = {k: v * 4 for k, v in a.labels.items()}
@@ -863,7 +902,7 @@ def build_stubs(counter_addr: int = 0) -> dict[str, tuple[bytes, int, dict[str, 
     return out
 
 
-def build_blob(counter_addr: int = 0) -> tuple[bytes, dict[str, int], dict[str, int], dict[str, tuple[int, int]]]:
+def build_blob(counter_addr: int = 0, specific_addr: int = 0x1101_0000) -> tuple[bytes, dict[str, int], dict[str, int], dict[str, tuple[int, int]]]:
     """Assemble every stub separately and concatenate them.
 
     Returns ``(bytes, name->offset, name->slow_slot_offset, name->(yield_slot_offset, body_offset))``.
@@ -882,6 +921,7 @@ def build_blob(counter_addr: int = 0) -> tuple[bytes, dict[str, int], dict[str, 
     nop = b"\x1f\x20\x03\xd5"
     for name, builder in _STUB_BUILDERS:
         a = Asm()
+        a.specific_addr = specific_addr
         builder(a, counter_addr)
         blob = a.assemble()
         while len(out) % 8:

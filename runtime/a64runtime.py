@@ -63,6 +63,8 @@ STUB_SIZE = 0x20_0000          # 131072 thunks x 16 bytes
 NATIVE_BASE = 0x1100_0000      # hand-assembled aarch64 stubs for hot imports (not hooked)
 NATIVE_SIZE = 0x1_0000
 YIELD_COUNTER_ADDR = NATIVE_BASE + 0x4000  # shared 32-bit cooperative yield counter
+SPECIFIC_BASE = NATIVE_BASE + NATIVE_SIZE   # 64 KiB pthread_getspecific table (8192 x 8)
+SPECIFIC_SIZE = 0x1_0000
 TLS_BASE = 0x2000_0000
 TLS_SIZE = 0x40_0000             # 4 MB: thread pointer blocks (16 KB per thread, up to 255 threads)
 FAKE_BASE = 0x3000_0000        # JVM / JNIEnv tables, tokens, data objects
@@ -77,6 +79,14 @@ SENTINEL = 0xF000_0000
 MASK64 = 0xFFFFFFFFFFFFFFFF
 
 RET_A64 = struct.pack("<I", 0xD65F03C0)
+
+
+def _specific_slot(key: int) -> int | None:
+    """Guest-memory slot for a pthread_key_create key, or None for unusual keys."""
+    k = key & 0xFFFF
+    if k & 7:
+        return None
+    return SPECIFIC_BASE + (k >> 3) * 8
 NOP_A64 = struct.pack("<I", 0xD503201F)
 
 
@@ -599,6 +609,7 @@ class Runtime:
         # (expf, memcpy, memset, ...). They live outside the hooked thunk page,
         # so calls run directly in Unicorn's TCG engine with no Python hook.
         uc.mem_map(NATIVE_BASE, NATIVE_SIZE, UC_PROT_ALL)
+        uc.mem_map(SPECIFIC_BASE, SPECIFIC_SIZE, UC_PROT_ALL)
         self.native_stubs: dict[str, int] = {}
         self.native_blob = b""
         self._native_slow_slots: dict[str, int] = {}
@@ -614,13 +625,15 @@ class Runtime:
         # list to subtract names from the selection).
         default_stubs = ("expf", "sincosf", "sinf", "cosf", "powf",
                          "memset", "memcpy", "memmove",
-                         "strlen", "strcmp", "strncmp", "memcmp")
+                         "strlen", "strcmp", "strncmp", "memcmp",
+                         "pthread_getspecific")
         sel = os.environ.get("PB_NATIVE_STUBS", "").strip()
         no = os.environ.get("PB_NO_NATIVE_STUBS", "").strip()
         if no == "1" or sel in ("none", "0"):
             enabled: set[str] = set()
         else:
-            blob, offs, slots, yields = _build_arm64_stubs(YIELD_COUNTER_ADDR)
+            blob, offs, slots, yields = _build_arm64_stubs(
+                YIELD_COUNTER_ADDR, specific_addr=SPECIFIC_BASE)
             uc.mem_write(NATIVE_BASE, blob)
             self.native_blob = blob
             uc.mem_write(YIELD_COUNTER_ADDR, struct.pack("<I", 512))
@@ -1981,6 +1994,15 @@ class Runtime:
         re-armed the thread for more work (reusable qsort comparator) so the
         thread must stay alive with its tid/stack/TLS slot."""
         t.retval = t.regs[0]
+        # Clear pthread_getspecific slots for this thread so a recycled tid
+        # cannot inherit stale TLS pointers from the previous owner.
+        for key in t.specific:
+            slot = _specific_slot(key)
+            if slot is not None:
+                try:
+                    self.wr64(slot, 0)
+                except UcError:
+                    pass
         for j in self.join_waiters.pop(t.tid, []):
             if j.join_retval_ptr:
                 try:
@@ -3716,10 +3738,15 @@ class Runtime:
             self.set_x0(0)
             return
         if n == "pthread_getspecific":
-            self.set_x0(self.cur.specific.get(x(0), 0))
+            slot = _specific_slot(x(0))
+            self.set_x0(self.rd64(slot) if slot is not None else self.cur.specific.get(x(0), 0))
             return
         if n == "pthread_setspecific":
-            self.cur.specific[x(0)] = x(1)
+            key, val = x(0), x(1)
+            self.cur.specific[key] = val
+            slot = _specific_slot(key)
+            if slot is not None:
+                self.wr64(slot, val)
             self.set_x0(0)
             return
         if n == "pthread_create":

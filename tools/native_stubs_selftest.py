@@ -393,7 +393,7 @@ def main():
     rt_def = A.Runtime(QuietLog(), verbose=False, load_lib=False)
     expected_default = {"expf", "sincosf", "sinf", "cosf", "powf",
                         "memset", "memcpy", "memmove", "strlen", "strcmp",
-                        "strncmp", "memcmp"}
+                        "strncmp", "memcmp", "pthread_getspecific"}
     check(set(rt_def.native_stubs) == expected_default,
           f"default native stub set is {sorted(rt_def.native_stubs)}")
     # every default libc stub must carry a yield thunk whose resume PC is set
@@ -402,6 +402,17 @@ def main():
           f"yield-gated stubs are {sorted(rt_def._native_yields)}")
     check(set(rt_def._yield_bodies) == expected_default - libm,
           "yield bodies not wired for all gated stubs")
+
+    # ---- native pthread_getspecific uses the guest specific table -------
+    key, val = 0x4028, 0x1122334455667788
+    rt_def.cur.specific[key] = val
+    rt_def.wr64(A._specific_slot(key), val)
+    calls_before = rt_def.import_counts.get("pthread_getspecific", 0)
+    rt_def.call(rt_def.native_stubs["pthread_getspecific"], args=[key], timeout_s=5)
+    check(rt_def.threads[0].regs[0] == val,
+          "native pthread_getspecific returned the wrong value")
+    check(rt_def.import_counts.get("pthread_getspecific", 0) == calls_before,
+          "native pthread_getspecific fast path hit the Python thunk")
 
     # ---- yield gate: fires every 512 calls, preserves x0 and arguments ----
     # Initialize the shared counter to 2 so the second call decrements it to 0
