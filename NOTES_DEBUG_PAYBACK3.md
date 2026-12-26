@@ -813,3 +813,59 @@ ci-dessous ont été réellement lancées ; les résultats sont ceux observés d
 56. **Dump REGS** : `UC_ARM64_REG_X29` n'existe pas dans les constantes unicorn importées
     (`NameError` dans le dump de faute) → remplacé par `UC_ARM64_REG_FP` (alias x29).
 57. `verify.ps1 -Python "py.exe"` : 5/5 + CTest 3/3 OK après ces changements.
+
+### 11.7 Session 2026-12-26 — profileur ordonnanceur, cache de jobs versionné, watch dynamique
+
+58. **Profileur opt-in sur `main`** (`--profile` / `PB_PROFILE=1`, commit `65688b4`) :
+    - aucune hook `UC_HOOK_CODE` par instruction (tuerait TCG) ; échantillonnage PC aux
+      frontières de tranches, aux appels de thunks (LR appelant) et, en option diagnostique,
+      par timeout `emu_start` ;
+    - temps d'émulation par thread guest, attentes `blocked` comptées à part par `wait_kind`
+      (`cond`, `mutex`, `sem`, `join`, `sleep`, `poll_init`, `poll_world`, `idle`, `looper`…),
+      boucles d'attente (spin-wait) identifiées par tranches courtes qui rendent la main et
+      reprennent au même PC, comptées séparément par thread et par PC ;
+    - **deux rapports séparés** : `prof_loading.txt` (début → marqueur monde
+      `[0x44920a4]==0x3f7fbe77`), puis `prof_render.txt` (monde construit → fin) ;
+      si le marqueur n'est jamais atteint, `prof_render.txt` indique explicitement « not reached » ;
+    - FPS calculé depuis `vkQueuePresentKHR` du bridge, coût du profileur mesuré par
+      `perf_counter()` autour de chaque instrumentation (et affiché en % du wall) ;
+    - sortie also dans le log `[PROF]` et dans `.runtime-data/profile/` (ou `PB_PROFILE_DIR`).
+59. **Piège `emu_start(timeout=...)`** : avec `--profile-preempt` / `PB_PROF_PREEMPT=1`
+    (`sample_us=50000`), le guest dévie dès l'init Vulkan : second `vkCreateInstance` avec
+    `x0=0` au même LR `0x4017aa10`, puis 2 appels `vk*` au lieu de 4838 à t=10 s
+    (`.tmp/prof_run1.log`). Sans preemption, `.tmp/prof_nopreempt.log` reproduit exactement
+    `run6` (4838 `vk*` à t=10 s, 6319 à t=20 s). **Conclusion : ne jamais utiliser de timeout
+    fini sur `emu_start` avec ce build Unicorn LTCG patché** ; preemption désormais opt-in
+    et désactivée par défaut (`PB_PROF_PREEMPT=0`).
+60. **Mesure réelle (90 s, `.tmp/prof_nopreempt/`)** : `wall=92.60 s`, `guest=91.70 s`,
+    `host=0.89 s`, **overhead profileur = 0.297 s (0,320 %, 61889 appels)**,
+    1269 tranches, 60619 échantillons PC (53866 productifs / 6753 spin),
+    `FPS=0.022` (2 presents, splash/chargement). Attentes dominantes : `cond` 1675 s,
+    `mutex` 528 s, `idle` 90 s, `sem` 75 s, `join` 61 s, `poll_init` 34,6 s (sommes
+    concurrentes sur ~20 threads). Spin-wait : 2,54 s dont 1,91 s sur `thunk yield:memset`.
+    Threads les plus actifs : `t36` 14,04 s, `t34` 13,43 s, `t1` 11,36 s, `t33` 10,75 s.
+61. **Cache disque de jobs versionné** (commit `5e04352`, opt-in `PB_JOB_CACHE=<bin>`,
+    `PB_JOB_CACHE_MODE=save|load`) :
+    - clé `(lib_sha256[:16]:xapk_sha256[:16], fn, w1, w2)` (`aa582aeff66305d4:6E94061FD1D3874B`
+      pour la bibliothèque locale) ; format v2 `("PB_JOB_CACHE_V2", dict)`, les entrées
+      d'ancien format ou d'une autre version sont rejetées ;
+    - **vérification contre un calcul normal** : à la première utilisation de chaque entrée
+      chargée, le job est exécuté normalement et ses écritures capturées sont comparées
+      aux runs mis en cache ; en cas d'égalité l'entrée devient « verified » (replay direct
+      ensuite), en cas d'écart l'entrée est remplacée par le calcul frais et reste non
+      vérifiée ; contrôle périodique de dérive `PB_JOB_CACHE_VERIFY_EVERY=64` ;
+      `PB_JOB_CACHE_VERIFY=0` pour désactiver (diagnostic uniquement) ;
+    - test unitaire `.tmp/test_jobcache.py` : rejet version obsolète, vérification 1re
+      utilisation, replay après vérification, détection de divergence + remplacement,
+      flush v2 — OK. Désactivé par défaut.
+62. **Watch dynamique des pointeurs du crash** : `PB_WATCH_TABLE=1` installe un hook
+    `UC_HOOK_MEM_WRITE` étroit sur `[0x537a740, 0x537a840)` et loggue `[TWATCH]` avec
+    backtrace guest pour toute écriture touchant `0x537a760` ou `0x537a838`.
+    Analyse statique complémentaire (`.tmp/scan_writers.py`, 1 502 628 instructions) :
+    seul écrivain direct trouvé = `0x503714` (`str x8,[x20,#0x158]`, `x20=0x537a6e0`),
+    précédé de `ldr x8,[0x537a760]` et, si NULL, de l'appel `0x402e57a4` qui charge
+    `'Data/Additional/TerrainDetail.dat'` ; aucune écriture directe trouvée pour
+    `0x537a760` → pointeur probablement écrit via une adresse calculée ou un pointeur
+    transmis à une fonction. Le run instrumenté `.tmp/prof_run2.log` (avec `PB_WATCH_TABLE=1`)
+    doit trancher dynamiquement.
+63. `verify.ps1 -Python "py.exe"` : 5/5 + CTest 3/3 OK après `5e04352`.
