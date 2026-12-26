@@ -100,6 +100,10 @@ class Asm:
     def ret(self) -> None:
         self.emit(0xD65F03C0)
 
+    def mrs_tpidr_el0(self, rd: int) -> None:
+        """MRS Xd, TPIDR_EL0 (per-thread TLS pointer)."""
+        self.emit(0xD53BD040 | rd)
+
     def nop(self) -> None:
         self.emit(0xD503201F)
 
@@ -839,28 +843,27 @@ def _emit_powf(a: Asm, counter_addr: int = 0) -> None:
 
 
 def _emit_pthread_getspecific(a: Asm, counter_addr: int) -> None:
-    """Native pthread_getspecific(w0) backed by a guest-memory table.
+    """Native pthread_getspecific(w0) backed by a per-thread guest-memory table.
 
     pthread_key_create hands out 16-bit keys that are multiples of 8, so the
-    thread-specific value lives at ``specific_addr + ((key & 0xffff) >> 3) * 8``.
-    The profiler showed ~24.8 M calls from __emutls_get_address (56% of all
-    productive PC samples in the 3942 s run); moving the lookup into TCG removes
-    a full Python round-trip per TLS access. Misaligned or unusual keys go to
-    the Python import thunk via the slow-path slot.
+    thread-specific value lives at ``table + ((key & 0xffff) >> 3) * 8`` where
+    ``table`` is read from ``tpidr_el0 + tls_specific_ptr_off`` (each guest
+    thread has its own 64 KiB stripe). The profiler showed ~24.8 M calls from
+    __emutls_get_address (56% of all productive PC samples in the 3942 s run);
+    moving the lookup into TCG removes a full Python round-trip per TLS access.
+    Misaligned or unusual keys go to the Python import thunk via the slow path.
     """
     _yield_gate(a, "getspecific", counter_addr)
     a.label("getspecific")
     slot = a.pool_q(0)
     a.slow_slot = slot
-    base = getattr(a, "specific_addr", 0x1101_0000)
     a.and_w_imm(8, 0, 0xFFFF)
     a.tst_w_imm(8, 7)
     a.b_cond(NE, "slow")
     a.lsr_imm_w(8, 8, 3)
     a.lsl_imm_x(8, 8, 3)           # byte offset = (key >> 3) * 8
-    a.movz_x(9, base & 0xFFFF)
-    a.movk_x(9, (base >> 16) & 0xFFFF, 16)
-    a.movk_x(9, (base >> 32) & 0xFFFF, 32)
+    a.mrs_tpidr_el0(9)             # x9 = current thread's TLS block
+    a.ldr_x(9, 9, getattr(a, "tls_specific_ptr_off", 0x3F00))
     a.ldr_x_reg(0, 9, 8)
     a.ret()
     a.label("slow")
@@ -883,7 +886,8 @@ _STUB_BUILDERS = [
 ]
 
 
-def build_stubs(counter_addr: int = 0, specific_addr: int = 0x1101_0000) -> dict[str, tuple[bytes, int, dict[str, int]]]:
+def build_stubs(counter_addr: int = 0, specific_addr: int = 0x1101_0000,
+                tls_specific_ptr_off: int = 0x3F00) -> dict[str, tuple[bytes, int, dict[str, int]]]:
     """Assemble every stub into one blob.
 
     Returns ``{name: (code_bytes, offset_in_blob, labels)}``; labels are byte
@@ -893,6 +897,7 @@ def build_stubs(counter_addr: int = 0, specific_addr: int = 0x1101_0000) -> dict
     for name, builder in _STUB_BUILDERS:
         a = Asm()
         a.specific_addr = specific_addr
+        a.tls_specific_ptr_off = tls_specific_ptr_off
         builder(a, counter_addr)
         blob = a.assemble()
         labels = {k: v * 4 for k, v in a.labels.items()}
@@ -902,7 +907,8 @@ def build_stubs(counter_addr: int = 0, specific_addr: int = 0x1101_0000) -> dict
     return out
 
 
-def build_blob(counter_addr: int = 0, specific_addr: int = 0x1101_0000) -> tuple[bytes, dict[str, int], dict[str, int], dict[str, tuple[int, int]]]:
+def build_blob(counter_addr: int = 0, specific_addr: int = 0x1101_0000,
+               tls_specific_ptr_off: int = 0x3F00) -> tuple[bytes, dict[str, int], dict[str, int], dict[str, tuple[int, int]]]:
     """Assemble every stub separately and concatenate them.
 
     Returns ``(bytes, name->offset, name->slow_slot_offset, name->(yield_slot_offset, body_offset))``.
@@ -922,6 +928,7 @@ def build_blob(counter_addr: int = 0, specific_addr: int = 0x1101_0000) -> tuple
     for name, builder in _STUB_BUILDERS:
         a = Asm()
         a.specific_addr = specific_addr
+        a.tls_specific_ptr_off = tls_specific_ptr_off
         builder(a, counter_addr)
         blob = a.assemble()
         while len(out) % 8:

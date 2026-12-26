@@ -63,8 +63,10 @@ STUB_SIZE = 0x20_0000          # 131072 thunks x 16 bytes
 NATIVE_BASE = 0x1100_0000      # hand-assembled aarch64 stubs for hot imports (not hooked)
 NATIVE_SIZE = 0x1_0000
 YIELD_COUNTER_ADDR = NATIVE_BASE + 0x4000  # shared 32-bit cooperative yield counter
-SPECIFIC_BASE = NATIVE_BASE + NATIVE_SIZE   # 64 KiB pthread_getspecific table (8192 x 8)
-SPECIFIC_SIZE = 0x1_0000
+SPECIFIC_BASE = NATIVE_BASE + NATIVE_SIZE   # per-thread pthread_getspecific tables
+SPECIFIC_STRIDE = 0x1_0000                  # 64 KiB per thread (8192 x 8 slots)
+SPECIFIC_SIZE = SPECIFIC_STRIDE * 256       # up to 256 guest threads
+TLS_SPECIFIC_PTR_OFF = 0x3F00               # pointer to this thread's table inside its TLS block
 TLS_BASE = 0x2000_0000
 TLS_SIZE = 0x40_0000             # 4 MB: thread pointer blocks (16 KB per thread, up to 255 threads)
 FAKE_BASE = 0x3000_0000        # JVM / JNIEnv tables, tokens, data objects
@@ -81,12 +83,12 @@ MASK64 = 0xFFFFFFFFFFFFFFFF
 RET_A64 = struct.pack("<I", 0xD65F03C0)
 
 
-def _specific_slot(key: int) -> int | None:
-    """Guest-memory slot for a pthread_key_create key, or None for unusual keys."""
+def _specific_slot(t: Thread, key: int) -> int | None:
+    """Per-thread guest-memory slot for a pthread_key_create key, or None."""
     k = key & 0xFFFF
     if k & 7:
         return None
-    return SPECIFIC_BASE + (k >> 3) * 8
+    return SPECIFIC_BASE + t.tid * SPECIFIC_STRIDE + (k >> 3) * 8
 NOP_A64 = struct.pack("<I", 0xD503201F)
 
 
@@ -633,7 +635,8 @@ class Runtime:
             enabled: set[str] = set()
         else:
             blob, offs, slots, yields = _build_arm64_stubs(
-                YIELD_COUNTER_ADDR, specific_addr=SPECIFIC_BASE)
+                YIELD_COUNTER_ADDR, specific_addr=SPECIFIC_BASE,
+                tls_specific_ptr_off=TLS_SPECIFIC_PTR_OFF)
             uc.mem_write(NATIVE_BASE, blob)
             self.native_blob = blob
             uc.mem_write(YIELD_COUNTER_ADDR, struct.pack("<I", 512))
@@ -1848,6 +1851,7 @@ class Runtime:
         main.state = "runnable"
         self.threads[0] = main
         self.cur = main
+        self.wr64(main.tls + TLS_SPECIFIC_PTR_OFF, SPECIFIC_BASE)
         self.restore_context(main)
 
     # ------------------------------------------------- cooperative scheduler
@@ -1980,6 +1984,7 @@ class Runtime:
         # previous owner of this tid cannot leak into the new thread.
         try:
             self.wr(tls, b"\x00" * 0x4000)
+            self.wr64(tls + TLS_SPECIFIC_PTR_OFF, SPECIFIC_BASE + tid * SPECIFIC_STRIDE)
         except UcError:
             pass
         t.on_exit = on_exit
@@ -1997,7 +2002,7 @@ class Runtime:
         # Clear pthread_getspecific slots for this thread so a recycled tid
         # cannot inherit stale TLS pointers from the previous owner.
         for key in t.specific:
-            slot = _specific_slot(key)
+            slot = _specific_slot(t, key)
             if slot is not None:
                 try:
                     self.wr64(slot, 0)
@@ -3735,16 +3740,25 @@ class Runtime:
             self.set_x0(0)
             return
         if n == "pthread_key_delete":
+            key = x(0)
+            for th in list(self.threads.values()) + [self.cur]:
+                th.specific.pop(key, None)
+                slot = _specific_slot(th, key)
+                if slot is not None:
+                    try:
+                        self.wr64(slot, 0)
+                    except UcError:
+                        pass
             self.set_x0(0)
             return
         if n == "pthread_getspecific":
-            slot = _specific_slot(x(0))
+            slot = _specific_slot(self.cur, x(0))
             self.set_x0(self.rd64(slot) if slot is not None else self.cur.specific.get(x(0), 0))
             return
         if n == "pthread_setspecific":
             key, val = x(0), x(1)
             self.cur.specific[key] = val
-            slot = _specific_slot(key)
+            slot = _specific_slot(self.cur, key)
             if slot is not None:
                 self.wr64(slot, val)
             self.set_x0(0)
