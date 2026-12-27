@@ -839,6 +839,9 @@ class Runtime:
         self._checkpoint_thread = os.environ.get("PB_CHECKPOINT_THREAD", "").strip()
         self._checkpoint_x4_null = os.environ.get("PB_CHECKPOINT_X4_NULL", "0").strip() in ("1", "true")
         self._checkpoint_done = False
+        self._checkpoint_replay_dir = None
+        self._checkpoint_replay_repeats = int(
+            os.environ.get("PB_CHECKPOINT_REPLAY", "0") or "0")
         if self._checkpoint_dir and self._checkpoint_pc:
             cpa = self.base + self._checkpoint_pc
             uc.hook_add(UC_HOOK_CODE, self._hook_checkpoint, begin=cpa, end=cpa)
@@ -1367,6 +1370,8 @@ class Runtime:
         summary = save(self, self._checkpoint_dir,
                        label=f"pc=0x{address - self.base:x} thread={self.cur.name if self.cur else '?'}")
         self.log.log("CHECKPOINT", f"saved to {self._checkpoint_dir}: {summary}")
+        if self._checkpoint_replay_repeats > 0:
+            self._checkpoint_replay_dir = Path(self._checkpoint_dir)
 
     def _hook_x4_trace(self, uc, address, size, user_data):
         """Diagnostic-only trace of the two paths that pass x4 into 0x4ce05c."""
@@ -5782,6 +5787,9 @@ def main() -> int:
                     # Host Vulkan objects stay alive in vk_bridge.dll.
                     restore_dir = os.environ.get("PB_CHECKPOINT_RESTORE", "").strip()
                     restore_repeats = int(os.environ.get("PB_CHECKPOINT_RESTORE_REPEATS", "0") or "0")
+                    if not restore_dir and rt._checkpoint_replay_dir is not None:
+                        restore_dir = str(rt._checkpoint_replay_dir)
+                        restore_repeats = rt._checkpoint_replay_repeats
                     if restore_dir and restore_repeats > 0:
                         from checkpoint import restore as cp_restore
                         for rep in range(1, restore_repeats + 1):
