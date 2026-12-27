@@ -1067,3 +1067,45 @@ ci-dessous ont été réellement lancées ; les résultats sont ceux observés d
       objets Vulkan.
     - Validation : `.tmp/test_checkpoint.py` (round-trip mémoire/regs/threads/
       shims), test du hook `PB_CHECKPOINT_PC`, `verify.ps1` 5/5 + CTest 3/3 OK.
+75. **BUG CRITIQUE dans le watch guest, corrigé** (`fed2bc3`) : `_hook_table_write`
+    comparait l'adresse absolue invitée (`0x4537a760`) à un offset relatif à la base
+    (`0x537a760`), donc **aucune écriture invitée n'était jamais journalisée**, même
+    si le hook se déclenchait. Tous les « `[TWATCH]` = 0 écriture » de l'entrée 73
+    et de `watch_v4` / `watch_full_v5` sont donc **invalides** ; seul `[HWATCH]`
+    (comparaison `self.base + off`, correcte) était fiable. Correction :
+    `rel = addr - self.base` puis `rel <= off < rel + size`.
+    Test de sensibilité `.tmp/test_table_watch.py` (exécute `str x0, [x1]` sur
+    `0x4537a760` et `0x4537a838`, puis `wr`/`wr64` via les shims) :
+    2 `[TWATCH]` guest + 2 `[HWATCH]` shim, **OK**. Le watch couvre donc bien
+    les deux côtés et toute la durée (`PB_WATCH_TABLE=1` au démarrage).
+76. **Chaîne d'appels de `0x40503714` (écrivain de `[0x4537a838]`)** :
+    `t24` (`start=0x403d28cc`, thread monde) → attente ack `0x449205a=1`
+    (`0x403d2918..0x403d2934`) → `0x403d294c: bl 0x404a2144` (inconditionnel)
+    → `0x404a39c0: bl 0x404feb34` (inconditionnel, atteint même si `w19=0`)
+    → bloc `0x405036c8` : `ldrb w9,[0x4537a642]; cmp w9,#1; b.ne 0x405036e0`
+    → `ldr x8,[0x4537a760]; cbnz x8, 0x40503704` →
+    `0x402e57a4("Data/Additional/TerrainDetail.dat", &buf)` (ouvre via
+    `AAssetManager_open` + `funopen`, fichier trouvé 129562 octets) →
+    `0x40503714: str x8, [0x4537a838]`. Puis `t24` écrit le marqueur
+    `0x3f7fbe77` à `0x403d2970`. Donc l'initialisation **devrait** avoir lieu
+    avant le marqueur monde, sans condition Android bloquante vue statiquement ;
+    la vérification dynamique avec le watch corrigé est en cours (`v7`).
+77. **Correction du lecteur `0x404fd430`** : `x8 = 0x4537a760`,
+    `0x404fd418: ldr x9,[x8,#0xd8]` = `[0x4537a838]`,
+    `0x404fd41c: ldr x8,[x8]` = `[0x4537a760]`,
+    `0x404fd42c: csel x4, x8, x9, eq` → `x4 = [0x4537a838]` si non nul,
+    sinon `[0x4537a760]`. Le trace `X4` de `watch_full_v5` montrait
+    `[0x4537a838] = 0x5acbb230` (non nul) et `x4 = 0x5acbb230` pour les 120
+    appels de `t26`, donc `0x4fd430` n'est pas le chemin qui fournit `x4=0` au
+    crash ; les deux autres appelants directs de `0x404ce05c` sont
+    `0x404cdf08` et `0x404f04ec`, qui lisent tous deux `[0x4537a760]`.
+78. **Point de sauvegarde** : correction de `_thread_from_dict` (référence `rt`
+    manquante pour `on_exit`), ajout de `PB_CHECKPOINT_RESTORE=<dir>` et
+    `PB_CHECKPOINT_RESTORE_REPEATS=N` pour restaurer N fois dans le même
+    processus et rejouer le crash avec les objets Vulkan hôtes conservés.
+    `verify.ps1` 5/5 + CTest 3/3, `.tmp/test_checkpoint.py` OK.
+    `PB_WATCH_TABLE=1 PB_TRACE_X4=1 PB_CHECKPOINT_DIR=.tmp/cp_precrash
+    PB_CHECKPOINT_PC=0x4cfaac PB_CHECKPOINT_THREAD=t18` lancé dans
+    `.tmp/watch_cp_v7.log` (tâche `VehkST`) : watch corrigé dès le départ,
+    trace des 4 points `X4` dont `0x4f04ec`, checkpoint juste avant
+    `0x404cfaac` dans `t18`.
