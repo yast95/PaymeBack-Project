@@ -1401,8 +1401,9 @@ class Runtime:
 
     def _hook_table_write(self, uc, access, addr, size, value, user_data):
         """Log writes touching the streaming table pointers 0x537a760 / 0x537a838."""
+        rel = addr - self.base
         for off in (0x537a760, 0x537a838):
-            if addr <= off < addr + size:
+            if rel <= off < rel + size:
                 self._table_watch_count += 1
                 v = value & ((1 << (size * 8)) - 1)
                 self.log.log("TWATCH",
