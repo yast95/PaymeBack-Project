@@ -68,7 +68,7 @@ def _thread_to_dict(t) -> dict:
     }
 
 
-def _thread_from_dict(thread_cls, d: dict):
+def _thread_from_dict(rt, thread_cls, d: dict):
     t = thread_cls(d["tid"], d["handle"], d["tls"])
     t.name = d["name"]
     t.regs = list(d["regs"])
@@ -83,7 +83,7 @@ def _thread_from_dict(thread_cls, d: dict):
     t.pending_ret = d["pending_ret"]
     t.exit_sentinel = d["exit_sentinel"]
     t.retval = d["retval"]
-    t.on_exit = getattr(rt, d["on_exit"]) if d["on_exit"] else None
+    t.on_exit = getattr(rt, d["on_exit"], None) if d["on_exit"] else None
     t.join_retval_ptr = d["join_retval_ptr"]
     t.specific = _int_keys_back(d["specific"])
     t.looper = d["looper"]
@@ -247,7 +247,7 @@ def restore(rt, in_dir: Path) -> dict:
     if thread_cls is None:
         from a64runtime import Thread
         thread_cls = Thread
-    rt.threads = {int(tid): _thread_from_dict(thread_cls, d)
+    rt.threads = {int(tid): _thread_from_dict(rt, thread_cls, d)
                   for tid, d in state["threads"].items()}
     rt.handles = {int(h, 16): rt.threads[tid]
                   for h, tid in state["handles"].items()}

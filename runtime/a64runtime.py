@@ -5777,6 +5777,22 @@ def main() -> int:
                     except KeyboardInterrupt:
                         log.log("LIFECYCLE", "hold: interrupted (Ctrl+C)")
                     log.log("LIFECYCLE", f"hold: finished after {time.time() - start:.1f}s")
+                    # Opt-in in-process checkpoint validation: roll back guest
+                    # state N times and replay the crash to check determinism.
+                    # Host Vulkan objects stay alive in vk_bridge.dll.
+                    restore_dir = os.environ.get("PB_CHECKPOINT_RESTORE", "").strip()
+                    restore_repeats = int(os.environ.get("PB_CHECKPOINT_RESTORE_REPEATS", "0") or "0")
+                    if restore_dir and restore_repeats > 0:
+                        from checkpoint import restore as cp_restore
+                        for rep in range(1, restore_repeats + 1):
+                            try:
+                                rsum = cp_restore(rt, Path(restore_dir))
+                                log.log("RESTORE", f"#{rep} from {restore_dir}: {rsum}")
+                                rt.pump(0.0, on_tick=_hold_tick)
+                                log.log("RESTORE", f"#{rep} replay ended (stopped={rt.stopped})")
+                            except KeyboardInterrupt:
+                                log.log("RESTORE", f"#{rep} interrupted (Ctrl+C)")
+                                break
         if args.call == "GameActivity_onCreate":
             fn = base + lib.export["GameActivity_onCreate"][0]
             log.log("INIT", f"calling GameActivity_onCreate at 0x{fn:x} with zeroed fake android_app")
