@@ -9,6 +9,7 @@ hour of world generation.
 """
 from __future__ import annotations
 
+import base64
 import json
 import struct
 import time
@@ -18,6 +19,24 @@ from pathlib import Path
 from unicorn import UcError
 
 CHUNK = 0x4_0000  # 256 KiB
+
+
+def _json_default(o):
+    """Encode binary buffers (pipe/FILE buffers) as tagged base64."""
+    if isinstance(o, (bytes, bytearray, memoryview)):
+        return {"__bytes__": base64.b64encode(bytes(o)).decode("ascii")}
+    if isinstance(o, (set, frozenset)):
+        return {"__set__": sorted(o)}
+    raise TypeError(f"Object of type {o.__class__.__name__} is not JSON serializable")
+
+
+def _json_hook(d: dict):
+    if len(d) == 1:
+        if "__bytes__" in d:
+            return bytearray(base64.b64decode(d["__bytes__"]))
+        if "__set__" in d:
+            return set(d["__set__"])
+    return d
 
 
 def _int_keys(d: dict) -> dict[str, object]:
@@ -218,7 +237,7 @@ def save(rt, out_dir: Path, label: str = "checkpoint") -> dict:
         },
     }
     with open(out_dir / "state.json", "w", encoding="utf-8") as fh:
-        json.dump(state, fh, indent=1)
+        json.dump(state, fh, indent=1, default=_json_default)
     return state["summary"]
 
 
@@ -227,7 +246,7 @@ def restore(rt, in_dir: Path) -> dict:
     in_dir = Path(in_dir)
     t0 = time.perf_counter()
     with open(in_dir / "state.json", encoding="utf-8") as fh:
-        state = json.load(fh)
+        state = json.load(fh, object_hook=_json_hook)
 
     # Zero mapped memory, then replay the saved non-zero chunks.
     with open(in_dir / state["memory_file"], "rb") as fh:
