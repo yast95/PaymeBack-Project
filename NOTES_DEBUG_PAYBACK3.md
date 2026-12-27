@@ -1109,3 +1109,42 @@ ci-dessous ont été réellement lancées ; les résultats sont ceux observés d
     `.tmp/watch_cp_v7.log` (tâche `VehkST`) : watch corrigé dès le départ,
     trace des 4 points `X4` dont `0x4f04ec`, checkpoint juste avant
     `0x404cfaac` dans `t18`.
+79. **Validation du watch (test de sensibilité)** : `.tmp/test_table_watch.py` exécute
+    un vrai `str x0,[x1]` invité sur `0x4537a760` et `0x4537a838`, puis écrit via
+    `wr`/`wr64`. Après le correctif `fed2bc3`, on obtient 2 `[TWATCH]` (guest) et
+    2 `[HWATCH]` (shim). Le run réel `watch_cp_v8.log` (watch actif dès le
+    démarrage) a capturé 2 écritures réelles sur `0x4537a838` :
+    - `pc=0x40503714` (t27, `str x8,[x20,#0x158]`, val `0x593db160`, backtrace
+      `0x40503700 <- 0x4a39c4 <- 0x3d2950`) ;
+    - `pc=0x405047e0` (t27, `stp xzr,xzr,[x19,#0x118]`, remet `[0x4537a838]=0`).
+    **Aucune écriture sur `0x4537a760`** sur toute la durée (guest et shim).
+80. **Confirmation dynamique du 3e appelant** : `watch_cp_v8.log` montre
+    `[X4] 0x4f04ec hit#1/#2 thread=t18 x4=0x0 ... lr=0x404efe90 <- 0x50f4a8`
+    et `tbl=[0x0,0x0,0x0,0x0]`. `0x404f02ec: ldr x4,[x19,#0x120]` avec
+    `x19=0x4537a640` (calculé depuis `0x404efd9c: adrp x24,#0x4537a000;
+    add x24,x24,#0x64c; sub x19,x24,#0xc`) charge donc `[0x4537a760]=0` dans
+    `x4`, puis `0x404f04ec: bl 0x404ce05c` mène au fault `0x404cfaac`.
+    Le chemin `0x4fd430` de t27 utilisait `[0x4537a838]=0x593db160` (non nul).
+81. **Vrai écrivain de `[0x4537a760]` trouvé** : `0x404f8e30..0x404f8e44`
+    (`0x404f8d50`) calcule `x8=0x4537a641`, `x1=x8+0x11f=0x4537a760`, puis
+    `bl 0x402e57a4("Data/Additional/TerrainDetail.dat", &[0x4537a760])` ;
+    `0x402e5818: str x0,[x19]` écrit le buffer dans `[0x4537a760]`. Le seul
+    appelant de `0x404f8d50` est `0x4039e360`, dans le thread `t23`
+    (`start=0x4039b918`). Mais avant `0x4039e360`, `t23` fait 3 lookups
+    `0x4017bcf0` sur `TexGroupEnvDiffuse_0.amct`, `TexGroupEnvSpecNormal_0.amct`,
+    `TexGroupEnvMaskMetal_0.amct` (`0x4039df70`, `0x4039e07c`, `0x4039e180`) ;
+    chacun fait `cmn w0,#1; b.eq` vers `0x4039e6d0/6f0/710`, sautant tout le
+    bloc (dont `0x404f8d50`). Les probes v10 montrent que `0x4039e360` et
+    `0x404f8d50` ne sont **jamais atteints** ; en revanche `0x405036e8` et
+    `0x405036fc` sont atteints dans `t27` (chemin de repli : `[0x4537a760]==0`
+    → chargement direct dans `[0x4537a838]`, puis libération). Donc au moins un
+    des 3 lookups Env de `t23` retourne -1 et empêche l'initialisation de
+    `[0x4537a760]`. Les 3 assets existent et sont ouverts ailleurs dans le log.
+82. **Checkpoint** : corrections `0962ede` (bytearray/set) et `f7b6fa6`
+    (objets fichier hôtes dans `file_objs` + threads terminés référencés par
+    `handles` via `live_tids` + fallback `__unsupported__`). Smoke test réel
+    (25 s, `PB_CHECKPOINT_PC=0x57322c`, replay 1) : save 23,9 s, restore 0,9 s,
+    replay OK. Run `cp_replay_v11.log` (tâche `H3wN3i`) lancé avec
+    `PB_PROBES=0x4039df84,0x4039e088,0x4039e18c,0x4039e6d0,0x4039e6f0,0x4039e710,0x4039e360,0x404f8d50,0x404f8e44`
+    + checkpoint `0x4cfaac`/`t18` + `PB_CHECKPOINT_REPLAY=2` pour confirmer la
+    branche Env fautive et rejouer le crash 2 fois.
