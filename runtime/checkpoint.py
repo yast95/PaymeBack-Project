@@ -27,7 +27,9 @@ def _json_default(o):
         return {"__bytes__": base64.b64encode(bytes(o)).decode("ascii")}
     if isinstance(o, (set, frozenset)):
         return {"__set__": sorted(o)}
-    raise TypeError(f"Object of type {o.__class__.__name__} is not JSON serializable")
+    # Diagnostic fallback: never abort a checkpoint save on an unexpected
+    # Python object type; keep a readable marker instead.
+    return {"__unsupported__": f"{o.__class__.__name__}: {o!r}"[:300]}
 
 
 def _json_hook(d: dict):
@@ -56,6 +58,42 @@ def _tuple_keys_back(rows: list[list]) -> dict[tuple, object]:
     out = {}
     for k, v in rows:
         out[tuple(k) if isinstance(k, list) else k] = v
+    return out
+
+
+def _file_objs_to_json(objs: dict) -> dict:
+    """Strip live host file objects (not JSON serializable) into markers."""
+    out = {}
+    for fd, ent in objs.items():
+        key = f"0x{fd:x}" if isinstance(fd, int) else str(fd)
+        if isinstance(ent, dict):
+            e = dict(ent)
+            host = e.get("host")
+            if host is not None and not isinstance(host, (str, int, float, bool, type(None))):
+                e["host"] = {"__hostfile__": getattr(host, "name", ""), "pos": e.get("pos")}
+            out[key] = e
+        else:
+            out[key] = ent
+    return out
+
+
+def _file_objs_from_json(data: dict, old_objs: dict) -> dict:
+    """Reattach live host file objects captured before the restore."""
+    out = {}
+    for key, ent in data.items():
+        fd = int(key, 16) if isinstance(key, str) and key.startswith("0x") else key
+        if isinstance(ent, dict) and isinstance(ent.get("host"), dict) and "__hostfile__" in ent["host"]:
+            marker = ent["host"]
+            old = old_objs.get(fd) if isinstance(old_objs, dict) else None
+            live = old.get("host") if isinstance(old, dict) else None
+            ent = dict(ent)
+            ent["host"] = live
+            if live is not None and marker.get("pos") is not None:
+                try:
+                    live.seek(marker["pos"])
+                except Exception:  # noqa: BLE001
+                    pass
+        out[fd] = ent
     return out
 
 
@@ -147,6 +185,11 @@ def save(rt, out_dir: Path, label: str = "checkpoint") -> dict:
                 addr += size
 
     threads = {str(tid): _thread_to_dict(t) for tid, t in rt.threads.items()}
+    # Finished threads are removed from rt.threads but stay in rt.handles
+    # (pthread_join / stale pthread_t lookups); keep them for restore.
+    for t in rt.handles.values():
+        if str(t.tid) not in threads:
+            threads[str(t.tid)] = _thread_to_dict(t)
     handles = {f"0x{h:x}": t.tid for h, t in rt.handles.items()}
     waiters = lambda d: {f"0x{k:x}": [t.tid for t in v] for k, v in d.items()}
     vk = {}
@@ -166,6 +209,7 @@ def save(rt, out_dir: Path, label: str = "checkpoint") -> dict:
         "memory_blocks": blocks,
         "memory_file": mem_path.name,
         "threads": threads,
+        "live_tids": sorted(rt.threads),
         "cur_tid": rt.cur.tid if rt.cur else None,
         "handles": handles,
         "next_tid": rt.next_tid,
@@ -192,7 +236,7 @@ def save(rt, out_dir: Path, label: str = "checkpoint") -> dict:
             "thunk_index": _tuple_keys(rt.thunk_index),
             "dlsym_cache": rt.dlsym_cache,
             "files": _int_keys(rt.files),
-            "file_objs": _int_keys(rt.file_objs),
+            "file_objs": _file_objs_to_json(rt.file_objs),
             "jstrings": _int_keys(rt.jstrings),
             "jni_counts": rt.jni_counts,
             "sl_counts": rt.sl_counts,
@@ -266,11 +310,15 @@ def restore(rt, in_dir: Path) -> dict:
     if thread_cls is None:
         from a64runtime import Thread
         thread_cls = Thread
-    rt.threads = {int(tid): _thread_from_dict(rt, thread_cls, d)
-                  for tid, d in state["threads"].items()}
-    rt.handles = {int(h, 16): rt.threads[tid]
+    all_threads = {int(tid): _thread_from_dict(rt, thread_cls, d)
+                   for tid, d in state["threads"].items()}
+    live_tids = state.get("live_tids")
+    if live_tids is None:
+        live_tids = sorted(all_threads)
+    rt.threads = {tid: all_threads[tid] for tid in live_tids}
+    rt.handles = {int(h, 16): all_threads[tid]
                   for h, tid in state["handles"].items()}
-    rt.cur = rt.threads[state["cur_tid"]] if state["cur_tid"] is not None else None
+    rt.cur = all_threads[state["cur_tid"]] if state["cur_tid"] is not None else None
     rt.next_tid = state["next_tid"]
     rt.next_handle = state["next_handle"]
     rt.free_tids = list(state["free_tids"])
@@ -286,8 +334,9 @@ def restore(rt, in_dir: Path) -> dict:
     rt.thunks = [tuple(x) for x in d["thunks"]]
     rt.thunk_index = _tuple_keys_back(d["thunk_index"])
     rt.dlsym_cache = dict(d["dlsym_cache"])
+    old_file_objs = rt.file_objs
     rt.files = _int_keys_back(d["files"])
-    rt.file_objs = _int_keys_back(d["file_objs"])
+    rt.file_objs = _file_objs_from_json(d["file_objs"], old_file_objs)
     rt.jstrings = _int_keys_back(d["jstrings"])
     rt.jni_counts = dict(d["jni_counts"])
     rt.sl_counts = dict(d["sl_counts"])
@@ -305,22 +354,22 @@ def restore(rt, in_dir: Path) -> dict:
     rt.key_events = [dict(x) for x in d["key_events"]]
     rt.mutex_owner = _int_keys_back(d["mutex_owner"])
     rt.mutex_count = _int_keys_back(d["mutex_count"])
-    rt.mutex_waiters = {int(k, 16): [rt.threads[t] for t in v]
+    rt.mutex_waiters = {int(k, 16): [all_threads[t] for t in v]
                         for k, v in d["mutex_waiters"].items()}
     rt.rwlock_owner = _int_keys_back(d["rwlock_owner"])
-    rt.rwlock_waiters = {int(k, 16): [rt.threads[t] for t in v]
+    rt.rwlock_waiters = {int(k, 16): [all_threads[t] for t in v]
                          for k, v in d["rwlock_waiters"].items()}
     rt.barrier_limit = _int_keys_back(d["barrier_limit"])
-    rt.barrier_waiters = {int(k, 16): [rt.threads[t] for t in v]
+    rt.barrier_waiters = {int(k, 16): [all_threads[t] for t in v]
                           for k, v in d["barrier_waiters"].items()}
-    rt.cond_waiters = {int(k, 16): [rt.threads[t] for t in v]
+    rt.cond_waiters = {int(k, 16): [all_threads[t] for t in v]
                        for k, v in d["cond_waiters"].items()}
-    rt.join_waiters = {int(k, 16): [rt.threads[t] for t in v]
+    rt.join_waiters = {int(k, 16): [all_threads[t] for t in v]
                        for k, v in d["join_waiters"].items()}
-    rt.once_waiters = {int(k, 16): [rt.threads[t] for t in v]
+    rt.once_waiters = {int(k, 16): [all_threads[t] for t in v]
                        for k, v in d["once_waiters"].items()}
     rt.sem_state = _int_keys_back(d["sem_state"])
-    rt.sem_waiters = {int(k, 16): [rt.threads[t] for t in v]
+    rt.sem_waiters = {int(k, 16): [all_threads[t] for t in v]
                       for k, v in d["sem_waiters"].items()}
     rt.loopers = _int_keys_back(d["loopers"])
     rt._probe_counts = _int_keys_back(d["_probe_counts"])
