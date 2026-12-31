@@ -1,0 +1,41 @@
+cmake_minimum_required(VERSION 3.20)
+project(a64_jit LANGUAGES C CXX ASM)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if (NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+# Dynarmic options (static library linked into a64_jit.dll)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(DYNARMIC_FRONTENDS "A64" CACHE STRING "Dynarmic frontends" FORCE)
+set(DYNARMIC_TESTS OFF CACHE BOOL "No dynarmic tests" FORCE)
+set(DYNARMIC_TESTS_USE_UNICORN OFF CACHE BOOL "" FORCE)
+set(DYNARMIC_USE_LLVM OFF CACHE BOOL "" FORCE)
+set(DYNARMIC_USE_PRECOMPILED_HEADERS OFF CACHE BOOL "" FORCE)
+set(DYNARMIC_USE_BUNDLED_EXTERNALS ON CACHE BOOL "" FORCE)
+set(DYNARMIC_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
+set(DYNARMIC_IGNORE_ASSERTS OFF CACHE BOOL "" FORCE)
+set(DYNARMIC_FATAL_ERRORS OFF CACHE BOOL "" FORCE)
+
+# Header-only Boost 1.83 extracted under third_party/boost_root/boost
+set(BOOST_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/boost_root" CACHE PATH "Boost root" FORCE)
+set(Boost_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/boost_root" CACHE PATH "Boost include" FORCE)
+set(Boost_NO_SYSTEM_PATHS ON CACHE BOOL "" FORCE)
+set(Boost_NO_BOOST_CMAKE ON CACHE BOOL "" FORCE)
+
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
+set(CMAKE_POLICY_DEFAULT_CMP0167 OLD CACHE STRING "" FORCE)
+add_subdirectory(third_party/dynarmic)
+
+add_library(a64_jit SHARED a64_jit.cpp)
+target_compile_features(a64_jit PRIVATE cxx_std_20)
+target_include_directories(a64_jit PRIVATE third_party/dynarmic/src)
+target_link_libraries(a64_jit PRIVATE dynarmic)
+target_compile_definitions(a64_jit PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
+if (MSVC)
+    target_compile_options(a64_jit PRIVATE /O2 /EHsc /bigobj /W3)
+endif()

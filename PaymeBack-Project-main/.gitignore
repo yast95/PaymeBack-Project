@@ -1,0 +1,33 @@
+# Extracted game data and local overlays are never committed
+extracted/
+mods/
+
+# Binary packages and native libraries are never committed
+*.xapk
+*.apk
+*.so
+
+# Build output
+build/
+
+# Runtime logs
+paymeback.log
+paymeback_assets.log
+
+# Decompiler output contains the title's own code; never committed
+decompiled/
+
+# Project-local Python packages: install with `pip install -r requirements.txt`
+# (or `pip install --target tools/pylib -r requirements.txt` for a local copy).
+# Never commit downloaded wheels/binaries such as the Unicorn native library.
+tools/pylib/
+
+# Project-local tools and scratch space
+tools/jadx/
+.tmp/
+.runtime-data/
+__pycache__/
+analysis/emulator_*.out
+analysis/emulator_*.err
+analysis/logcat_session.log
+analysis/native_runtime.out

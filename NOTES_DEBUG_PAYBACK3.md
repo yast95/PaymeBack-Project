@@ -1148,3 +1148,49 @@ ci-dessous ont été réellement lancées ; les résultats sont ceux observés d
     `PB_PROBES=0x4039df84,0x4039e088,0x4039e18c,0x4039e6d0,0x4039e6f0,0x4039e710,0x4039e360,0x404f8d50,0x404f8e44`
     + checkpoint `0x4cfaac`/`t18` + `PB_CHECKPOINT_REPLAY=2` pour confirmer la
     branche Env fautive et rejouer le crash 2 fois.
+83. **Checkpoint validé par double restauration** (`cp_replay_v11.log`, tâche `H3wN3i`) :
+    `[CHECKPOINT] saved to .tmp\cp_precrash` (`regions=11`, `mapped_bytes=2796068864`,
+    `nonzero_bytes=724869120`, `compressed_bytes=387958393`, `threads=43`, `save_s=19.465`),
+    puis `[RESTORE] #1` (4,579 s, 34 threads) et `[RESTORE] #2` (4,128 s, 34 threads).
+    Les 3 blocs `[FAULT]`+`[REGS]`+`[UCERR]` (original + 2 replays) sont **octet pour
+    octet identiques** : `pc=0x404cfaac`, `lr=0x404cf558`, `addr=0xa54d`, `x4=0x0`,
+    `x20=0x0`, `x8=0xa400`, `x9=0x14d`, `x26=0x4537a640`, tous les `x0..x28`, `sp`,
+    `x29/fp` identiques. Le point de sauvegarde est donc fidèle et reproductible.
+84. **Correction dynamique de l'hypothèse Env de l'entrée 81** : les 9 probes de `v11`
+    (`0x4039df84`, `0x4039e088`, `0x4039e18c`, `0x4039e6d0`, `0x4039e6f0`, `0x4039e710`,
+    `0x4039e360`, `0x404f8d50`, `0x404f8e44`) ont **0 hit** sur toute la durée, et
+    aucun `[STOP]` / `__assert2` n'apparaît dans `clean_v3.log`, `watch_cp_v8.log`,
+    `cp_replay_v10.log` ou `cp_replay_v11.log`. Les 3 `0x405b6620` des branches
+    `0x4039e6d0/6f0/710` sont bien `__assert2` (GOT `0x405cfb70`), donc une lookup
+    Env retournant -1 aurait arrêté le run par `StopExecution`. L'hypothèse « un des
+    3 lookups Env échoue et fait sauter `0x404f8d50` » est donc **réfutée à l'exécution** :
+    `t23` (`0x4039b918`) n'atteint tout simplement **jamais** `0x4039df70` ni
+    `0x4039e360` avant le crash. Les ouvertures `TexGroupEnv*_0.amct` du log (2 jeux
+    à t=14 s) proviennent d'un autre thread (chargement texteurs de `t1`), pas de `t23`.
+    Run complémentaire `env_probe_v12.log` (`--hold 1200`, probes sur
+    `0x4039de00/0x4039de54/0x4039df70/0x4039df84/0x4039e360/0x404f8d50/
+    0x404feb34/0x405036e8/0x405036fc/0x40503714/0x405047e0/0x403d28cc/0x403d294c/
+    0x404a39c0/0x4f04ec/0x4cfaac`) : seul `0x3d28cc` (entrée du thread monde `t27`) est
+    atteint ; à t=1017 s `t23` est encore dans les stubs natifs `memcmp`/`memcpy` de sa
+    phase d'init précoce (`0x4039c3b0` à t=324 s). Dans `v11`, `t23` enchaîne les
+    `sleep`, ouvertures de fichiers, `pthread_join` et `qsort` (dont `n=44639` à
+    t=3222 s) jusqu'à t=3526 s, sans jamais parvenir à `0x4039df70`.
+85. **Chaîne complète et cause réelle du pointeur NULL** :
+    - Appelants de la fonction contenant `0x503714` (VA `0x40503714`, fonction
+      `0x404feb34`) : **unique** appelant `0x404a39c0: bl 0x404feb34` dans
+      `0x404a2144`, lui-même appelé par `0x403d294c: bl 0x404a2144` dans
+      `0x403d28cc` (thread monde `t24`/`t27`), après `ack=0x449205a=1`. Confirmé
+      dynamiquement : `[TWATCH] #1 pc=0x40503714 bt=0x40503700 <- 0x4a39c4 <- 0x3d2950`
+      (t=4784 s dans `v8`), puis `[TWATCH] #2 pc=0x405047e0` (t=4916 s, remet à 0).
+      À `0x405036e8`, `[0x4537a760]==0` → branche de repli `0x405036fc: bl
+      0x402e57a4("Data/Additional/TerrainDetail.dat", &buf)` → `0x40503714: str x8,
+      [0x4537a838]` → libération immédiate en `0x405047e0` ; `[0x4537a760]` reste NULL.
+    - L'initialisateur légitime de `[0x4537a760]` est `0x404f8d50` (via
+      `0x404f8e30..0x404f8e44` → `0x402e57a4("Data/Additional/TerrainDetail.dat",
+      &[0x4537a760])` → `0x402e5818: str x0,[x19]`), appelé uniquement depuis
+      `0x4039e360` dans `t23`. **Aucun appel Android ni condition d'asset ne l'en
+      empêche** : c'est un problème d'ordre/speed d'exécution des threads — `t23` n'a
+      pas encore atteint `0x4039e360` quand `t18` consomme `[0x4537a760]` via
+      `0x404f02ec: ldr x4,[x19,#0x120]` puis `0x404f04ec: bl 0x404ce05c` → fault
+      `0x404cfaac` (`[X4] 0x4f04ec hit#1/#2 thread=t18 x4=0x0 tbl=[0,0,0,0]`).
+      Aucun faux pointeur ni table vide n'a été écrit à la main.

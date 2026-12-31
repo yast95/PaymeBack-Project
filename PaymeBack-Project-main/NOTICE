@@ -1,0 +1,35 @@
+PaymeBack-Project — third-party notices
+=======================================
+
+This repository contains source code only (see LICENSE for the project's own
+code). It contains no original game files, game code, `.apk`/`.xapk` archives,
+extracted `.so` binaries, or game assets. Supply your own legitimate local
+copy of the title under `extracted/` (never committed).
+
+Third-party components are NOT redistributed in this repository. They are
+obtained at build/run time as listed in `requirements.txt`:
+
+Unicorn Engine 2.1.4 (Python package `unicorn`)
+    CPU emulator framework used by `runtime/a64runtime.py`.
+    License: GNU General Public License version 2 (GPLv2).
+    Upstream: https://github.com/unicorn-engine/unicorn
+    If you distribute binaries that link or bundle Unicorn, the GPLv2 terms
+    apply to that distribution; consult the upstream licence text shipped
+    with the package.
+
+Capstone Engine 5.0.7 (Python package `capstone`)
+    Disassembly framework used by `runtime/disasm.py`.
+    License: BSD-style licence (see the LICENSE file shipped with the
+    Capstone package / upstream repository).
+    Upstream: https://github.com/capstone-engine/capstone
+
+Host Vulkan driver (`vulkan-1.dll`)
+    Loaded dynamically at runtime by `runtime/vk_bridge/` when the Vulkan
+    bridge is enabled. It is part of your GPU vendor's driver installation,
+    is not included in or redistributed by this project, and remains subject
+    to your driver vendor's licence terms.
+
+Local package directory
+    `tools/pylib/` may be used as a local, gitignored
+    `pip install --target` directory. Anything installed there is a local
+    artifact only and must never be committed (see `.gitignore`).

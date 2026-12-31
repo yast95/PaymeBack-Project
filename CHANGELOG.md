@@ -8,29 +8,7 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
 
 ## Unreleased
 
-### Performance
-- `runtime/arm64_stubs.py`, `runtime/a64runtime.py`: `pthread_getspecific` now resolves to a
-  hand-assembled aarch64 stub reading a 64 KiB guest-memory thread-specific table (with a
-  cooperative yield gate and a slow-path fallback for unusual keys); `pthread_setspecific` and
-  thread exit keep the table in sync. The long scheduler profile showed `__emutls_get_address`
-  responsible for 10.4 M productive PC samples and 24.8 M `pthread_getspecific` thunk calls
-  (56% of productive CPU and the main source of the 4.57% profiler overhead in the 3942 s run).
-  With the native stub, the symbol disappears from the top import thunks, spin-wait on it is gone,
-  and profiler overhead on a 90 s run drops from 0.320% to 0.189%.
-
 ### Added
-- `runtime/a64runtime.py`: opt-in scheduler profiler (`--profile` / `PB_PROFILE=1`,
-  `PB_PROFILE_DIR`, `PB_PROF_SAMPLE_US`). Reports per-guest-thread emulation time, PC samples
-  (slice boundaries and import-thunk caller LR), blocked waits by `wait_kind` separated from
-  short-slice spin-wait loops, FPS from `vkQueuePresentKHR`, and measured profiler self-overhead
-  in two phases (`prof_loading.txt` until the world completion marker, then `prof_render.txt`).
-  Overhead measured at 0.32% over a 92.6 s run. Also adds `PB_WATCH_TABLE=1` narrow write watch
-  on the two NULL table pointers seen in the post-signature streaming crash.
-- `runtime/a64runtime.py`: versioned init-job output cache (`PB_JOB_CACHE`, `PB_JOB_CACHE_MODE`).
-  Keys include the SHA-256 of `libpayback3.so` and the input checksum; cached entries use a v2
-  format and every loaded entry is verified against a normal computation on first use (plus
-  periodic drift checks), replacing mismatches with freshly computed output. Still opt-in and
-  off by default.
 - `runtime/arm64_stubs.py`: hand-assembled aarch64 implementations of the hottest imported libc/libm
   functions (`expf`, `sincosf`, `sinf`, `cosf`, `powf`, `memcpy`, `memmove`, `memset`, `memcmp`,
   `strncmp`, `strlen`, `strcmp`), mapped outside the hooked thunk page so calls run in Unicorn's
@@ -100,49 +78,8 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
   local-only directories, no absolute user paths in tracked text).
 - `.gitattributes`: LF normalization for text files, binary marking for
   binaries, byte-for-byte preservation of `analysis/*.log`.
-- `runtime/a64runtime.py`: validated init-table snapshot (`PBS3`) that cuts the ~11-12 min
-  deterministic table-init job loop to a 0.2 s restore. In `PB_INIT_CACHE_MODE=save`, hooks on the
-  job dispatcher (`0x52ef94`) and worker return (`0x39af9c`) record only the 4 KiB guest pages
-  written by those jobs into a zlib-compressed snapshot (`PBS3` magic, allocator state + coalesced
-  page runs, ~20.5 MB). In `load`, the restore is deferred until the init thread entry `0x50b494`
-  (preserving fresh `JNI_OnLoad`/`RegisterNatives` startup state), injects the pages, patches
-  `0x50b494` to `ret`, and sets the table-init flag `0x4537a644=1`. Validated load: `[CACHE]
-  restored ... (0.2s, 30.3 MB in 8 runs)`, `[WAIT] table init ready after 0 wait(s)`, 0 asserts/
-  faults/UCERR, `vkQueuePresentKHR x973` over a 150 s hold, audio enqueue `#1200`. `play_native.cmd`
-  auto-enables the snapshot when `.runtime-data/init_snap.bin` exists; `PB_NO_INIT_CACHE=1` forces
-  a full cold init and `PB_INIT_CACHE_MODE=save` regenerates it.
-- `runtime/a64runtime.py`: OpenSLES shim + real WinMM `waveOut` audio output. `slCreateEngine` and
-  the `SL_IID_*` interface IDs now resolve to a full object/vtable model matching AOSP
-  `OpenSLES.h`/`OpenSLES_Android.h`; a 48 kHz stereo 16-bit `waveOutOpen` sink plays the guest's
-  PCM buffers and `_tick_audio()` recycles completed `WAVEHDR`s while firing the engine's
-  `Queue.RegisterCallback` (`0x40114010`) on a new guest thread so `Queue.Enqueue` continues.
-  Verified: `waveOutOpen OK: 48000 Hz, 2 ch, 16 bit`, `Queue.Enqueue #11700` over a 1202 s hold,
-  0 faults.
-- `--log FILE` (runtime) and `PB_CAPTURE_START` / `PB_CAPTURE_STRIDE` (bridge): experiment-only
-  diagnostics so long runs can redirect the log away from the versioned `analysis/native_runtime.log`
-  and sample presented frames across the whole session instead of only the first `PB_CAPTURE_MAX`.
-- `PB_JAVA_RET` (runtime, opt-in, off by default): override neutral Java method returns during
-  experiments, e.g. `PB_JAVA_RET="GMS_isSignedIn=1,ANDROID_GetAdViewed=1"`. Setting
-  `GMS_isSignedIn=1` triggers the title's periodic `Backup.sav`/`Payback.ini` save-initialisation
-  path (5,433 frames / 900 s, 0 faults), but the startup splash/spinner still does not transition
-  to the menu, so the remaining gate is likely an online/account service.
-
-### Fixed
-- `runtime/a64runtime.py`: thread/TLS/stack slot exhaustion. `new_thread()` previously assigned
-  monotonically increasing tids without ever recycling them, so the thousands of short-lived helper
-  threads spawned during startup and gameplay eventually pushed the TLS pointer
-  (`TLS_BASE + 0x1000 + tid*0x4000`, 256 slots) and stack pointer
-  (`STACK_BASE + ... - tid*THREAD_STACK`, 256 slots) out of their mapped regions, causing
-  `UC_ERR_WRITE_UNMAPPED` at tid 1561 (~20 min). Exited tids are now recycled through a min-heap
-  (`free_tids`), exited `Thread` objects (with their return value) are kept in a bounded
-  `dead_threads` map so `pthread_join` still works, and each recycled TLS block is zeroed.
 
 ### Changed
-- `runtime/a64runtime.py`: `PB_WAIT_INIT` / `PB_WAIT_WORLD` now wait for the world completion marker
-  `[0x44920a4]==0x3f7fbe77` in addition to the record count, and `qsort` reuses one comparator guest
-  thread per sort with a live-register fast path (~15x faster sorts). Profiler periodic `emu_start`
-  preemption is diagnostic-only (`--profile-preempt` / `PB_PROF_PREEMPT=1`) and off by default:
-  finite Unicorn timeouts on the patched Windows LTCG build alter guest state during Vulkan init.
 - `scripts/play_on_pc.ps1`: detects when the game process has died 3 s after launch and prints the PairIP
   license-check diagnosis from logcat; falls back to `Process.Start` when `Start-Process` throws on
   duplicate-case environment variables. When emulator acceleration is missing it invokes
@@ -237,19 +174,6 @@ the C loader harness, the Unicorn runtime prototype and the Vulkan bridge.
   fixed. The 366,586 rejected ASTC blocks in the 900 s run are blank sentinel
   blocks in compute-generated textures (zero-filled, no crash) and their visual
   impact is not yet verified.
-- Startup sync and speed (native path): the engine's one-time lookup-table init (`t20`, ~11 min in
-  emulation) and world generation (`t27`) must complete before the main thread's
-  `ROAD_CheckWorldSignature` check, otherwise the signature assert fires on an empty record table.
-  `PB_WAIT_INIT=1` / `PB_WAIT_WORLD=1` (on by default) park `t1` until the init-ready flag and the
-  world record table are populated. `runtime/a64runtime.py` now selects the locally patched LTCG
-  Unicorn DLL (`tools/unicorn_local/unicorn.dll`, ~7% faster, `PB_UNICORN_UPSTREAM=1` to override).
-  A **1,800 s** hold with synthetic input and frame capture (`.tmp/definitive.log`) completed with
-  **0 asserts, 0 faults, 0 UCERR, 0 deadlocks**, 8,046 presents over ~1,115 s of active rendering
-  (**~7.2 fps** once the world is built), ~497,793 `vk*` calls, 0 unimplemented imports, and 40
-  captured frames showing the title's animated logo/spinner — a substantial improvement over the
-  earlier ~0.08 fps loading-screen figure. The remaining ~11 min startup and the ~7 fps ceiling are
-  both TCG-bound (vector temps disabled on Windows); `PB_JOB_CACHE` is an experimental opt-in job
-  output cache that is not enabled by default because init job writes depend on evolving global state.
 - Emulator path (`play_on_pc.cmd`): acceleration is now **enabled** (AEHD 2.2 installed by the user,
   `emulator -accel-check` → `accel: 0`, cold boot 57.5 s, host GTX 1650 Vulkan detected). The launcher
   installs all 20 splits and starts `PaybackActivity`, but the APK is wrapped with Google Play **PairIP**:

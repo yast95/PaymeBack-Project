@@ -1,0 +1,12 @@
+Creator credit / Signature
+==========================
+
+Creator / Signature: y.as95 on Discord
+
+Custom additions carrying this signature:
+- vk_bridge.dll: creator window title and version metadata (CompanyName, LegalCopyright, Comments),
+  plus Authenticode signature (CN=y.as95).
+- play_native.exe: signed native launcher with creator banner and pause-on-exit.
+
+Original project license and notices are preserved (see LICENSE, NOTICE, README.md).
+The original source code remains under the MIT License (Copyright (c) 2026 PaymeBack-Project contributors).

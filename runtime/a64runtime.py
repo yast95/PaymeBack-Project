@@ -12,27 +12,15 @@ from __future__ import annotations
 
 import argparse
 import bisect
-import hashlib
-import heapq
 import ctypes
-import lzma
 import math
-import pickle
 import os
 import struct
-import zlib
 import sys
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# Prefer the locally patched LTCG Unicorn 2.1.4 build (Windows TCG fixes and
-# ~10% faster code generation) over the bundled upstream DLL. Set
-# LIBUNICORN_PATH explicitly (or PB_UNICORN_UPSTREAM=1) to override.
-_local_uc = ROOT / "tools" / "unicorn_local" / "unicorn.dll"
-if _local_uc.is_file() and not os.environ.get("LIBUNICORN_PATH") and \
-        os.environ.get("PB_UNICORN_UPSTREAM", "0") not in ("1", "true", "yes"):
-    os.environ["LIBUNICORN_PATH"] = str(_local_uc.parent)
 sys.path.insert(0, str(ROOT / "tools" / "pylib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -63,10 +51,6 @@ STUB_SIZE = 0x20_0000          # 131072 thunks x 16 bytes
 NATIVE_BASE = 0x1100_0000      # hand-assembled aarch64 stubs for hot imports (not hooked)
 NATIVE_SIZE = 0x1_0000
 YIELD_COUNTER_ADDR = NATIVE_BASE + 0x4000  # shared 32-bit cooperative yield counter
-SPECIFIC_BASE = NATIVE_BASE + NATIVE_SIZE   # per-thread pthread_getspecific tables
-SPECIFIC_STRIDE = 0x1_0000                  # 64 KiB per thread (8192 x 8 slots)
-SPECIFIC_SIZE = SPECIFIC_STRIDE * 256       # up to 256 guest threads
-TLS_SPECIFIC_PTR_OFF = 0x3F00               # pointer to this thread's table inside its TLS block
 TLS_BASE = 0x2000_0000
 TLS_SIZE = 0x40_0000             # 4 MB: thread pointer blocks (16 KB per thread, up to 255 threads)
 FAKE_BASE = 0x3000_0000        # JVM / JNIEnv tables, tokens, data objects
@@ -81,14 +65,6 @@ SENTINEL = 0xF000_0000
 MASK64 = 0xFFFFFFFFFFFFFFFF
 
 RET_A64 = struct.pack("<I", 0xD65F03C0)
-
-
-def _specific_slot(t: Thread, key: int) -> int | None:
-    """Per-thread guest-memory slot for a pthread_key_create key, or None."""
-    k = key & 0xFFFF
-    if k & 7:
-        return None
-    return SPECIFIC_BASE + t.tid * SPECIFIC_STRIDE + (k >> 3) * 8
 NOP_A64 = struct.pack("<I", 0xD503201F)
 
 
@@ -333,230 +309,6 @@ class Logger:
             self.fh.close()
 
 
-class Profiler:
-    """Opt-in low-overhead profiler for the cooperative scheduler.
-
-    No per-instruction UC_HOOK_CODE: that would slow Unicorn's TCG by an order
-    of magnitude. Instead PC samples come from thread-slice boundaries and
-    import thunk calls (caller LR). Optional periodic emu_start timeouts
-    (--profile-preempt / PB_PROF_PREEMPT=1) are diagnostic-only and off by
-    default: on this Unicorn build, finite emu_start timeouts alter guest state
-    (observed aborting Vulkan init with a NULL vkCreateInstance).
-
-    Three disjoint CPU/wall categories are reported:
-      * exec_s: emulation time in productive slices, per guest thread;
-      * spin_s: emulation time in short-slice yield loops that resume at the
-        same PC (spin-wait loops), tracked separately by PC;
-      * wait_s: wall time threads spend in `blocked` state, by wait_kind
-        (summed over threads, so it can exceed wall time on multi-thread runs).
-    Profiler instrumentation itself is timed with perf_counter() and reported.
-    """
-
-    WORLD_MARKER_OFF = 0x44920A4
-    WORLD_MARKER_VAL = 0x3F7FBE77
-
-    def __init__(self, threads: dict[int, Thread], directory: Path,
-                 sample_us: int = 50000, preempt: bool = True):
-        self.threads = threads
-        self.directory = directory
-        self.directory.mkdir(parents=True, exist_ok=True)
-        self.sample_us = max(1000, sample_us)
-        self.preempt = preempt
-        self.overhead_s = 0.0
-        self.overhead_calls = 0
-        self.desc_cache: dict[int, str] = {}
-        now = time.perf_counter()
-        self._last_check = now
-        self._phase_overhead = 0.0
-        self.reset_phase("loading", now)
-
-    def begin(self) -> float:
-        return time.perf_counter()
-
-    def end(self, t0: float) -> None:
-        self.overhead_s += time.perf_counter() - t0
-        self.overhead_calls += 1
-
-    def desc(self, rt, pc: int) -> str:
-        d = self.desc_cache.get(pc)
-        if d is None:
-            d = rt.describe(pc)
-            self.desc_cache[pc] = d
-        return d
-
-    def reset_phase(self, phase: str, now: float | None = None) -> None:
-        now = time.perf_counter() if now is None else now
-        self.phase = phase
-        self.start = now
-        self.wall_s = 0.0
-        self.guest_s = 0.0
-        self.host_s = 0.0
-        self.exec_s: dict[str, float] = {}
-        self.exec_slices: dict[str, int] = {}
-        self.spin_s: dict[str, float] = {}
-        self.spin_pc_s: dict[int, float] = {}
-        self.spin_pc_count: dict[int, int] = {}
-        self.wait_s: dict[str, float] = {}
-        self.wait_ticks: dict[str, int] = {}
-        self.pc_samples: dict[int, int] = {}
-        self.spin_samples: dict[int, int] = {}
-        self.thunk_counts: dict[str, int] = {}
-        self.slices = 0
-        self.spin_slices = 0
-        self.preempts = 0
-        self.samples = 0
-        self.presents_start = 0
-        self.presents_end = 0
-        self.cur_slice_samples: list[int] | None = None
-        self._slice_start_pc = 0
-        self._slice_t0 = now
-        self._last_slice_start_pc: dict[str, int] = {}
-        self._phase_overhead = self.overhead_s
-
-    def tick(self, dt: float, slice_dt: float) -> None:
-        """Attribute one scheduler interval to blocked waits and host time."""
-        self.wall_s += dt
-        self.guest_s += slice_dt
-        self.host_s += max(0.0, dt - slice_dt)
-        for th in self.threads.values():
-            if th.state == "blocked":
-                k = th.wait_kind or "unknown"
-                self.wait_s[k] = self.wait_s.get(k, 0.0) + dt
-                self.wait_ticks[k] = self.wait_ticks.get(k, 0) + 1
-
-    def on_slice_start(self, start_pc: int) -> None:
-        self.cur_slice_samples = [start_pc]
-        self._slice_start_pc = start_pc
-        self._slice_t0 = time.perf_counter()
-
-    def on_sample(self, pc: int) -> None:
-        if self.cur_slice_samples is not None:
-            self.cur_slice_samples.append(pc)
-
-    def on_slice_end(self, t: Thread, pc: int, yielded: bool, blocked: bool) -> float:
-        dt = time.perf_counter() - self._slice_t0
-        self.slices += 1
-        if self.cur_slice_samples is None:
-            self.cur_slice_samples = [pc]
-        else:
-            self.cur_slice_samples.append(pc)
-        name = t.name
-        prev_start = self._last_slice_start_pc.get(name)
-        # A short slice that yielded without blocking and resumes at the same PC
-        # is a cooperative spin-wait loop (sb/yield/nanosleep polling).
-        spin = (yielded and not blocked and dt < 0.05 and
-                prev_start is not None and abs(t.pc - prev_start) <= 16)
-        self._last_slice_start_pc[name] = self._slice_start_pc
-        samples = self.cur_slice_samples
-        self.cur_slice_samples = None
-        self.samples += len(samples)
-        if spin:
-            self.spin_slices += 1
-            self.spin_s[name] = self.spin_s.get(name, 0.0) + dt
-            self.spin_pc_s[pc] = self.spin_pc_s.get(pc, 0.0) + dt
-            self.spin_pc_count[pc] = self.spin_pc_count.get(pc, 0) + 1
-            for s in samples:
-                self.spin_samples[s] = self.spin_samples.get(s, 0) + 1
-        else:
-            self.exec_s[name] = self.exec_s.get(name, 0.0) + dt
-            self.exec_slices[name] = self.exec_slices.get(name, 0) + 1
-            for s in samples:
-                self.pc_samples[s] = self.pc_samples.get(s, 0) + 1
-        return dt
-
-    def _presents(self, rt) -> int:
-        vb = getattr(rt, "vk_bridge", None)
-        if vb is None:
-            return 0
-        return vb.call_names.get("vkQueuePresentKHR", 0)
-
-    def maybe_switch_phase(self, rt, log, now: float) -> bool:
-        if self.phase != "loading" or now - self._last_check < 1.0:
-            return False
-        self._last_check = now
-        try:
-            marker = rt.rd32(rt.base + self.WORLD_MARKER_OFF)
-        except Exception:  # noqa: BLE001
-            return False
-        if marker != self.WORLD_MARKER_VAL:
-            return False
-        self.write_report(rt, log, "loading", completed=True)
-        self.reset_phase("render", now)
-        self.presents_start = self._presents(rt)
-        log.log("PROF", "world completion marker reached -> switched to render phase")
-        return True
-
-    def write_report(self, rt, log, phase: str, completed: bool = True,
-                     reason: str = "") -> None:
-        now = time.perf_counter()
-        self.wall_s = max(self.wall_s, now - self.start)
-        self.guest_s = sum(self.exec_s.values()) + sum(self.spin_s.values())
-        self.host_s = max(0.0, self.wall_s - self.guest_s)
-        self.presents_end = self._presents(rt)
-        presents = max(0, self.presents_end - self.presents_start)
-        fps = presents / self.wall_s if self.wall_s > 0 else 0.0
-        ov = max(0.0, self.overhead_s - self._phase_overhead)
-        ov_pct = 100.0 * ov / self.wall_s if self.wall_s > 0 else 0.0
-
-        def top_funcs(pc_map: dict[int, int], n: int = 18) -> list[tuple[str, int]]:
-            agg: dict[str, int] = {}
-            for pc, cnt in pc_map.items():
-                nm = self.desc(rt, pc)
-                agg[nm] = agg.get(nm, 0) + cnt
-            return sorted(agg.items(), key=lambda kv: -kv[1])[:n]
-
-        lines = [
-            f"=== PROFILE REPORT: {phase} "
-            f"({'completed' if completed else 'incomplete'}"
-            + (f', {reason}' if reason else '') + ") ===",
-            f"wall_s={self.wall_s:.2f} guest_s={self.guest_s:.2f} "
-            f"host_s={self.host_s:.2f} (scheduler+shims+idle sleep)",
-            f"FPS={fps:.3f} (vkQueuePresentKHR delta={presents} over {self.wall_s:.2f}s)",
-            f"profiler_overhead_s={ov:.3f} ({ov_pct:.3f}% of wall, {self.overhead_calls} instrumentation calls) "
-            f"sample_us={self.sample_us} preempt={int(self.preempt)}",
-            f"slices={self.slices} preempt_samples={self.preempts} "
-            f"pc_samples={self.samples} (productive={self.samples - sum(self.spin_samples.values())}, "
-            f"spin={sum(self.spin_samples.values())})",
-            "",
-            "BLOCKED WAITS (wall time summed over threads, by wait_kind):",
-        ]
-        for k, v in sorted(self.wait_s.items(), key=lambda kv: -kv[1]):
-            lines.append(f"  {k:14s} {v:9.2f}s  ({self.wait_ticks.get(k, 0)} scheduler ticks)")
-        if not self.wait_s:
-            lines.append("  (none)")
-        lines += ["", "SPIN-WAIT LOOPS (emulation CPU time in short-slice yield loops):",
-                  f"  total={sum(self.spin_s.values()):.2f}s  spin_slices={self.spin_slices}  "
-                  f"by_thread=" + ", ".join(f"{k}:{v:.2f}s" for k, v in
-                                            sorted(self.spin_s.items(), key=lambda kv: -kv[1])[:12])]
-        for pc, v in sorted(self.spin_pc_s.items(), key=lambda kv: -kv[1])[:12]:
-            lines.append(f"  0x{pc:x} {self.desc(rt, pc):48s} {v:8.2f}s  "
-                         f"{self.spin_pc_count.get(pc, 0)} slices "
-                         f"{self.spin_samples.get(pc, 0)} samples")
-        lines += ["", "GUEST THREADS BY EMULATION TIME (exec = productive, spin = spin-wait loops):"]
-        totals = {k: self.exec_s.get(k, 0.0) + self.spin_s.get(k, 0.0)
-                  for k in set(self.exec_s) | set(self.spin_s)}
-        for nm, v in sorted(totals.items(), key=lambda kv: -kv[1])[:30]:
-            lines.append(f"  {nm:10s} {v:9.2f}s  exec={self.exec_s.get(nm, 0.0):8.2f}s "
-                         f"spin={self.spin_s.get(nm, 0.0):8.2f}s "
-                         f"slices={self.exec_slices.get(nm, 0):7d}")
-        if not totals:
-            lines.append("  (none)")
-        lines += ["", "TOP FUNCTIONS BY PRODUCTIVE PC SAMPLES:"]
-        for nm, v in top_funcs(self.pc_samples):
-            lines.append(f"  {v:8d}  {nm}")
-        lines += ["", "TOP IMPORT THUNKS BY CALLS:"]
-        for nm, v in sorted(self.thunk_counts.items(), key=lambda kv: -kv[1])[:20]:
-            lines.append(f"  {v:8d}  {nm}")
-        lines.append("")
-
-        text = "\n".join(lines)
-        path = self.directory / f"prof_{phase}.txt"
-        path.write_text(text, encoding="utf-8")
-        for line in lines:
-            log.log("PROF", line)
-        log.log("PROF", f"report written to {path}")
-
-
 class Thread:
     """A cooperative user-mode thread: saved aarch64 context + its own stack/TLS."""
 
@@ -583,9 +335,6 @@ class Thread:
         self.looper = 0
         self.wake_time: float | None = None
         self.looper_out: tuple[int, int, int] | None = None
-        # Reusable helper threads (qsort comparator) keep their context live in
-        # Unicorn between slices; only x0/x1/sp/lr are rewritten per call.
-        self.live_ctx = False
 
 
 class Runtime:
@@ -597,8 +346,6 @@ class Runtime:
         self.uc = uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
         self._watch_lo = self._watch_hi = 0
         self._watch_count = 0
-        self._table_watch_hook = None
-        self._table_watch_count = 0
         self._yield_enabled = False
         self._yield_tick = 0
         uc.mem_map(STUB_BASE, STUB_SIZE, UC_PROT_ALL)
@@ -613,7 +360,6 @@ class Runtime:
         # (expf, memcpy, memset, ...). They live outside the hooked thunk page,
         # so calls run directly in Unicorn's TCG engine with no Python hook.
         uc.mem_map(NATIVE_BASE, NATIVE_SIZE, UC_PROT_ALL)
-        uc.mem_map(SPECIFIC_BASE, SPECIFIC_SIZE, UC_PROT_ALL)
         self.native_stubs: dict[str, int] = {}
         self.native_blob = b""
         self._native_slow_slots: dict[str, int] = {}
@@ -629,16 +375,13 @@ class Runtime:
         # list to subtract names from the selection).
         default_stubs = ("expf", "sincosf", "sinf", "cosf", "powf",
                          "memset", "memcpy", "memmove",
-                         "strlen", "strcmp", "strncmp", "memcmp",
-                         "pthread_getspecific")
+                         "strlen", "strcmp", "strncmp", "memcmp")
         sel = os.environ.get("PB_NATIVE_STUBS", "").strip()
         no = os.environ.get("PB_NO_NATIVE_STUBS", "").strip()
         if no == "1" or sel in ("none", "0"):
             enabled: set[str] = set()
         else:
-            blob, offs, slots, yields = _build_arm64_stubs(
-                YIELD_COUNTER_ADDR, specific_addr=SPECIFIC_BASE,
-                tls_specific_ptr_off=TLS_SPECIFIC_PTR_OFF)
+            blob, offs, slots, yields = _build_arm64_stubs(YIELD_COUNTER_ADDR)
             uc.mem_write(NATIVE_BASE, blob)
             self.native_blob = blob
             uc.mem_write(YIELD_COUNTER_ADDR, struct.pack("<I", 512))
@@ -690,24 +433,12 @@ class Runtime:
         self.jstrings: dict[int, str] = {}
         self.next_token = 0x1000
         self.jni_counts: dict[str, int] = {}
-        # Fake OpenSLES object model (lazy-built at first slCreateEngine call).
-        self.sl_counts: dict[str, int] = {}
-        self._sl_ready = False
-        self._sl_play_state = 1  # SL_PLAYSTATE_STOPPED
         self.jni_method_info: dict[int, tuple[str, str, str]] = {}
         self.import_counts: dict[str, int] = {}
         self.unimpl: set[str] = set()
         self._rand_state = 1
-        self._rand_tbl = None
-        self._rand_fptr = 3
-        self._rand_rptr = 0
-        self._sort_jobs: dict[int, dict] = {}
         self.class_tokens: dict[str, int] = {}
         self.vk_bridge = None  # opt-in runtime/vk_bridge.py (--enable-vk-bridge)
-        self._load_start = time.time()
-        self._load_last_draw = 0.0
-        self._load_done = False
-        self._load_100_time = None
         self.java_natives: dict[int, dict[str, tuple[str, int]]] = {}
         # Minimal Java object model: tokens handed to the guest for MotionEvent /
         # KeyEvent objects and the method IDs returned by GetMethodID (stable per
@@ -716,16 +447,6 @@ class Runtime:
         self.java_obj_class: dict[int, int] = {}
         self.jni_method_ids: dict[tuple[int, str, str, str], int] = {}
         self.jni_method_cls: dict[int, int] = {}
-        # Opt-in experiment override for neutral Java method returns, e.g.
-        # PB_JAVA_RET="GMS_isSignedIn=1,ANDROID_GetAdViewed=1". Off by default.
-        self.java_ret_override: dict[str, int] = {}
-        for tok in os.environ.get("PB_JAVA_RET", "").split(","):
-            if "=" in tok:
-                k, v = tok.split("=", 1)
-                try:
-                    self.java_ret_override[k.strip()] = int(v.strip(), 0)
-                except ValueError:
-                    pass
         self.ga_handle = 0
         self.input_log_count = 0
         self.input_event_count = 0
@@ -734,32 +455,8 @@ class Runtime:
         self.threads: dict[int, Thread] = {}
         self.cur: Thread | None = None
         self.next_tid = 1
-        # Recycle tid/TLS/stack slots when threads exit: the engine spawns
-        # thousands of short-lived helper threads during startup and gameplay,
-        # which otherwise exhaust the 256-slot TLS and stack regions.
-        self.free_tids: list[int] = []
-        # Unique, never-reused pthread_t handles. tid/TLS slots are recycled, so
-        # deriving the handle from the tid made a stale pthread_t (saved by the
-        # game before its owner thread exited) resolve to an unrelated NEW thread
-        # sharing the recycled tid -> pthread_join hung forever (e.g. a thread
-        # joining itself). Handles are mapped explicitly instead.
-        self.next_handle = 0x100000
-        self.handles: dict[int, Thread] = {}
         self.last_tid = None
         self.yielded = False
-        # Opt-in scheduler profiler (--profile / PB_PROFILE=1). Off by default:
-        # zero instrumentation cost in normal runs.
-        self._pin_thread: Thread | None = None
-        self.prof: Profiler | None = None
-        if os.environ.get("PB_PROFILE", "").strip() not in ("", "0"):
-            pdir = Path(os.environ.get("PB_PROFILE_DIR", "").strip()
-                        or (ROOT / ".runtime-data" / "profile"))
-            p_us = int(os.environ.get("PB_PROF_SAMPLE_US", "50000") or "50000")
-            preempt = os.environ.get("PB_PROF_PREEMPT", "0").strip() not in ("", "0")
-            self.prof = Profiler(self.threads, pdir, sample_us=p_us, preempt=preempt)
-            self.log.log("PROF", f"enabled: dir={pdir} sample_us={p_us} preempt={int(preempt)} "
-                                 f"(slice-boundary + thunk-caller sampling; preempt=1 is "
-                                 f"diagnostic-only: Unicorn emu_start timeout alters guest state)")
         self.mutex_owner: dict[int, int] = {}
         self.mutex_count: dict[int, int] = {}
         self.mutex_waiters: dict[int, list[Thread]] = {}
@@ -781,20 +478,6 @@ class Runtime:
         if load_lib:
             self.lib = Elf(ROOT / "extracted" / "arm64" / "lib" / "arm64-v8a" / "libpayback3.so")
             self.load_elf(self.lib)
-            # Optional startup memory pokes: PB_POKE="0x4537a644=1,0x...=0x1234"
-            poke = os.environ.get("PB_POKE", "").strip()
-            if poke:
-                for tok in poke.split(","):
-                    tok = tok.strip()
-                    if not tok or "=" not in tok:
-                        continue
-                    a_s, v_s = tok.split("=", 1)
-                    pa = int(a_s.strip(), 16)
-                    pv = int(v_s.strip(), 0)
-                    if pa < IMAGE_BASE:
-                        pa += IMAGE_BASE
-                    uc.mem_write(pa, struct.pack("<I", pv & 0xFFFFFFFF))
-                    self.log.log("POKE", f"wrote 0x{pv & 0xFFFFFFFF:x} at 0x{pa:x} (rva 0x{pa - self.base:x})")
         self.setup_jni()
         uc.hook_add(UC_HOOK_CODE, self._hook_thunk, begin=STUB_BASE, end=STUB_BASE + STUB_SIZE - 1)
         uc.hook_add(UC_HOOK_MEM_INVALID, self._hook_mem_invalid)
@@ -812,669 +495,6 @@ class Runtime:
             uc.hook_add(UC_HOOK_MEM_WRITE, self._hook_watch, begin=max(wa - 0x40, 0), end=wa + wl + 0x40)
         self.setup_regs()
         self.stopped = False
-        # Optional function-entry probes: PB_PROBES="0x3a1788,0x489f44,..."
-        # Addresses are ELF vaddrs (IMAGE_BASE is added automatically).
-        self._probe_counts: dict[int, int] = {}
-        # Optional: make the main loading function (0x3a1788) wait until the engine's
-        # one-time table init thread has set its ready flag (0x4537a644).
-        # Startup synchronization (enabled by default): the engine's one-time
-        # lookup-table init (entry 0x50b494, ~17 min in emulation) and world generation
-        # (t27) must finish before the main thread (t1) runs the loading-loop
-        # signature check, otherwise ROAD_CheckWorldSignature asserts on an
-        # empty record table. Set PB_WAIT_INIT=0 / PB_WAIT_WORLD=0 to disable.
-        self._wait_init_hits = 0
-        if os.environ.get("PB_WAIT_INIT", "1").strip() not in ("", "0"):
-            wi = self.base + 0x3a1788
-            uc.hook_add(UC_HOOK_CODE, self._hook_wait_init, begin=wi, end=wi)
-        self._wait_world_hits = 0
-        if os.environ.get("PB_WAIT_WORLD", "1").strip() not in ("", "0"):
-            for wa in (self.base + 0x3a1be0, self.base + 0x3a2204):
-                uc.hook_add(UC_HOOK_CODE, self._hook_wait_world, begin=wa, end=wa)
-        # Optional diagnostic checkpoint just before a known crash site.
-        # PB_CHECKPOINT_DIR=.runtime-data/checkpoint PB_CHECKPOINT_PC=0x4ce05c
-        # PB_CHECKPOINT_THREAD=t18 PB_CHECKPOINT_X4_NULL=1
-        cp_dir = os.environ.get("PB_CHECKPOINT_DIR", "").strip()
-        self._checkpoint_dir = Path(cp_dir) if cp_dir else None
-        self._checkpoint_pc = int(os.environ.get("PB_CHECKPOINT_PC", "0") or "0", 0)
-        self._checkpoint_thread = os.environ.get("PB_CHECKPOINT_THREAD", "").strip()
-        self._checkpoint_x4_null = os.environ.get("PB_CHECKPOINT_X4_NULL", "0").strip() in ("1", "true")
-        self._checkpoint_done = False
-        self._checkpoint_replay_dir = None
-        self._checkpoint_replay_repeats = int(
-            os.environ.get("PB_CHECKPOINT_REPLAY", "0") or "0")
-        if self._checkpoint_dir and self._checkpoint_pc:
-            cpa = self.base + self._checkpoint_pc
-            uc.hook_add(UC_HOOK_CODE, self._hook_checkpoint, begin=cpa, end=cpa)
-        # PB_TRACE_X4=1: log all three call sites of 0x4ce05c plus its entry
-        # (0x4cdf08 reads [0x537a760]; 0x4fd430 selects [0x537a000]/[0x537a0d8];
-        # 0x4f04ec is the third caller).
-        if os.environ.get("PB_TRACE_X4", "").strip() == "1":
-            for ta in (0x4cdf08, 0x4f04ec, 0x4fd430, 0x4ce05c):
-                pa = self.base + ta
-                self._probe_counts[pa] = 0
-                uc.hook_add(UC_HOOK_CODE, self._hook_x4_trace, user_data=pa, begin=pa, end=pa)
-        probes = os.environ.get("PB_PROBES", "").strip()
-        # PB_WORLD_WATCH=1: trace every guest write to the world-thread handoff
-        # byte 0x449205a (and adjacent sync words) with guest backtrace.
-        self._world_watch = os.environ.get("PB_WORLD_WATCH", "").strip() == "1"
-        if self._world_watch:
-            uc.hook_add(UC_HOOK_MEM_WRITE, self._hook_world_sync_write,
-                        begin=self.base + 0x4492058, end=self.base + 0x449205b)
-        # Opt-in dynamic watch for the NULL table pointers seen in the
-        # post-signature streaming crash (0x537a760 / 0x537a838).
-        # PB_WATCH_TABLE=1 installs immediately (slows startup ~1.8x because
-        # any mem-write hook disables TCG optimizations); PB_WATCH_TABLE=late
-        # installs only once the world completion marker is reached.
-        self._table_watch = os.environ.get("PB_WATCH_TABLE", "").strip()
-        self._table_watch_hook = None
-        self._table_watch_count = 0
-        if self._table_watch == "1":
-            self._install_table_watch()
-        if probes:
-            for tok in probes.split(","):
-                tok = tok.strip()
-                if not tok:
-                    continue
-                pa = int(tok, 16)
-                if pa < IMAGE_BASE:
-                    pa += IMAGE_BASE
-                self._probe_counts[pa] = 0
-                uc.hook_add(UC_HOOK_CODE, self._hook_probe, user_data=pa, begin=pa, end=pa)
-        # Optional init-table cache: save/restore the deterministic one-time
-        # lookup tables computed by the 0x50b494 thread so later launches could skip ~17 min.
-        self._cache_path = os.environ.get("PB_INIT_CACHE", "").strip()
-        self._cache_mode = os.environ.get("PB_INIT_CACHE_MODE", "").strip()
-        self._cache_done = False
-        self._cache_applied = False
-        self._cache_apply_hook = None
-        if self._cache_path:
-            cp = Path(self._cache_path)
-            if self._cache_mode == "load" and cp.exists():
-                # Defer the restore until the engine's init thread (entry 0x50b494)
-                # starts (entry 0x50b494). Restoring at process start makes the
-                # engine believe it is already initialised (JNI_OnLoad skips
-                # RegisterNatives, the lifecycle goes silent), because the
-                # snapshot is a late-run state. Applying it at that entry keeps
-                # the fresh startup state and only injects its outputs.
-                self._cache_apply_hook = uc.hook_add(
-                    UC_HOOK_CODE, self._hook_cache_apply,
-                    begin=self.base + 0x50b494, end=self.base + 0x50b494)
-            elif self._cache_mode == "save":
-                # Snapshot after the init thread's broadcast + unlock (0x50f350), not at the
-                # flag write (0x50f340): at this point the init mutex is released
-                # and the condvar has been broadcast.
-                mark = self.base + 0x50f350
-                uc.hook_add(UC_HOOK_CODE, self._hook_cache_save, begin=mark, end=mark)
-                # Collect the exact bytes written by the init job functions
-                # (dispatcher 0x52ef94 -> worker return 0x39af9c) so the
-                # snapshot holds only pure lookup tables, not unrelated engine
-                # state (textures, Vulkan handles) that would corrupt a fresh run.
-                self._init_tbl: dict[int, bytes] = {}
-                self._init_tbl_wr = None
-                uc.hook_add(UC_HOOK_CODE, self._hook_tbl_entry,
-                            begin=self.base + 0x52ef94, end=self.base + 0x52ef94)
-                uc.hook_add(UC_HOOK_CODE, self._hook_tbl_exit,
-                            begin=self.base + 0x39af9c, end=self.base + 0x39af9c)
-        # Versioned init-job output cache (opt-in, off by default). The
-        # 6-worker pool running the dispatcher at 0x52ef94 computes ~900
-        # lookup-table jobs (~11 min in TCG). Save records each job's guest
-        # writes keyed by (lib_version, fn, w1, w2); load replays those writes
-        # and returns from the dispatcher directly. Because job writes can
-        # depend on evolving global state, every cached entry is verified
-        # against a normal computation on first use (and periodically after),
-        # and any mismatch replaces the entry with the freshly computed output.
-        # Enable with PB_JOB_CACHE=<path> (PB_JOB_CACHE_MODE=save|load).
-        self._job_cache_path = os.environ.get("PB_JOB_CACHE", "").strip()
-        self._job_cache_mode = os.environ.get("PB_JOB_CACHE_MODE", "").strip()
-        self._job_version = self._job_lib_version() if self._job_cache_path else ""
-        _JobKey = tuple[str, int, int, int]
-        self._job_cache: dict[_JobKey, list[tuple[int, bytes]]] = {}
-        self._job_verified: set[_JobKey] = set()
-        self._job_cap: dict[int, bytearray] | None = None
-        self._job_key: _JobKey | None = None
-        self._job_verify_pending = False
-        self._job_verify = os.environ.get("PB_JOB_CACHE_VERIFY", "1").strip()
-        self._job_verify_every = int(os.environ.get("PB_JOB_CACHE_VERIFY_EVERY", "64") or "0")
-        self._job_hits = 0
-        self._job_misses = 0
-        self._job_saved = 0
-        self._job_replays = 0
-        self._job_verify_hits = 0
-        self._job_verify_ok = 0
-        self._job_verify_mismatch = 0
-        self._job_wr_hook = None
-        if self._job_cache_path:
-            jp = Path(self._job_cache_path)
-            if self._job_cache_mode != "save" and jp.exists():
-                try:
-                    blob = pickle.loads(lzma.decompress(jp.read_bytes()))
-                    if isinstance(blob, tuple) and len(blob) == 2 and blob[0] == "PB_JOB_CACHE_V2":
-                        loaded = blob[1]
-                    else:
-                        self.log.log("JOBCACHE", "unversioned cache format discarded")
-                        loaded = {}
-                    if isinstance(loaded, dict):
-                        self._job_cache = {
-                            k: v for k, v in loaded.items()
-                            if isinstance(k, tuple) and len(k) == 4 and k[0] == self._job_version
-                        }
-                    dropped = len(loaded) - len(self._job_cache) if isinstance(loaded, dict) else 0
-                    self.log.log("JOBCACHE", f"loaded {len(self._job_cache)} v2 job outputs from {jp} "
-                                             f"(version={self._job_version}, dropped={dropped}); "
-                                             f"first use of every entry is verified against normal computation")
-                except Exception as exc:  # noqa: BLE001
-                    self.log.log("JOBCACHE", f"load failed: {exc!r}")
-            jd = self.base + 0x52ef94
-            jret = self.base + 0x39af9c
-            uc.hook_add(UC_HOOK_CODE, self._hook_job_entry, begin=jd, end=jd)
-            uc.hook_add(UC_HOOK_CODE, self._hook_job_exit, begin=jret, end=jret)
-
-    @staticmethod
-    def _job_lib_version() -> str:
-        """Library-version tag included in every cache key."""
-        lib = ROOT / "extracted" / "arm64" / "lib" / "arm64-v8a" / "libpayback3.so"
-        inp = ROOT / "analysis" / "input.sha256"
-        lib_sha = hashlib.sha256(lib.read_bytes()).hexdigest()[:16] if lib.is_file() else "nolib"
-        xapk_sha = inp.read_text(encoding="utf-8").strip().split()[0][:16] if inp.is_file() else "noinput"
-        return f"{lib_sha}:{xapk_sha}"
-
-    def _hook_job_entry(self, uc, address, size, user_data):
-        x0 = uc.reg_read(UC_ARM64_REG_X0)
-        try:
-            fn = self.rd64(x0 + 8)
-            w1 = self.rd32(x0 + 0x10)
-            w2 = self.rd32(x0 + 0x14)
-        except Exception:  # noqa: BLE001
-            return
-        key = (self._job_version, fn, w1, w2)
-        writes = self._job_cache.get(key)
-        need_verify = False
-        if writes is not None and self._job_cache_mode != "save":
-            if self._job_verify not in ("0", "none", "off"):
-                self._job_replays += 1
-                if key not in self._job_verified:
-                    need_verify = True  # first use: verify against normal computation
-                elif self._job_verify_every > 0 and (self._job_replays % self._job_verify_every) == 0:
-                    need_verify = True  # periodic drift check
-            if not need_verify:
-                for addr, data in writes:
-                    self.wr(addr, data)
-                lr = uc.reg_read(UC_ARM64_REG_LR)
-                t = self.cur
-                self.save_context(t, pc=lr)
-                t.state = "runnable"
-                self.yielded = True
-                uc.emu_stop()
-                self._job_hits += 1
-                return
-        # Save mode, a load-mode miss, or a load-mode verification:
-        # execute the job normally and capture its guest writes.
-        if need_verify:
-            self._job_verify_hits += 1
-        else:
-            self._job_misses += 1
-        self._job_key = key
-        self._job_cap = {}
-        self._job_verify_pending = need_verify
-        if self._job_wr_hook is None:
-            # Cover guest image + low heap; excludes stacks (0xD0000000+).
-            # Install only while a job runs, to avoid slowing startup.
-            self._job_wr_hook = uc.hook_add(
-                UC_HOOK_MEM_WRITE, self._hook_job_write,
-                begin=IMAGE_BASE, end=HEAP_BASE + 0x1000_0000)
-
-    @staticmethod
-    def _coalesce_writes(cap: dict[int, bytearray]) -> list[tuple[int, bytes]]:
-        """Coalesce adjacent writes into contiguous runs for fast replay."""
-        runs: list[tuple[int, bytes]] = []
-        for a in sorted(cap):
-            b = cap[a]
-            if runs and runs[-1][0] + len(runs[-1][1]) == a:
-                runs[-1] = (runs[-1][0], runs[-1][1] + bytes(b))
-            else:
-                runs.append((a, bytes(b)))
-        return runs
-
-    def _hook_job_exit(self, uc, address, size, user_data):
-        cap, key, verify = self._job_cap, self._job_key, self._job_verify_pending
-        self._job_cap = None
-        self._job_key = None
-        self._job_verify_pending = False
-        if self._job_wr_hook is not None:
-            uc.hook_del(self._job_wr_hook)
-            self._job_wr_hook = None
-        if cap is None or key is None:
-            return
-        runs = self._coalesce_writes(cap)
-        if verify:
-            cached = self._job_cache.get(key)
-            if cached == runs:
-                self._job_verify_ok += 1
-                self._job_verified.add(key)
-            else:
-                self._job_verify_mismatch += 1
-                self._job_verified.discard(key)
-                self._job_cache[key] = runs
-                self.log.log("JOBCACHE", f"VERIFY MISMATCH fn=0x{key[1]:x} w1={key[2]} w2={key[3]}: "
-                                         f"cached_runs={len(cached or [])} fresh_runs={len(runs)}; "
-                                         f"replaced with normal computation")
-                if self._job_verify_mismatch % 100 == 0:
-                    self._job_cache_flush()
-        elif key not in self._job_cache:
-            self._job_cache[key] = runs
-            self._job_verified.add(key)  # freshly computed normally
-            self._job_saved += 1
-            if self._job_saved % 100 == 0:
-                self._job_cache_flush()
-
-    def _hook_job_write(self, uc, access, addr, size, value, user_data):
-        if self._job_cap is not None:
-            # Unicorn passes 8-byte write values as signed int64 in Python.
-            data = struct.pack("<Q", value & 0xFFFF_FFFF_FFFF_FFFF)[:size]
-            prev = self._job_cap.get(addr)
-            if prev is None:
-                self._job_cap[addr] = bytearray(data)
-            else:
-                prev[:len(data)] = data
-        return True
-
-    def _job_cache_flush(self):
-        if not self._job_cache_path or not self._job_cache:
-            return
-        try:
-            t0 = time.time()
-            data = lzma.compress(pickle.dumps(("PB_JOB_CACHE_V2", self._job_cache), protocol=5), preset=1)
-            Path(self._job_cache_path).write_bytes(data)
-            self.log.log("JOBCACHE", f"saved {len(self._job_cache)} v2 job outputs "
-                                     f"(version={self._job_version}, {len(data)/1024:.0f} KiB, "
-                                     f"{time.time()-t0:.1f}s)")
-        except Exception as exc:  # noqa: BLE001
-            self.log.log("JOBCACHE", f"save failed: {exc!r}")
-
-    # Host pointers returned by the Vulkan bridge / Win32 shims live in the
-    # Windows user-space range [2^40, 2^48); guest pointers and float tables do
-    # not (packed float32 pairs are >= 2^61). On restore those qwords keep the
-    # fresh process's own value instead of the stale snapshot value.
-    _HOST_PTR_LO = 1 << 40
-    _HOST_PTR_HI = 1 << 48
-
-    def _init_cache_regions(self):
-        """Return list of (start, length) *mapped* guest regions holding init outputs."""
-        # Writable image (data/rel.ro/bss) intersected with the real Unicorn
-        # mappings (the ELF has unmapped gaps between segments), plus the heap
-        # bump region. Reading across a gap raises UC_ERR_READ_UNMAPPED.
-        img_lo = self.base + 0x5bb690
-        img_hi = self.base + 0x537ec58
-        out = []
-        for reg in self.uc.mem_regions():
-            b, e = reg[0], reg[1]
-            lo, hi = max(b, img_lo), min(e + 1, img_hi)
-            if lo < hi:
-                out.append((lo, hi - lo))
-        if self.heap_ptr > HEAP_BASE:
-            out.append((HEAP_BASE, self.heap_ptr - HEAP_BASE))
-        return out
-
-    def _init_cache_alloc_state(self):
-        return {
-            "heap_ptr": self.heap_ptr,
-            "alloc_sizes": self.alloc_sizes,
-            "blk_addrs": self._blk_addrs,
-            "blk_sizes": self._blk_sizes,
-            "free_set": self._free_set,
-            "free_sorted": self._free_sorted,
-            "heap_live": self.heap_live,
-            "heap_max_live": self.heap_max_live,
-            "heap_alloc_count": self.heap_alloc_count,
-            "heap_free_count": self.heap_free_count,
-        }
-
-    def _hook_cache_apply(self, uc, address, size, user_data):
-        """Apply the deferred init snapshot at entry 0x50b494, then skip that thread body."""
-        if self._cache_applied:
-            return
-        self._cache_applied = True
-        if self._cache_apply_hook is not None:
-            try:
-                uc.hook_del(self._cache_apply_hook)
-            except Exception:  # noqa: BLE001
-                pass
-            self._cache_apply_hook = None
-        self._init_cache_restore(Path(self._cache_path))
-        # Return from the init thread immediately: jump to LR (its exit sentinel) without
-        # executing the already-translated original entry block.
-        try:
-            lr = uc.reg_read(UC_ARM64_REG_LR)
-            t = self.cur
-            if t is not None:
-                self.save_context(t, pc=lr)
-                t.state = "runnable"
-                self.yielded = True
-                uc.emu_stop()
-        except Exception:  # noqa: BLE001
-            pass
-
-    def _hook_tbl_entry(self, uc, address, size, user_data):
-        if self._init_tbl_wr is None:
-            # Watch guest image + low heap only while a job runs (excludes stacks).
-            self._init_tbl_wr = uc.hook_add(
-                UC_HOOK_MEM_WRITE, self._hook_tbl_write,
-                begin=IMAGE_BASE, end=HEAP_BASE + 0x1000_0000)
-
-    def _hook_tbl_exit(self, uc, address, size, user_data):
-        if self._init_tbl_wr is not None:
-            uc.hook_del(self._init_tbl_wr)
-            self._init_tbl_wr = None
-
-    def _hook_tbl_write(self, uc, access, addr, size, value, user_data):
-        data = struct.pack("<Q", value & 0xFFFF_FFFF_FFFF_FFFF)[:size]
-        page = addr & ~0xFFF
-        off = addr & 0xFFF
-        pg = self._init_tbl.get(page)
-        if pg is None:
-            pg = self._init_tbl[page] = bytearray(4096)
-        if off + size <= 4096:
-            pg[off:off + size] = data
-        else:  # write crossing a page boundary (rare)
-            n1 = 4096 - off
-            pg[off:] = data[:n1]
-            pg2 = self._init_tbl.get(page + 4096)
-            if pg2 is None:
-                pg2 = self._init_tbl[page + 4096] = bytearray(4096)
-            pg2[:size - n1] = data[n1:]
-        return True
-
-    def _hook_cache_save(self, uc, address, size, user_data):
-        if self._cache_done:
-            return
-        self._cache_done = True
-        cp = Path(self._cache_path)
-        try:
-            t0 = time.time()
-            # Coalesce the touched 4 KiB pages into contiguous runs.
-            pages = sorted(self._init_tbl)
-            runs: list[tuple[int, bytes]] = []
-            for p in pages:
-                b = bytes(self._init_tbl[p])
-                if runs and runs[-1][0] + len(runs[-1][1]) == p:
-                    runs[-1] = (runs[-1][0], runs[-1][1] + b)
-                else:
-                    runs.append((p, b))
-            comp = zlib.compressobj(1)
-            with open(cp, "wb") as fh:
-                st = pickle.dumps(self._init_cache_alloc_state(), protocol=5)
-                hdr = struct.pack("<4sII", b"PBS3", len(st), len(runs))
-                fh.write(comp.compress(hdr))
-                fh.write(comp.compress(st))
-                total = 0
-                for start, data in runs:
-                    fh.write(comp.compress(struct.pack("<QQ", start, len(data))))
-                    fh.write(comp.compress(data))
-                    total += len(data)
-                fh.write(comp.flush())
-            self.log.log("CACHE", f"saved init table snapshot to {cp} "
-                                  f"({cp.stat().st_size/1048576:.1f} MB compressed from "
-                                  f"{total/1048576:.1f} MB in {len(runs)} runs, {time.time()-t0:.1f}s)")
-        except Exception as exc:  # noqa: BLE001
-            self.log.log("CACHE", f"save failed: {exc!r}")
-
-    def _init_cache_restore(self, cp: Path):
-        try:
-            t0 = time.time()
-            dec = zlib.decompressobj()
-            fh = open(cp, "rb")
-            buf = bytearray()
-
-            def need(n: int) -> bytes:
-                while len(buf) < n:
-                    raw = fh.read(1 << 20)
-                    if not raw:
-                        raise EOFError("truncated init snapshot")
-                    buf.extend(dec.decompress(raw))
-                out = bytes(buf[:n])
-                del buf[:n]
-                return out
-
-            magic, slen, nruns = struct.unpack("<4sII", need(12))
-            assert magic == b"PBS3", f"bad snapshot magic {magic!r}"
-            state = pickle.loads(need(slen))
-            # Never replace the live allocator metadata with the snapshot's:
-            # the current run has already allocated live blocks on its own free
-            # lists, so importing snapshot free blocks / block sizes causes
-            # overlapping allocations (use-after-free style corruption).
-            if os.environ.get("PB_SNAP_ALLOC_STATE", "").strip() == "1":
-                self.heap_ptr = state["heap_ptr"]
-                self.alloc_sizes = state["alloc_sizes"]
-                self._blk_addrs = state["blk_addrs"]
-                self._blk_sizes = state["blk_sizes"]
-                self._free_set = state["free_set"]
-                self._free_sorted = state["free_sorted"]
-                self.heap_live = state["heap_live"]
-                self.heap_max_live = state["heap_max_live"]
-                self.heap_alloc_count = state["heap_alloc_count"]
-                self.heap_free_count = state["heap_free_count"]
-            total = 0
-            skipped_heap = 0
-            for _ in range(nruns):
-                start, length = struct.unpack("<QQ", need(16))
-                data = need(length)
-                # Only restore static image/BSS tables. Heap pages from the
-                # snapshot run belong to different heap blocks in this run and
-                # are referenced by pointers not captured in these pages.
-                if start < HEAP_BASE:
-                    self.wr(start, data)
-                    total += length
-                else:
-                    skipped_heap += length
-            fh.close()
-            # Skip the 0x50b494 init thread body (return immediately) and mark flag set.
-            self.wr32(self.base + 0x50b494, 0xD65F03C0)  # ret
-            self.wr32(self.base + 0x537a644, 1)
-            self.log.log("CACHE", f"restored init table snapshot from {cp} "
-                                  f"({time.time()-t0:.1f}s, {total/1048576:.1f} MB BSS written, "
-                                  f"{skipped_heap/1048576:.1f} MB heap runs skipped, {nruns} runs); "
-                                  f"allocator preserved, init body skipped, flag set")
-        except Exception as exc:  # noqa: BLE001
-            self.log.log("CACHE", f"restore failed: {exc!r}")
-
-    def _hook_wait_init(self, uc, address, size, user_data):
-        """PB_WAIT_INIT: park the caller at 0x3a1788 until the table-init flag is set."""
-        try:
-            ready = self.rd32(self.base + 0x537a644) & 0xFF
-        except Exception:  # noqa: BLE001
-            return
-        if ready:
-            self.log.log("WAIT", f"table init ready after {self._wait_init_hits} wait(s); "
-                                 f"loading loop may start")
-            return
-        self._wait_init_hits += 1
-        if self._wait_init_hits == 1 or self._wait_init_hits % 15 == 0:
-            self.log.log("WAIT", f"loading loop waiting for table init (poll #{self._wait_init_hits})")
-        t = self.cur
-        self.save_context(t, pc=address)
-        t.state = "blocked"
-        t.wait_kind = "poll_init"
-        t.wait_obj = 0
-        t.wake_time = time.time() + 1.0
-        self.yielded = True
-        uc.emu_stop()
-
-    def _hook_wait_world(self, uc, address, size, user_data):
-        """PB_WAIT_WORLD: park the caller at a ROAD_CheckWorldSignature call site
-        until world generation has fully completed.
-
-        The world record table count (0x45607c8) reaches 0xD76B inside the
-        world thread's 0x4a2144 builder, but that thread still runs several
-        passes afterwards (point appends counted at 0x4560758, 0x187138,
-        0x4549a4, 0x3fec50, 0x1bda18, 0x209794). Only at the very end does it
-        write the completion marker 0x3f7fbe77 to 0x44920a4. Checking the
-        signature before that marker is set sees a half-built world (f4 and
-        the record hash are not final yet) and asserts in
-        ROAD_CheckWorldSignature (Road.cpp:2533)."""
-        try:
-            cnt = self.rd32(self.base + 0x45607c8)
-            ptr = self.rd64(self.base + 0x45607c0)
-            f4 = self.rd32(self.base + 0x4560758)
-            marker = self.rd32(self.base + 0x44920a4)
-        except Exception:  # noqa: BLE001
-            return
-        count_only = os.environ.get("PB_WAIT_WORLD_COUNT_ONLY", "").strip() == "1"
-        ready = cnt == 0xD76B and (count_only or marker == 0x3F7FBE77)
-        if ready:
-            self.log.log("WAITW", f"world table ready (count={cnt}, ptr=0x{ptr:x}, f4=0x{f4:x}, "
-                                  f"marker=0x{marker:x}) after {self._wait_world_hits} wait(s); "
-                                  f"proceeding to check")
-            return
-        self._wait_world_hits += 1
-        if self._wait_world_hits == 1 or self._wait_world_hits % 20 == 0:
-            self.log.log("WAITW", f"waiting for world table (poll #{self._wait_world_hits}, "
-                                  f"count={cnt}, ptr=0x{ptr:x}, f4=0x{f4:x}, marker=0x{marker:x})")
-        # Never release t1 into ROAD_CheckWorldSignature on an incomplete table:
-        # that is a guaranteed __assert2 (Road.cpp:2533). Default limit is 0
-        # (wait indefinitely until the caller's own timeout); PB_WAIT_WORLD_POLLS
-        # sets an explicit poll cap for diagnostics.
-        max_polls = int(os.environ.get("PB_WAIT_WORLD_POLLS", "0") or "0")
-        if max_polls > 0 and self._wait_world_hits > max_polls:
-            self.log.log("WAITW", f"giving up after {max_polls} polls (world table never filled)")
-            return
-        t = self.cur
-        self.save_context(t, pc=address)
-        t.state = "blocked"
-        t.wait_kind = "poll_world"
-        t.wait_obj = 0
-        t.wake_time = time.time() + 1.0
-        self.yielded = True
-        uc.emu_stop()
-
-    def _hook_probe(self, uc, address, size, user_data):
-        pa = user_data
-        c = self._probe_counts.get(pa, 0) + 1
-        self._probe_counts[pa] = c
-        if c <= 40:
-            t = self.cur
-            lr = uc.reg_read(UC_ARM64_REG_LR)
-            self.log.log("PROBE", f"0x{pa - self.base:x} hit#{c} thread={t.name} "
-                                  f"x0=0x{self.x(0):x} x1=0x{self.x(1):x} x2=0x{self.x(2):x} "
-                                  f"lr=0x{lr:x} ({self.describe(lr)})")
-
-    def _hook_checkpoint(self, uc, address, size, user_data):
-        """Opt-in diagnostic checkpoint save (never modifies guest state)."""
-        if self._checkpoint_done:
-            return
-        if self._checkpoint_thread and (self.cur is None or self.cur.name != self._checkpoint_thread):
-            return
-        if self._checkpoint_x4_null and uc.reg_read(UC_X[4]) != 0:
-            return
-        from checkpoint import save
-        self._checkpoint_done = True
-        summary = save(self, self._checkpoint_dir,
-                       label=f"pc=0x{address - self.base:x} thread={self.cur.name if self.cur else '?'}")
-        self.log.log("CHECKPOINT", f"saved to {self._checkpoint_dir}: {summary}")
-        if self._checkpoint_replay_repeats > 0:
-            self._checkpoint_replay_dir = Path(self._checkpoint_dir)
-
-    def _hook_x4_trace(self, uc, address, size, user_data):
-        """Diagnostic-only trace of the two paths that pass x4 into 0x4ce05c."""
-        pa = user_data
-        c = self._probe_counts.get(pa, 0) + 1
-        self._probe_counts[pa] = c
-        if c > 120:
-            return
-        regs = [uc.reg_read(UC_X[i]) for i in range(8)]
-        lr = uc.reg_read(UC_ARM64_REG_LR)
-        ptrs = [self.rd64(self.base + off) for off in (0x537a000, 0x537a0d8, 0x537a760, 0x537a838)]
-        self.log.log("X4", f"0x{pa - self.base:x} hit#{c} thread={self.cur.name if self.cur else '?'} "
-                           f"x0..x7={[hex(v) for v in regs]} lr=0x{lr:x} ({self.describe(lr)}) "
-                           f"tbl=[{', '.join(hex(v) for v in ptrs)}] bt={self._backtrace(12)}",
-                     400, key=f"x4_{pa - self.base:x}")
-
-    def _hook_world_sync_write(self, uc, access, addr, size, value, user_data):
-        rel = addr - self.base
-        v = value & ((1 << (size * 8)) - 1)
-        self.log.log("WWATCH",
-                     f"write[{size}] off=0x{rel:x} (byte05a={addr <= self.base + 0x449205a < addr + size}) "
-                     f"val=0x{v:x} thread={self.cur.name if self.cur else '?'} "
-                     f"pc=0x{uc.reg_read(UC_ARM64_REG_PC):x} bt={self._backtrace(10)}", 200)
-
-    def _install_table_watch(self) -> None:
-        if self._table_watch_hook is not None:
-            return
-        self._table_watch_hook = self.uc.hook_add(
-            UC_HOOK_MEM_WRITE, self._hook_table_write,
-            begin=self.base + 0x537a740, end=self.base + 0x537a840)
-        self.log.log("TWATCH", "installed write watch on 0x537a740..0x537a840")
-
-    def _hook_table_write(self, uc, access, addr, size, value, user_data):
-        """Log writes touching the streaming table pointers 0x537a760 / 0x537a838."""
-        rel = addr - self.base
-        for off in (0x537a760, 0x537a838):
-            if rel <= off < rel + size:
-                self._table_watch_count += 1
-                v = value & ((1 << (size * 8)) - 1)
-                self.log.log("TWATCH",
-                             f"#{self._table_watch_count} write[{size}] off=0x{off:x} val=0x{v:x} "
-                             f"thread={self.cur.name if self.cur else '?'} "
-                             f"pc=0x{uc.reg_read(UC_ARM64_REG_PC):x} "
-                             f"({self.describe(uc.reg_read(UC_ARM64_REG_PC))}) "
-                             f"bt={self._backtrace(12)}", 400, key=f"tbl_{off:x}")
-                return
-
-    def _waitgraph_dump(self, log):
-        """Log exact join/mutex dependency edges for all blocked threads."""
-        by_tid = {t.tid: t for t in self.threads.values()}
-        edges = []
-        for t in sorted(self.threads.values(), key=lambda x: x.tid):
-            if t.state != "blocked":
-                continue
-            wk = t.wait_kind or ""
-            info = f"{t.name}({wk}@0x{t.pc:x})"
-            if wk == "join":
-                tgt = next((x for x in self.handles.values()
-                            if x.tid == t.wait_obj and x.state != "done"), None)
-                info += f" -> join_tid={t.wait_obj}" + (
-                    f"({tgt.name} start=0x{tgt.start - self.base:x})" if tgt and getattr(tgt, "start", None)
-                    else "")
-            elif wk == "mutex":
-                oh = self.mutex_owner.get(t.wait_obj)
-                ot = self.handles.get(oh) if oh else None
-                info += f" -> mutex=0x{t.wait_obj:x} owner=" + (
-                    f"{ot.name}(start=0x{ot.start - self.base:x})" if ot and getattr(ot, "start", None)
-                    else (f"handle=0x{oh:x}" if oh else "none"))
-            elif wk == "cond":
-                mo = self.mutex_owner.get(t.wait_mutex) if t.wait_mutex else None
-                info += f" cv=0x{t.wait_obj:x}" + (f" reacq_mutex_owner=0x{mo:x}" if mo else "")
-            edges.append(info)
-        log.log("WAITGRAPH", f"{len(edges)} blocked: " + " | ".join(edges[:50]))
-
-    def _backtrace(self, max_frames: int = 24) -> str:
-        """Walk the guest x29 frame-pointer chain for diagnostics."""
-        uc = self.uc
-        out = []
-        try:
-            fp = uc.reg_read(UC_ARM64_REG_FP)
-            lr = uc.reg_read(UC_ARM64_REG_LR)
-        except Exception:  # noqa: BLE001
-            return ""
-        out.append(f"lr=0x{lr:x}({self.describe(lr)})")
-        seen = set()
-        for _ in range(max_frames):
-            if fp == 0 or fp in seen or fp & 7:
-                break
-            seen.add(fp)
-            if not (STACK_BASE <= fp < STACK_BASE + STACK_SIZE):
-                break
-            try:
-                nxt = self.rd64(fp)
-                ret = self.rd64(fp + 8)
-            except Exception:  # noqa: BLE001
-                break
-            if not (IMAGE_BASE <= ret < IMAGE_BASE + 0x8000000):
-                break
-            out.append(f"0x{ret - self.base:x}({self.describe(ret)})")
-            if nxt <= fp:
-                break
-            fp = nxt
-        return " <- ".join(out)
 
     # ------------------------------------------------------------------ ELF
     def load_elf(self, elf: Elf) -> None:
@@ -1570,19 +590,11 @@ class Runtime:
         if idx >= len(self.thunks):
             return
         kind, name = self.thunks[idx]
-        prof = self.prof
-        if prof is not None:
-            tp = prof.begin()
-            prof.thunk_counts[name] = prof.thunk_counts.get(name, 0) + 1
-            prof.on_sample(uc.reg_read(UC_ARM64_REG_LR))
-            prof.end(tp)
         try:
             if kind == "jni":
                 self._h_jni(name)
             elif kind == "jvm":
                 self._h_jvm(name)
-            elif kind == "sl":
-                self._h_sl(name)
             elif kind == "yield":
                 self.yield_at(self._yield_bodies[name])
             else:
@@ -1590,7 +602,9 @@ class Runtime:
                 if name == "expf":
                     self._fast_expf()
                 elif name == "rand":
-                    uc.reg_write(UC_X[0], self._rand_next())
+                    s = (self._rand_state * 1103515245 + 12345) & 0x7FFFFFFF
+                    self._rand_state = s
+                    uc.reg_write(UC_X[0], s)
                 else:
                     self._h_import(name)
                 if self._yield_enabled and not self.yielded and not self.stopped:
@@ -1630,25 +644,10 @@ class Runtime:
                 import traceback as _tb
                 stack = " | ".join(f"{f.name}:{f.lineno}" for f in _tb.extract_stack()[-6:-1])
                 self.log.log("WATCH", f"PY-WRITE addr=0x{addr:x} n={n} value=0x{value:x} via {stack}")
-        # uc.mem_write() does not trigger UC_HOOK_MEM_WRITE; host-side shims
-        # (memcpy/memset) can therefore zero the streaming table pointers
-        # invisibly to _hook_table_write. Mirror those writes when armed.
-        if self._table_watch_hook is not None:
-            for off in (0x537a760, 0x537a838):
-                if addr <= self.base + off < addr + n:
-                    self._table_watch_count += 1
-                    if self._table_watch_count <= 200:
-                        import traceback as _tb
-                        stack = " | ".join(f"{f.name}:{f.lineno}" for f in _tb.extract_stack()[-6:-1])
-                        self.log.log("HWATCH",
-                                     f"#{self._table_watch_count} PY-WRITE off=0x{off:x} n={n} "
-                                     f"value=0x{value:x} thread={self.cur.name if self.cur else '?'} "
-                                     f"via {stack}", 400, key=f"htbl_{off:x}")
-                    break
 
     def wr(self, addr: int, data: bytes) -> None:
         if data:
-            if self._watch_hi or self._table_watch_hook is not None:
+            if self._watch_hi and addr < self._watch_hi and addr + len(data) > self._watch_lo:
                 val = int.from_bytes(data[:8], "little") if len(data) >= 8 else int.from_bytes(data, "little")
                 self._check_py_watch(addr, len(data), val)
             self.uc.mem_write(addr, data)
@@ -1876,8 +875,6 @@ class Runtime:
                         return f"native stub {nm}"
                 return "native stub"
             return "-"
-        if self.lib is None:
-            return f"lib+0x{addr - self.base:x}"
         off = addr - self.base
         best = None
         for name, (val, typ) in self.lib.export.items():
@@ -1906,24 +903,22 @@ class Runtime:
 
     def dump_registers(self) -> None:
         uc = self.uc
-        for row in (range(0, 8), range(8, 16), range(16, 24), range(24, 29)):
-            regs = [f"x{i}=0x{uc.reg_read(UC_X[i]):x}" for i in row]
-            self.log.log("REGS", " ".join(regs))
-        fp = uc.reg_read(UC_ARM64_REG_FP)
-        self.log.log("REGS", f"x29/fp=0x{fp:x} sp=0x{uc.reg_read(UC_ARM64_REG_SP):x} "
+        regs = []
+        for i in range(8):
+            regs.append(f"x{i}=0x{uc.reg_read(UC_X[i]):x}")
+        self.log.log("REGS", " ".join(regs))
+        self.log.log("REGS", f"sp=0x{uc.reg_read(UC_ARM64_REG_SP):x} fp=0x{uc.reg_read(UC_ARM64_REG_FP):x} "
                              f"lr=0x{uc.reg_read(UC_ARM64_REG_LR):x} pc=0x{uc.reg_read(UC_ARM64_REG_PC):x}")
 
     # --------------------------------------------------------------- setup
     def setup_regs(self) -> None:
         main = Thread(tid=0, handle=0x2000, tls=TLS_BASE + 0x1000)
-        self.handles[main.handle] = main
         main.sp = STACK_BASE + STACK_SIZE - 0x1000
         main.regs[30] = SENTINEL
         main.exit_sentinel = SENTINEL
         main.state = "runnable"
         self.threads[0] = main
         self.cur = main
-        self.wr64(main.tls + TLS_SPECIFIC_PTR_OFF, SPECIFIC_BASE)
         self.restore_context(main)
 
     # ------------------------------------------------- cooperative scheduler
@@ -1952,25 +947,7 @@ class Runtime:
         uc.reg_write(UC_ARM64_REG_PC, t.pc)
         self.cur = t
 
-    def _restore_for_slice(self, t: Thread) -> None:
-        if t.live_ctx:
-            # Fast path for reusable helper threads: the full register file is
-            # already in Unicorn from the previous slice, only the call frame
-            # (x0/x1 args, stack pointer, return sentinel) changed.
-            uc = self.uc
-            uc.reg_write(UC_ARM64_REG_X0, t.regs[0])
-            uc.reg_write(UC_ARM64_REG_X1, t.regs[1])
-            uc.reg_write(UC_ARM64_REG_SP, t.sp)
-            uc.reg_write(UC_ARM64_REG_LR, t.regs[30])
-            uc.reg_write(UC_ARM64_REG_TPIDR_EL0, t.tls)
-            self.cur = t
-        else:
-            self.restore_context(t)
-
     def thread_by_handle(self, handle: int) -> Thread | None:
-        t = self.handles.get(handle)
-        if t is not None:
-            return t
         for t in self.threads.values():
             if t.handle == handle:
                 return t
@@ -2038,27 +1015,14 @@ class Runtime:
         t.state = "runnable"
 
     def new_thread(self, pc: int, arg: int = 0, on_exit=None, name: str | None = None) -> Thread:
-        if self.free_tids:
-            tid = heapq.heappop(self.free_tids)
-        else:
-            tid = self.next_tid
-            self.next_tid += 1
+        tid = self.next_tid
+        self.next_tid += 1
         tls = TLS_BASE + 0x1000 + tid * 0x4000
-        handle = self.next_handle
-        self.next_handle += 0x10
-        t = Thread(tid=tid, handle=handle, tls=tls)
-        self.handles[handle] = t
+        t = Thread(tid=tid, handle=0x2000 + tid, tls=tls)
         t.pc = pc
         t.regs[0] = arg & MASK64
         t.regs[30] = t.exit_sentinel
         t.sp = (STACK_BASE + STACK_SIZE - 0x1000 - tid * THREAD_STACK) & ~0xF
-        # Clear the recycled TLS slot so stale thread-specific values from the
-        # previous owner of this tid cannot leak into the new thread.
-        try:
-            self.wr(tls, b"\x00" * 0x4000)
-            self.wr64(tls + TLS_SPECIFIC_PTR_OFF, SPECIFIC_BASE + tid * SPECIFIC_STRIDE)
-        except UcError:
-            pass
         t.on_exit = on_exit
         t.state = "runnable"
         if name:
@@ -2066,20 +1030,8 @@ class Runtime:
         self.threads[tid] = t
         return t
 
-    def _on_thread_exit(self, t: Thread) -> bool:
-        """Finalize an exited thread. Returns True when an on_exit callback
-        re-armed the thread for more work (reusable qsort comparator) so the
-        thread must stay alive with its tid/stack/TLS slot."""
+    def _on_thread_exit(self, t: Thread) -> None:
         t.retval = t.regs[0]
-        # Clear pthread_getspecific slots for this thread so a recycled tid
-        # cannot inherit stale TLS pointers from the previous owner.
-        for key in t.specific:
-            slot = _specific_slot(t, key)
-            if slot is not None:
-                try:
-                    self.wr64(slot, 0)
-                except UcError:
-                    pass
         for j in self.join_waiters.pop(t.tid, []):
             if j.join_retval_ptr:
                 try:
@@ -2089,32 +1041,11 @@ class Runtime:
             self._make_runnable(j, 0)
         if t.on_exit:
             try:
-                if t.on_exit(t):
-                    return True
+                t.on_exit(t)
             except Exception as exc:  # noqa: BLE001
                 self.log.log("ERROR", f"on_exit of {t.name}: {exc!r}")
-        # Recycle the tid/TLS/stack slot so long sessions cannot exhaust the
-        # 256-slot regions. Keep the exited Thread object (with its retval) in
-        # dead_threads so a later pthread_join still sees it.
-        if t.tid != 0:
-            self.threads.pop(t.tid, None)
-            self.handles[t.handle] = t
-            # Bound the finished-thread table (oldest handles first).
-            if len(self.handles) > 8192:
-                finished = [h for h, th in self.handles.items()
-                            if th.state == "done" and th.tid != 0]
-                for h in finished[:len(self.handles) - 8192]:
-                    self.handles.pop(h, None)
-            heapq.heappush(self.free_tids, t.tid)
-        return False
 
     def _pick_thread(self) -> Thread | None:
-        # A profiler preemption tick resumes the same thread (never switches at
-        # an arbitrary instruction) so cooperative state stays consistent.
-        pin = self._pin_thread
-        self._pin_thread = None
-        if pin is not None and pin.state == "runnable" and pin.tid in self.threads:
-            return pin
         # Round-robin over runnable threads, starting after the last one scheduled.
         tids = sorted(self.threads)
         start = 0
@@ -2140,7 +1071,7 @@ class Runtime:
                 t.wake_time = None
                 self._make_runnable(t, 110)  # ETIMEDOUT
                 woke = True
-            elif t.wait_kind in ("sleep", "poll_init", "poll_world"):
+            elif t.wait_kind == "sleep":
                 t.wake_time = None
                 self._make_runnable(t, 0)
                 woke = True
@@ -2246,367 +1177,6 @@ class Runtime:
         else:
             self.log.log("JVM", f"{name}(...) -> 0")
             self.set_x0(0)
-
-    # ------------------------------------------------------------ OpenSLES
-    # Minimal fake OpenSLES object model so the engine's audio setup succeeds.
-    # The engine imports only SL_IID_ENGINE, SL_IID_PLAY,
-    # SL_IID_ANDROIDSIMPLEBUFFERQUEUE, SL_IID_ANDROIDCONFIGURATION and
-    # slCreateEngine; every interface is a guest object whose first qword points
-    # at a vtable of thunks dispatched by _h_sl.
-    _SL_OBJECT_VTABLE = [
-        "Object.Realize", "Object.Resume", "Object.GetState", "Object.GetInterface",
-        "Object.RegisterCallback", "Object.AbortAsyncOperation", "Object.Destroy",
-        "Object.SetPriority", "Object.GetPriority", "Object.SetLossOfControlInterfaces",
-    ]
-    # Layouts match AOSP frameworks/wilhelm include/SLES/OpenSLES.h and
-    # OpenSLES_Android.h (SLEngineItf_ has 15 slots; CreateAudioPlayer is slot 2,
-    # CreateOutputMix slot 7; SLPlayItf_ has GetDuration before GetPosition).
-    _SL_ENGINE_VTABLE = [
-        "Engine.CreateLEDDevice", "Engine.CreateVibraDevice", "Engine.CreateAudioPlayer",
-        "Engine.CreateAudioRecorder", "Engine.CreateMidiPlayer", "Engine.CreateListener",
-        "Engine.Create3DGroup", "Engine.CreateOutputMix", "Engine.CreateMetadataExtractor",
-        "Engine.CreateExtensionObject", "Engine.QueryNumSupportedInterfaces",
-        "Engine.QuerySupportedInterfaces", "Engine.QueryNumSupportedExtensions",
-        "Engine.QuerySupportedExtension", "Engine.IsExtensionSupported",
-    ]
-    _SL_PLAY_VTABLE = [
-        "Play.SetPlayState", "Play.GetPlayState", "Play.GetDuration", "Play.GetPosition",
-        "Play.RegisterCallback", "Play.SetCallbackEventsMask", "Play.GetCallbackEventsMask",
-        "Play.SetMarkerPosition", "Play.ClearMarkerPosition", "Play.GetMarkerPosition",
-        "Play.SetPositionUpdatePeriod", "Play.GetPositionUpdatePeriod",
-    ]
-    _SL_QUEUE_VTABLE = [
-        "Queue.Enqueue", "Queue.Clear", "Queue.GetState", "Queue.RegisterCallback",
-    ]
-    _SL_CONFIG_VTABLE = [
-        "Config.SetConfiguration", "Config.GetConfiguration", "Config.AcquireJavaProxy",
-        "Config.ReleaseJavaProxy",
-    ]
-
-    def setup_opensles(self) -> None:
-        if self._sl_ready:
-            return
-        self._sl_ready = True
-        self._sl_pool = FAKE_BASE + 0x8000
-        self._sl_objs: dict[int, str] = {}
-        self._sl_ifaces: dict[int, dict[int, int]] = {}
-        # SL_IID_* are pointer variables: the guest loads the pointer *stored*
-        # at the symbol address and passes it as the interface id. Write a
-        # distinct non-zero value there (the raw address alone is all zeros).
-        self._sl_iids: dict[str, set[int]] = {}
-        for nm in ("SL_IID_ENGINE", "SL_IID_PLAY", "SL_IID_ANDROIDSIMPLEBUFFERQUEUE",
-                   "SL_IID_ANDROIDCONFIGURATION"):
-            addr = self._data_import(nm)
-            val = (addr + 0x800) & 0xFFFFFFFFFFFF
-            self.wr64(addr, val)
-            self._sl_iids[nm] = {addr, val}
-        self._sl_vtables: dict[str, int] = {}
-
-        def build(kind: str, names: list[str]) -> None:
-            vt = self._sl_pool
-            self._sl_pool += 8 * (len(names) + 2)
-            for i, nm in enumerate(names):
-                self.wr64(vt + 8 * i, self.new_thunk("sl", nm))
-            for i in range(len(names), len(names) + 2):
-                self.wr64(vt + 8 * i, self.new_thunk("sl", kind + ".Unknown"))
-            self._sl_vtables[kind] = vt
-
-        build("object", self._SL_OBJECT_VTABLE)
-        build("engine_itf", self._SL_ENGINE_VTABLE)
-        build("play", self._SL_PLAY_VTABLE)
-        build("queue", self._SL_QUEUE_VTABLE)
-        build("config", self._SL_CONFIG_VTABLE)
-
-    def _sl_new(self, kind: str) -> int:
-        obj = self._sl_pool
-        self._sl_pool += 0x40
-        vt = self._sl_vtables["object" if kind in ("engine", "player", "outputmix") else kind]
-        self.wr64(obj, vt)
-        self._sl_objs[obj] = kind
-        return obj
-
-    def _h_sl_create_engine(self) -> None:
-        self.setup_opensles()
-        pengine = self.x(0)
-        eng = self._sl_new("engine")
-        if pengine:
-            self.wr64(pengine, eng)
-        self.log.log("SLES", f"slCreateEngine -> engine=0x{eng:x}", 5)
-        self.set_x0(0)
-
-    def _h_sl(self, name: str) -> None:
-        uc = self.uc
-        obj, a1, a2, a3, a4, a5 = (self.x(i) for i in range(6))
-        c = self.sl_counts.get(name, 0) + 1
-        self.sl_counts[name] = c
-        show = c <= 3
-        if name == "Object.Realize" or name == "Object.Resume":
-            self.set_x0(0)
-            return
-        if name == "Object.GetState":
-            if a1:
-                self.wr32(a1, 2)  # SL_OBJECT_STATE_REALIZED
-            self.set_x0(0)
-            return
-        if name == "Object.GetInterface":
-            kind = self._sl_objs.get(obj)
-            iid, pitf = a1, a2
-            target = None
-            if kind == "engine" and iid in self._sl_iids["SL_IID_ENGINE"]:
-                target = "engine_itf"
-            elif kind == "player":
-                if iid in self._sl_iids["SL_IID_PLAY"]:
-                    target = "play"
-                elif iid in self._sl_iids["SL_IID_ANDROIDSIMPLEBUFFERQUEUE"]:
-                    target = "queue"
-                elif iid in self._sl_iids["SL_IID_ANDROIDCONFIGURATION"]:
-                    target = "config"
-            if target is None:
-                if show:
-                    self.log.log("SLES", f"GetInterface(obj=0x{obj:x} kind={kind} iid=0x{iid:x}) "
-                                         f"-> SL_RESULT_FEATURE_UNSUPPORTED(12)")
-                self.set_x0(12)
-                return
-            m = self._sl_ifaces.setdefault(obj, {})
-            itf = m.get(iid)
-            if itf is None:
-                itf = self._sl_new(target)
-                m[iid] = itf
-            if pitf:
-                self.wr64(pitf, itf)
-            if show:
-                self.log.log("SLES", f"GetInterface({kind}, {target}) -> 0x{itf:x}")
-            self.set_x0(0)
-            return
-        if name in ("Object.RegisterCallback", "Object.Destroy", "Object.AbortAsyncOperation"):
-            self.set_x0(0)
-            return
-        if name in ("Engine.QueryNumSupportedInterfaces", "Engine.QueryNumSupportedExtensions"):
-            if a1:
-                self.wr32(a1, 0)
-            self.set_x0(0)
-            return
-        if name in ("Engine.QuerySupportedInterfaces", "Engine.QuerySupportedExtension"):
-            self.set_x0(2)  # SL_RESULT_PARAMETER_INVALID (index out of range)
-            return
-        if name == "Engine.CreateOutputMix":
-            mix = self._sl_new("outputmix")
-            if a1:
-                self.wr64(a1, mix)
-            if show:
-                self.log.log("SLES", f"CreateOutputMix -> 0x{mix:x}")
-            self.set_x0(0)
-            return
-        if name == "Engine.CreateAudioPlayer":
-            pplayer, psrc, psnk = a1, a2, a3
-            info = ""
-            rate = ch = bits = 0
-            try:
-                loc = self.rd64(psrc)
-                fmt = self.rd64(psrc + 8)
-                loc_type = self.rd32(loc) if loc else 0
-                num_buf = self.rd32(loc + 4) if loc else 0
-                if fmt:
-                    ftype = self.rd32(fmt)
-                    ch = self.rd32(fmt + 4)
-                    rate = self.rd32(fmt + 8)
-                    bits = self.rd32(fmt + 12)
-                    cont = self.rd32(fmt + 16)
-                    info = (f" src_loc=0x{loc_type:x}(n={num_buf}) fmt={ftype} ch={ch} "
-                            f"rate_mHz={rate} bits={bits} cont={cont}")
-                sloc = self.rd64(psnk)
-                if sloc:
-                    info += f" sink_loc=0x{self.rd32(sloc):x}"
-            except Exception:  # noqa: BLE001
-                pass
-            player = self._sl_new("player")
-            if pplayer:
-                self.wr64(pplayer, player)
-            if rate and ch and bits:
-                self._sl_pcm = (rate // 1000 if rate > 1000 else rate, ch, bits)
-            self.log.log("SLES", f"CreateAudioPlayer -> 0x{player:x}{info}", 5)
-            self.set_x0(0)
-            return
-        if name == "Play.SetPlayState":
-            self._sl_play_state = a1 & 0xFFFFFFFF
-            self.log.log("SLES", f"SetPlayState({a1})", 5)
-            self._sl_audio_state_change(self._sl_play_state)
-            self.set_x0(0)
-            return
-        if name == "Play.GetPlayState":
-            if a1:
-                self.wr32(a1, self._sl_play_state)
-            self.set_x0(0)
-            return
-        if name == "Play.GetPosition":
-            if a1:
-                self.wr32(a1, 0)
-            self.set_x0(0)
-            return
-        if name == "Play.GetDuration":
-            if a1:
-                self.wr32(a1, 0xFFFFFFFF)
-            self.set_x0(0)
-            return
-        if name in ("Play.RegisterCallback", "Play.SetCallbackEventsMask", "Play.GetCallbackEventsMask"):
-            if name == "Play.GetCallbackEventsMask" and a1:
-                self.wr32(a1, 0)
-            self.set_x0(0)
-            return
-        if name == "Queue.Enqueue":
-            buf, size = a1, a2
-            self._sl_enq = getattr(self, "_sl_enq", 0) + 1
-            if self._sl_enq <= 3 or self._sl_enq % 100 == 0:
-                self.log.log("SLES", f"Queue.Enqueue #{self._sl_enq} buf=0x{buf:x} size={size}", 5)
-            self._sl_audio_enqueue(buf, size)
-            self.set_x0(0)
-            return
-        if name == "Queue.RegisterCallback":
-            self._sl_qcb, self._sl_qctx, self._sl_qitf = a1, a2, obj
-            self.log.log("SLES", f"Queue.RegisterCallback(cb=0x{a1:x}, ctx=0x{a2:x})", 5)
-            self.set_x0(0)
-            return
-        if name == "Queue.Clear":
-            self.set_x0(0)
-            return
-        if name == "Queue.GetState":
-            if a1:
-                self.wr32(a1, 0)
-                self.wr32(a1 + 4, 0)
-            self.set_x0(0)
-            return
-        if name == "Queue.GetPosition":
-            if a1:
-                self.wr32(a1, 0)
-            self.set_x0(0)
-            return
-        if name in ("Config.SetConfiguration", "Config.GetConfiguration",
-                    "Config.SetAudioRecorderPreset"):
-            if name == "Config.GetConfiguration" and a2:
-                # leave the caller's buffer untouched; report size 0
-                pass
-            self.set_x0(0)
-            return
-        self.log.log("SLES", f"{name}(obj=0x{obj:x}, a1=0x{a1:x}, a2=0x{a2:x}) -> 0 (stub)", 10)
-        self.set_x0(0)
-
-    # ---- OpenSLES -> Windows waveOut audio output -------------------------
-    class _WAVEFORMATEX(ctypes.Structure):
-        _fields_ = [("wFormatTag", ctypes.c_ushort), ("nChannels", ctypes.c_ushort),
-                    ("nSamplesPerSec", ctypes.c_uint), ("nAvgBytesPerSec", ctypes.c_uint),
-                    ("nBlockAlign", ctypes.c_ushort), ("wBitsPerSample", ctypes.c_ushort),
-                    ("cbSize", ctypes.c_ushort)]
-
-    class _WAVEHDR(ctypes.Structure):
-        _fields_ = [("lpData", ctypes.c_void_p), ("dwBufferLength", ctypes.c_uint),
-                    ("dwBytesRecorded", ctypes.c_uint), ("dwUser", ctypes.c_size_t),
-                    ("dwFlags", ctypes.c_uint), ("dwLoops", ctypes.c_uint),
-                    ("lpNext", ctypes.c_void_p), ("reserved", ctypes.c_size_t)]
-
-    def _sl_audio_open(self, rate: int = 48000, ch: int = 2, bits: int = 16) -> None:
-        if getattr(self, "_sl_audio", None) is not None:
-            return
-        self._sl_audio = {"hwo": None, "hdrs": [], "pending": 0, "last_poll": 0.0,
-                          "last_cb": 0.0, "rate": rate, "ch": ch, "bits": bits}
-        try:
-            winmm = ctypes.WinDLL("winmm")
-            hwo = ctypes.c_void_p()
-            block = max(1, ch * bits // 8)
-            fmt = self._WAVEFORMATEX(1, ch, rate, rate * block, block, bits, 0)
-            rc = winmm.waveOutOpen(ctypes.byref(hwo), ctypes.c_uint(0xFFFFFFFF),
-                                   ctypes.byref(fmt), 0, 0, 0)
-            if rc == 0:
-                self._sl_audio["hwo"] = hwo
-                self._sl_audio["winmm"] = winmm
-                self.log.log("SLES", f"waveOutOpen OK: {rate} Hz, {ch} ch, {bits} bit")
-            else:
-                self.log.log("SLES", f"waveOutOpen failed rc={rc} (audio will be silent)")
-        except Exception as exc:  # noqa: BLE001
-            self.log.log("SLES", f"waveOut init failed: {exc!r}")
-
-    def _sl_audio_enqueue(self, buf: int, size: int) -> None:
-        try:
-            data = self.rd(buf, size)
-        except Exception:  # noqa: BLE001
-            return
-        st = getattr(self, "_sl_audio", None)
-        if st is None:
-            rate, ch, bits = getattr(self, "_sl_pcm", (48000, 2, 16))
-            self._sl_audio_open(rate, ch, bits)
-            st = self._sl_audio
-        hwo = st.get("hwo")
-        if not hwo:
-            st["pending"] += 1
-            return
-        try:
-            bufarr = ctypes.create_string_buffer(data, len(data))
-            hdr = self._WAVEHDR()
-            hdr.lpData = ctypes.cast(bufarr, ctypes.c_void_p)
-            hdr.dwBufferLength = len(data)
-            winmm = st["winmm"]
-            winmm.waveOutPrepareHeader(hwo, ctypes.byref(hdr), ctypes.sizeof(hdr))
-            winmm.waveOutWrite(hwo, ctypes.byref(hdr), ctypes.sizeof(hdr))
-            st["hdrs"].append((hdr, bufarr))
-        except Exception as exc:  # noqa: BLE001
-            self.log.log("SLES", f"waveOutWrite failed: {exc!r}", 5)
-
-    def _sl_audio_state_change(self, state: int) -> None:
-        st = getattr(self, "_sl_audio", None)
-        if st is None:
-            return
-        hwo = st.get("hwo")
-        if not hwo:
-            return
-        winmm = st["winmm"]
-        try:
-            if state == 3:      # SL_PLAYSTATE_PLAYING
-                winmm.waveOutRestart(hwo)
-            elif state == 2:    # SL_PLAYSTATE_PAUSED
-                winmm.waveOutPause(hwo)
-            elif state == 1:    # SL_PLAYSTATE_STOPPED
-                winmm.waveOutReset(hwo)
-        except Exception:  # noqa: BLE001
-            pass
-
-    def _tick_audio(self) -> None:
-        """Poll completed waveOut buffers and fire the OpenSLES buffer-queue callback."""
-        st = getattr(self, "_sl_audio", None)
-        if st is None:
-            return
-        now = time.time()
-        if now - st.get("last_poll", 0.0) < 0.02:
-            return
-        st["last_poll"] = now
-        fired = 0
-        hwo = st.get("hwo")
-        if hwo:
-            winmm = st["winmm"]
-            keep = []
-            for hdr, bufarr in st["hdrs"]:
-                if hdr.dwFlags & 1:  # WHDR_DONE
-                    try:
-                        winmm.waveOutUnprepareHeader(hwo, ctypes.byref(hdr), ctypes.sizeof(hdr))
-                    except Exception:  # noqa: BLE001
-                        pass
-                    fired += 1
-                else:
-                    keep.append((hdr, bufarr))
-            st["hdrs"] = keep
-        elif st.get("pending", 0) > 0 and now - st.get("last_cb", 0.0) >= 0.0107:
-            fired = 1
-            st["pending"] -= 1
-        if not fired:
-            return
-        st["last_cb"] = now
-        cb = getattr(self, "_sl_qcb", 0)
-        if not cb:
-            return
-        for _ in range(min(fired, 4)):
-            try:
-                t = self.new_thread(cb, arg=getattr(self, "_sl_qitf", 0), name="slcb")
-                t.regs[1] = getattr(self, "_sl_qctx", 0)
-            except Exception:  # noqa: BLE001
-                break
 
     def _h_jni(self, name: str) -> None:
         uc = self.uc
@@ -2743,15 +1313,6 @@ class Runtime:
                     self.input_log_count += 1
                     self.log.log("INPUT", f"{obj.get('kind', 'obj')}.{info[0]}{info[1]} -> {val!r}")
                 return
-            ov = self.java_ret_override.get(info[0]) if info is not None else None
-            if ov is not None:
-                if name.endswith("FloatMethod") or name.endswith("FloatMethodV") or name.endswith("FloatMethodA"):
-                    self.ret_float(float(ov))
-                elif name.endswith("DoubleMethod") or name.endswith("DoubleMethodV") or name.endswith("DoubleMethodA"):
-                    self.ret_double(float(ov))
-                else:
-                    self.set_x0(ov & 0xFFFF_FFFF_FFFF_FFFF)
-                return
             if name.endswith("FloatMethod") or name.endswith("FloatMethodV") or name.endswith("FloatMethodA"):
                 self.ret_float(0.0)
             elif name.endswith("DoubleMethod") or name.endswith("DoubleMethodV") or name.endswith("DoubleMethodA"):
@@ -2846,239 +1407,6 @@ class Runtime:
         fps = [self.d(i) for i in range(8)]
         return ints, fps
 
-    # ---- cooperative libc callbacks (qsort / bsearch) ---------------------
-    def _qsort_gen(self, elems):
-        """Bottom-up merge sort generator: yields (elem_a, elem_b), receives cmp result."""
-        n = len(elems)
-        src = list(elems)
-        dst = [None] * n
-        width = 1
-        while width < n:
-            for left in range(0, n, 2 * width):
-                mid = min(left + width, n)
-                right = min(left + 2 * width, n)
-                i, j, k = left, mid, left
-                while i < mid and j < right:
-                    r = yield (src[i], src[j])
-                    if r <= 0:
-                        dst[k] = src[i]
-                        i += 1
-                    else:
-                        dst[k] = src[j]
-                        j += 1
-                    k += 1
-                while i < mid:
-                    dst[k] = src[i]
-                    i += 1
-                    k += 1
-                while j < right:
-                    dst[k] = src[j]
-                    j += 1
-                    k += 1
-            src, dst = dst, src
-            width *= 2
-        return src
-
-    def _qsort_start(self, base: int, nmemb: int, size: int, compar: int) -> None:
-        self.log.log("LIBC", f"qsort(base=0x{base:x}, n={nmemb}, size={size}, compar=0x{compar:x})")
-        if nmemb <= 1 or size <= 0 or not compar:
-            return
-        try:
-            raw = self.rd(base, nmemb * size)
-        except Exception:  # noqa: BLE001
-            return
-        elems = [raw[i * size:(i + 1) * size] for i in range(nmemb)]
-        token = self.next_token
-        self.next_token += 8
-        job = {
-            "base": base, "size": size, "compar": compar,
-            "gen": self._qsort_gen(elems), "waiter": self.cur, "token": token,
-            "scratch": self.alloc(size * 2),
-            "thread": None, "sp": 0,
-        }
-        self._sort_jobs[token] = job
-        self._qsort_advance(job)
-        self.block_current("qsort", token, ret=0)
-
-    def _qsort_advance(self, job: dict, cmp_res: int | None = None) -> bool:
-        """Feed the next comparison pair to the job's reusable comparator thread.
-        Returns True when the thread was (re-)armed for another comparison and
-        must stay alive; False when the sort finished and the thread may exit."""
-        try:
-            pair = next(job["gen"]) if cmp_res is None else job["gen"].send(cmp_res)
-        except StopIteration as done:
-            try:
-                self.wr(job["base"], b"".join(done.value))
-            except Exception:  # noqa: BLE001
-                pass
-            try:
-                self.free_block(job["scratch"])
-            except Exception:  # noqa: BLE001
-                pass
-            self._sort_jobs.pop(job["token"], None)
-            job["thread"] = None
-            waiter = job["waiter"]
-            if waiter is not None and waiter.state == "blocked":
-                self._make_runnable(waiter, 0)
-            return False
-        a, b = pair
-        scratch = job["scratch"]
-        size = job["size"]
-        self.wr(scratch, a)
-        self.wr(scratch + size, b)
-        t = job["thread"]
-        if t is None:
-            # One comparator thread per sort, reused for every comparison:
-            # creating a fresh guest thread per comparison cost ~10 ms each and
-            # dominated world generation (hundreds of thousands of compares).
-            def _cmp_done(th, _job=job):
-                r = th.retval & 0xFFFFFFFF
-                if r >= 0x80000000:
-                    r -= 0x100000000
-                return self._qsort_advance(_job, r)
-
-            t = self.new_thread(job["compar"], scratch, on_exit=_cmp_done, name="qsort")
-            t.regs[1] = (scratch + size) & MASK64
-            job["thread"] = t
-            job["sp"] = t.sp
-        else:
-            # Re-arm the existing comparator thread: the register file stays
-            # live in Unicorn, only the call frame is rewritten (see
-            # _restore_for_slice). ABI-wise the comparator never relies on
-            # incoming x2..x30/q[] values, so they are left as-is.
-            t.regs[0] = scratch & MASK64
-            t.regs[1] = (scratch + size) & MASK64
-            t.regs[30] = t.exit_sentinel
-            t.sp = job["sp"]
-            t.pc = job["compar"]
-            t.retval = 0
-            t.wait_kind = None
-            t.wait_obj = None
-            t.wait_mutex = None
-            t.state = "runnable"
-            t.live_ctx = True
-        return True
-
-    def _bsearch_gen(self, base: int, nmemb: int, size: int, elems):
-        lo, hi = 0, nmemb
-        while lo < hi:
-            mid = (lo + hi) // 2
-            r = yield elems[mid]
-            if r == 0:
-                return base + mid * size
-            if r < 0:
-                hi = mid
-            else:
-                lo = mid + 1
-        return 0
-
-    def _bsearch_start(self, key: int, base: int, nmemb: int, size: int, compar: int) -> None:
-        self.log.log("LIBC", f"bsearch(key=0x{key:x}, base=0x{base:x}, n={nmemb}, size={size})")
-        if nmemb <= 0 or size <= 0 or not compar:
-            self.set_x0(0)
-            return
-        try:
-            raw = self.rd(base, nmemb * size)
-        except Exception:  # noqa: BLE001
-            self.set_x0(0)
-            return
-        elems = [raw[i * size:(i + 1) * size] for i in range(nmemb)]
-        token = self.next_token
-        self.next_token += 8
-        job = {
-            "key": key, "base": base, "size": size, "compar": compar,
-            "gen": self._bsearch_gen(base, nmemb, size, elems),
-            "waiter": self.cur, "token": token, "scratch": self.alloc(size),
-        }
-        self._sort_jobs[token] = job
-        self._bsearch_advance(job)
-        self.block_current("bsearch", token, ret=0)
-
-    def _bsearch_advance(self, job: dict, cmp_res: int | None = None) -> None:
-        try:
-            elem = next(job["gen"]) if cmp_res is None else job["gen"].send(cmp_res)
-        except StopIteration as done:
-            result = done.value or 0
-            try:
-                self.free_block(job["scratch"])
-            except Exception:  # noqa: BLE001
-                pass
-            self._sort_jobs.pop(job["token"], None)
-            waiter = job["waiter"]
-            if waiter is not None and waiter.state == "blocked":
-                self._make_runnable(waiter, result)
-            return
-        scratch = job["scratch"]
-        self.wr(scratch, elem)
-
-        def _cmp_done(t, _job=job):
-            r = t.retval & 0xFFFFFFFF
-            if r >= 0x80000000:
-                r -= 0x100000000
-            self._bsearch_advance(_job, r)
-
-        t = self.new_thread(job["compar"], job["key"], on_exit=_cmp_done, name="bsearch")
-        t.regs[1] = scratch & MASK64
-
-    # ---- Android/Bionic-compatible random()/rand() -------------------------
-    # Bionic (libc/upstream-netbsd/common/lib/libc/stdlib/random.c, built with
-    # USE_BETTER_RANDOM) uses the NetBSD/BSD 31-entry additive-feedback table.
-    # rand()/srand() are aliases of random()/srandom() in bionic (bionic/rand.cpp).
-    _BIONIC_RANDTBL = (
-        0x991539b1, 0x16a5bce3, 0x6774a4cd, 0x3e01511e, 0x4e508aaa, 0x61048c05,
-        0xf5500617, 0x846b7115, 0x6a19892c, 0x896a97af, 0xdb48f936, 0x14898454,
-        0x37ffd106, 0xb58bff9c, 0x59e17104, 0xcf918a49, 0x09378c83, 0x52c7a471,
-        0x8d293ea9, 0x1f4fc301, 0xc3db71be, 0x39b44e1c, 0xf8a44ef9, 0x4c8b80b1,
-        0x19edc328, 0x87bf4bdd, 0xc9b240e5, 0xe9ee4b1b, 0x4382aee7, 0x535b6b41,
-        0xf3bec5da,
-    )
-
-    def _rand_reset(self) -> None:
-        self._rand_tbl = list(self._BIONIC_RANDTBL)
-        self._rand_fptr = 3
-        self._rand_rptr = 0
-
-    def _rand_seed(self, seed: int) -> None:
-        # srandom_unlocked(): state[0] = seed; state[i] = Park-Miller(state[i-1]).
-        st = [0] * 31
-        st[0] = seed & 0xFFFFFFFF
-        for i in range(1, 31):
-            prev = st[i - 1]
-            if prev >= 0x80000000:  # C int is signed; match truncating / and %
-                prev -= 0x100000000
-            hi = int(prev / 127773)  # truncate toward zero like C
-            lo = prev - hi * 127773
-            test = 16807 * lo - 2836 * hi
-            if test <= 0:
-                test += 0x7FFFFFFF
-            st[i] = test & 0xFFFFFFFF
-        self._rand_tbl = st
-        self._rand_fptr = 3
-        self._rand_rptr = 0
-        for _ in range(310):
-            self._rand_next()
-
-    def _rand_next(self) -> int:
-        if self._rand_tbl is None:
-            self._rand_reset()
-        st = self._rand_tbl
-        f = self._rand_fptr
-        r = self._rand_rptr
-        v = (st[f] + st[r]) & 0xFFFFFFFF
-        st[f] = v
-        val = (v >> 1) & 0x7FFFFFFF
-        f += 1
-        if f >= 31:
-            f = 0
-            r += 1
-        else:
-            r += 1
-            if r >= 31:
-                r = 0
-        self._rand_fptr = f
-        self._rand_rptr = r
-        return val
-
     def _h_import(self, name: str) -> None:
         uc = self.uc
         x = self.x
@@ -3113,48 +1441,16 @@ class Runtime:
                 if n == "__android_log_assert":
                     details = f"cond='{self.rd_cstr(x(0))}', tag='{self.rd_cstr(x(1))}', fmt='{self.rd_cstr(x(2))}'"
                 elif n == "__assert2":
-                    fname = self.rd_cstr(x(0)).decode("utf-8", "replace")
-                    funcname = self.rd_cstr(x(2)).decode("utf-8", "replace")
-                    expr = self.rd_cstr(x(3)).decode("utf-8", "replace")
-                    details = f"file='{fname}', line={x(1)}, func='{funcname}', expr='{expr}'"
-                    if "ROAD_CheckWorldSignature" in funcname:
-                        try:
-                            b = self.base
-                            cnt = self.rd32(b + 0x45607c8)
-                            f2 = self.rd32(b + 0x45607fc)
-                            f3 = self.rd32(b + 0x4560800)
-                            f4 = self.rd32(b + 0x4560758)
-                            ptr = self.rd64(b + 0x45607c0)
-                            cap = self.rd32(b + 0x45607cc)
-                            sig = (f"SIG count={cnt} (exp {0xd76b}) f2=0x{f2:x} (exp 0x6a0e) "
-                                   f"f3=0x{f3:x} (exp 0x7f8a) f4=0x{f4:x} (exp 0x126b) "
-                                   f"cap={cap} ptr=0x{ptr:x}")
-                            if 0 < cnt <= 200000 and ptr:
-                                raw = self.rd(ptr, cnt * 0x88)
-                                h = 0x811C9DC5
-                                for off in range(0, cnt * 0x88, 0x88):
-                                    v1 = int.from_bytes(raw[off + 0x48:off + 0x4c], "little")
-                                    v2 = int.from_bytes(raw[off + 0x50:off + 0x54], "little")
-                                    v3 = int.from_bytes(raw[off + 0x2c:off + 0x30], "little")
-                                    h = ((h ^ v1) * 0x01000193) & 0xFFFFFFFF
-                                    h = ((h ^ v2) * 0x01000193) & 0xFFFFFFFF
-                                    h = ((h ^ v3) * 0x01000193) & 0xFFFFFFFF
-                                rec0 = raw[:0x88]
-                                sig += (f" | hash=0x{h:08x} (exp 0xe71157a0) "
-                                        f"rec0[2c]={int.from_bytes(rec0[0x2c:0x30],'little'):#x} "
-                                        f"rec0[48]={int.from_bytes(rec0[0x48:0x4c],'little'):#x} "
-                                        f"rec0[50]={int.from_bytes(rec0[0x50:0x54],'little'):#x}")
-                            self.log.log("STOP", sig)
-                        except Exception as sig_exc:  # noqa: BLE001
-                            self.log.log("STOP", f"SIG dump failed: {sig_exc!r}")
+                    details = (f"file='{self.rd_cstr(x(0)).decode('utf-8', 'replace')}', line={x(1)}, "
+                               f"func='{self.rd_cstr(x(2)).decode('utf-8', 'replace')}', "
+                               f"expr='{self.rd_cstr(x(3)).decode('utf-8', 'replace')}'")
                 elif n == "android_set_abort_message":
                     details = f"msg='{self.rd_cstr(x(0)).decode('utf-8', 'replace')}'"
                 elif n in ("_exit", "exit"):
                     details = f"code={x(0)}"
             except Exception:  # noqa: BLE001
                 pass
-            self.log.log("STOP", f"{n} called ({details}) from {self.describe(x(30))} "
-                                  f"[thread={self.cur.name} bt: {self._backtrace()}]")
+            self.log.log("STOP", f"{n} called ({details}) from {self.describe(x(30))}")
             raise StopExecution(n)
 
         # ---- memory --------------------------------------------------
@@ -3401,11 +1697,9 @@ class Runtime:
                 v -= 1 << 64
             self.set_x0(abs(v))
             return
-        if n == "qsort":
-            self._qsort_start(x(0), x(1), x(2), x(3))
-            return
-        if n == "bsearch":
-            self._bsearch_start(x(0), x(1), x(2), x(3), x(4))
+        if n in ("qsort", "bsearch"):
+            self.log.log("LIBC", f"{n}(base=0x{x(0):x}, n={x(1)}, size={x(2)}) -> unhandled (returning unchanged/NULL)")
+            self.set_x0(0)
             return
 
         # ---- stdio / formatting -------------------------------------
@@ -3749,11 +2043,6 @@ class Runtime:
             return
         if n == "pthread_join":
             target = self.thread_by_handle(x(0))
-            if target is self.cur:
-                # POSIX EDEADLK: never block a thread joining itself.
-                self.log.log("PTHREAD", f"pthread_join(self) by {self.cur.name} -> EDEADLK", 10)
-                self.set_x0(35)
-                return
             if target is None or target.state == "done":
                 if target is not None and x(1):
                     try:
@@ -3762,9 +2051,7 @@ class Runtime:
                         pass
                 self.set_x0(0)
                 return
-            # Store the retval out-pointer on the *joiner* (self.cur): _on_thread_exit
-            # reads j.join_retval_ptr on each waiter to deliver target.retval.
-            self.cur.join_retval_ptr = x(1)
+            target.join_retval_ptr = x(1)
             self.join_waiters.setdefault(target.tid, []).append(self.cur)
             self.log.log("PTHREAD", f"pthread_join({target.name}) by {self.cur.name} -> block", 20)
             self.block_current("join", target.tid)
@@ -3812,27 +2099,13 @@ class Runtime:
             self.set_x0(0)
             return
         if n == "pthread_key_delete":
-            key = x(0)
-            for th in list(self.threads.values()) + [self.cur]:
-                th.specific.pop(key, None)
-                slot = _specific_slot(th, key)
-                if slot is not None:
-                    try:
-                        self.wr64(slot, 0)
-                    except UcError:
-                        pass
             self.set_x0(0)
             return
         if n == "pthread_getspecific":
-            slot = _specific_slot(self.cur, x(0))
-            self.set_x0(self.rd64(slot) if slot is not None else self.cur.specific.get(x(0), 0))
+            self.set_x0(self.cur.specific.get(x(0), 0))
             return
         if n == "pthread_setspecific":
-            key, val = x(0), x(1)
-            self.cur.specific[key] = val
-            slot = _specific_slot(self.cur, key)
-            if slot is not None:
-                self.wr64(slot, val)
+            self.cur.specific[x(0)] = x(1)
             self.set_x0(0)
             return
         if n == "pthread_create":
@@ -3975,25 +2248,12 @@ class Runtime:
             self.log.log("DL", f"{n}(...) -> 0")
             self.set_x0(0)
             return
-        if n == "arc4random":
+        if n in ("arc4random", "random"):
             self.set_x0(0x12345678)
             return
-        if n in ("random", "rand"):
-            self.set_x0(self._rand_next())
-            return
-        if n in ("srand", "srandom"):
-            self._rand_seed(x(0))
+        if n == "srand":
+            self._rand_state = x(0) & 0x7FFFFFFF
             self.set_x0(0)
-            return
-        if n == "rand_r":
-            # bionic (netbsd rand_r.c): (*seed = *seed * 1103515245 + 12345) & RAND_MAX
-            sp = x(0)
-            if sp:
-                nv = (self.rd32(sp) * 1103515245 + 12345) & 0xFFFFFFFF
-                self.wr32(sp, nv)
-                self.set_x0(nv & 0x7FFFFFFF)
-            else:
-                self.set_x0(0)
             return
         if n in ("arc4random_buf",):
             import os as _os
@@ -4031,22 +2291,6 @@ class Runtime:
             # Optional API-33 performance hint library (dlsym'd by the engine):
             # report no hint manager / session so the engine keeps its own pacing.
             self.set_x0(0)
-            return
-        if n in ("lroundf", "lround", "llroundf", "llround",
-                 "lrintf", "lrint", "llrintf", "llrint"):
-            # Integer-returning rounding (result in x0, NOT s0/d0).
-            # lround: half away from zero; lrint: current rounding mode (FE_TONEAREST).
-            a0 = self.f(0) if n.endswith("f") else self.d(0)
-            try:
-                if not math.isfinite(a0):
-                    val = 0
-                elif n.startswith("lround"):
-                    val = math.floor(a0 + 0.5) if a0 >= 0.0 else math.ceil(a0 - 0.5)
-                else:
-                    val = round(a0)
-            except Exception:  # noqa: BLE001
-                val = 0
-            self.set_x0(val)
             return
         if n in ("sinf", "cosf", "tanf", "asinf", "acosf", "atanf", "sinhf", "coshf", "tanhf", "asinhf",
                  "acoshf", "atanhf", "expf", "exp2f", "expm1f", "logf", "log2f", "log10f", "log1pf",
@@ -4101,7 +2345,7 @@ class Runtime:
                 elif n == "ceilf":
                     val = math.ceil(a0)
                 elif n == "roundf":
-                    val = float(math.floor(a0 + 0.5) if a0 >= 0.0 else math.ceil(a0 - 0.5))
+                    val = float(round(a0))
                 elif n == "truncf":
                     val = math.trunc(a0)
                 elif n == "rintf" or n == "nearbyintf":
@@ -4280,7 +2524,10 @@ class Runtime:
             self.set_x0(self._data_import(n))
             return
         if n in ("slCreateEngine",):
-            self._h_sl_create_engine()
+            # Report the feature as unsupported (SL_RESULT_CONTENT_UNSUPPORTED=9) so the
+            # engine skips audio setup instead of calling through a NULL SLObjectItf.
+            self.log.log("SLES", "slCreateEngine(...) -> SL_RESULT_CONTENT_UNSUPPORTED (no OpenSLES implementation)", 10, key=n)
+            self.set_x0(9)
             return
         if n.startswith("SL"):
             self.log.log("SLES", f"{n}(...) -> 0 (stub)", 3, key=n)
@@ -5183,34 +3430,6 @@ class Runtime:
             self.java_obj_class.pop(key_tok, None)
         return rc
 
-    def _prof_tick(self, dt: float, slice_dt: float) -> None:
-        prof = self.prof
-        if prof is None:
-            return
-        tp = prof.begin()
-        prof.tick(dt, slice_dt)
-        switched = prof.maybe_switch_phase(self, self.log, time.perf_counter())
-        if switched and self._table_watch == "late":
-            self._install_table_watch()
-        prof.end(tp)
-
-    def _prof_slice_start(self, start_pc: int) -> None:
-        prof = self.prof
-        if prof is None:
-            return
-        tp = prof.begin()
-        prof.on_slice_start(start_pc)
-        prof.end(tp)
-
-    def _prof_slice_end(self, t: Thread, pc: int, yielded: bool, blocked: bool) -> float:
-        prof = self.prof
-        if prof is None:
-            return 0.0
-        tp = prof.begin()
-        dt = prof.on_slice_end(t, pc, yielded, blocked)
-        prof.end(tp)
-        return dt
-
     def pump(self, duration_s: float | None = None, on_tick=None) -> None:
         """Keep the guest scheduler running cooperatively.
 
@@ -5231,50 +3450,9 @@ class Runtime:
         finally:
             self._yield_enabled = False
 
-    def _tick_loading(self) -> None:
-        """Drive the native charging/progress bar during engine startup (throttled)."""
-        if self._load_done or self.vk_bridge is None:
-            return
-        now = time.time()
-        if now - self._load_last_draw < 0.12:
-            return
-        self._load_last_draw = now
-        try:
-            counts = getattr(self.vk_bridge, "call_names", {})
-            pipes = counts.get("vkCreateGraphicsPipelines", 0) if hasattr(counts, "get") else 0
-            presents = counts.get("vkQueuePresentKHR", 0) if hasattr(counts, "get") else 0
-            elapsed = now - self._load_start
-            if presents >= 3:
-                pct = 100
-                status = "Loading complete - starting game..."
-                if self._load_100_time is None:
-                    self._load_100_time = now
-                elif now - self._load_100_time > 1.5:
-                    self.vk_bridge.set_loading(-1)
-                    self._load_done = True
-                    return
-            else:
-                # Smooth time curve + real pipeline compilation progress
-                t_part = 1.0 - math.exp(-elapsed / 48.0)
-                p_part = min(pipes / 950.0, 1.0)
-                pct = max(2, min(96, int(45 * t_part + 55 * p_part)))
-                status = f"Loading game data & compiling shaders ({min(pipes, 950)}/~950)..."
-            self.vk_bridge.set_loading(pct, status)
-        except Exception:  # noqa: BLE001
-            self._load_done = True
-
     def _pump_loop(self, end: float | None, on_tick) -> None:
         uc = self.uc
-        prof = self.prof
-        last_ts = time.perf_counter()
-        last_slice_dt = 0.0
         while True:
-            ts = time.perf_counter()
-            if prof is not None:
-                self._prof_tick(ts - last_ts, last_slice_dt)
-            last_ts = ts
-            self._tick_loading()
-            self._tick_audio()
             if self.stopped:
                 break
             if on_tick is not None and not on_tick():
@@ -5282,7 +3460,6 @@ class Runtime:
             now = time.time()
             if end is not None and now >= end:
                 break
-            self._timeout_timedwaits(now)
             t = self._pick_thread()
             if t is None:
                 if self._timeout_timedwaits(now):
@@ -5292,46 +3469,26 @@ class Runtime:
                     time.sleep(max(0.0, min(nxt - now, 0.01)))
                     continue
                 break  # all threads blocked and nothing pending
-            start_pc = t.pc
-            self._restore_for_slice(t)
+            self.restore_context(t)
             self.last_tid = t.tid
             self.yielded = False
             until = SENTINEL if t.tid == 0 else t.exit_sentinel
-            self._prof_slice_start(start_pc)
-            s0 = time.perf_counter()
             try:
-                # With the profiler on, cap one slice at sample_us so long
-                # compute loops produce periodic PC samples without switching
-                # to another guest thread.
-                uc.emu_start(t.pc, until,
-                             timeout=prof.sample_us if (prof is not None and prof.preempt) else 0)
+                # timeout=0: run until the thread blocks/yields or exits.
+                uc.emu_start(t.pc, until, timeout=0)
             except UcError as exc:
                 pc = uc.reg_read(UC_ARM64_REG_PC)
                 self.log.log("UCERR", f"{exc} at pc=0x{pc:x} ({self.describe(pc)}) in {t.name}")
                 self.stopped = True
                 break
-            slice_dt = time.perf_counter() - s0
             pc = uc.reg_read(UC_ARM64_REG_PC)
-            if prof is not None:
-                tp = prof.begin()
-                prof.on_sample(pc)
-                prof.end(tp)
             if self.stopped:
                 self.save_context(t, pc=pc)
-                last_slice_dt = self._prof_slice_end(t, pc, self.yielded, False)
                 break
             if self.yielded:
-                last_slice_dt = self._prof_slice_end(t, pc, True, t.state == "blocked")
                 continue
             if pc == until:
-                last_slice_dt = self._prof_slice_end(t, pc, False, False)
-                if t.live_ctx:
-                    # Context stays live in Unicorn; only the return value is
-                    # needed by the exit callback.
-                    t.regs[0] = uc.reg_read(UC_ARM64_REG_X0)
-                    t.pc = pc
-                else:
-                    self.save_context(t, pc=pc)
+                self.save_context(t, pc=pc)
                 if t.tid == 0:
                     # Main thread returned: park it so worker threads keep the floor.
                     t.state = "blocked"
@@ -5340,18 +3497,10 @@ class Runtime:
                     t.wake_time = None
                     continue
                 t.state = "done"
-                if not self._on_thread_exit(t):
-                    self.log.log("PTHREAD", f"{t.name} exited (retval=0x{t.regs[0]:x})")
+                self.log.log("PTHREAD", f"{t.name} exited (retval=0x{t.regs[0]:x})")
+                self._on_thread_exit(t)
                 continue
             self.save_context(t, pc=pc)
-            t.live_ctx = False
-            last_slice_dt = self._prof_slice_end(t, pc, False, False)
-            if prof is not None and prof.preempt and slice_dt >= prof.sample_us * 0.8e-6:
-                # Periodic sample tick: resume this same thread, do not switch.
-                tp = prof.begin()
-                prof.preempts += 1
-                prof.end(tp)
-                self._pin_thread = t
 
     def call(self, addr: int, argc: int = 0, args: list[int] | None = None, timeout_s: float = 20.0,
              stack_args: list[int] | None = None, float_args: list[float] | None = None) -> int:
@@ -5365,16 +3514,7 @@ class Runtime:
         main = self.threads[0]
         main_done = False
         stop_reason = "unknown"
-        prof = self.prof
-        last_ts = time.perf_counter()
-        last_slice_dt = 0.0
         while True:
-            ts = time.perf_counter()
-            if prof is not None:
-                self._prof_tick(ts - last_ts, last_slice_dt)
-            last_ts = ts
-            self._tick_loading()
-            self._timeout_timedwaits(time.time())
             t = self._pick_thread()
             if t is None:
                 # Nothing runnable: let timed waits expire, otherwise deadlock.
@@ -5397,63 +3537,37 @@ class Runtime:
             if remaining <= 0:
                 stop_reason = "timeout"
                 break
-            start_pc = t.pc
-            self._restore_for_slice(t)
+            self.restore_context(t)
             self.last_tid = t.tid
             self.yielded = False
             until = SENTINEL if t is main else t.exit_sentinel
-            self._prof_slice_start(start_pc)
-            slice_us = int(max(remaining, 0.001) * 1_000_000)
-            if prof is not None and prof.preempt:
-                slice_us = min(slice_us, prof.sample_us)
-            s0 = time.perf_counter()
             try:
-                uc.emu_start(t.pc, until, timeout=slice_us)
+                uc.emu_start(t.pc, until, timeout=int(max(remaining, 0.001) * 1_000_000))
             except UcError as exc:
                 pc = uc.reg_read(UC_ARM64_REG_PC)
                 self.log.log("UCERR", f"{exc} at pc=0x{pc:x} ({self.describe(pc)}) in {t.name}")
                 self.stopped = True
                 stop_reason = f"fault in {t.name}"
                 break
-            slice_dt = time.perf_counter() - s0
             pc = uc.reg_read(UC_ARM64_REG_PC)
-            if prof is not None:
-                tp = prof.begin()
-                prof.on_sample(pc)
-                prof.end(tp)
             if self.stopped:
                 self.save_context(t, pc=pc)
-                last_slice_dt = self._prof_slice_end(t, pc, self.yielded, False)
                 stop_reason = f"stopped in {t.name}"
                 break
             if self.yielded:
                 # Context already saved by the blocking/yielding stub.
-                last_slice_dt = self._prof_slice_end(t, pc, True, t.state == "blocked")
                 continue
             if pc == until:
-                last_slice_dt = self._prof_slice_end(t, pc, False, False)
-                if t.live_ctx:
-                    t.regs[0] = uc.reg_read(UC_ARM64_REG_X0)
-                    t.pc = pc
-                else:
-                    self.save_context(t, pc=pc)
+                self.save_context(t, pc=pc)
                 if t is main:
                     main_done = True
                     break
                 t.state = "done"
-                if not self._on_thread_exit(t):
-                    self.log.log("PTHREAD", f"{t.name} exited (retval=0x{t.regs[0]:x})")
+                self.log.log("PTHREAD", f"{t.name} exited (retval=0x{t.regs[0]:x})")
+                self._on_thread_exit(t)
                 continue
             # Wall-clock timeout inside a single thread slice.
             self.save_context(t, pc=pc)
-            t.live_ctx = False
-            last_slice_dt = self._prof_slice_end(t, pc, False, False)
-            if prof is not None and prof.preempt and slice_dt >= prof.sample_us * 0.8e-6:
-                tp = prof.begin()
-                prof.preempts += 1
-                prof.end(tp)
-                self._pin_thread = t
-                continue
             stop_reason = f"timeout in {t.name} at 0x{pc:x} ({self.describe(pc)})"
             break
         dt = time.time() - t0
@@ -5500,40 +3614,13 @@ def main() -> int:
     ap.add_argument("--capture-dir", default=None, metavar="DIR",
                     help="save every frame presented by the engine (read back from the Vulkan "
                          "swapchain) as DIR/vk_0001.bmp, vk_0002.bmp, ... (at most PB_CAPTURE_MAX, default 60)")
-    ap.add_argument("--log", default=None, metavar="FILE",
-                    help="write the runtime log to FILE instead of analysis/native_runtime.log "
-                         "(use for experiments so the versioned evidence log is untouched)")
-    ap.add_argument("--java-callbacks", default=None, metavar="N1,N2",
-                    help="after the lifecycle, call these PaybackActivity native callbacks "
-                         "from the emulated Java side (e.g. GAME_OnlinePermissionNotRequired). "
-                         "Also settable with PB_JAVA_CALLBACKS; off by default.")
-    ap.add_argument("--profile", action="store_true",
-                    help="opt-in scheduler profiler: per-thread emulation time, PC samples, "
-                         "blocked waits and spin loops separated, two reports (loading / render) "
-                         "plus FPS and profiler overhead (PB_PROFILE=1)")
-    ap.add_argument("--profile-dir", default=None, metavar="DIR",
-                    help="directory for prof_loading.txt / prof_render.txt "
-                         "(default .runtime-data/profile; PB_PROFILE_DIR)")
-    ap.add_argument("--profile-sample-us", type=int, default=50000, metavar="US",
-                    help="periodic PC sampling interval in microseconds (PB_PROF_SAMPLE_US)")
-    ap.add_argument("--profile-preempt", action="store_true",
-                    help="diagnostic-only: enable periodic emu_start timeouts (alters guest "
-                         "state on this Unicorn build; default off)")
     args = ap.parse_args()
-    if args.profile:
-        os.environ["PB_PROFILE"] = "1"
-    if args.profile_dir:
-        os.environ["PB_PROFILE_DIR"] = args.profile_dir
-    if args.profile:
-        os.environ["PB_PROF_SAMPLE_US"] = str(args.profile_sample_us)
-        if args.profile_preempt:
-            os.environ["PB_PROF_PREEMPT"] = "1"
     if args.capture_dir:
         cap_dir = Path(args.capture_dir)
         cap_dir.mkdir(parents=True, exist_ok=True)
         os.environ["PB_CAPTURE_DIR"] = str(cap_dir.resolve())
 
-    log_path = Path(args.log) if args.log else ROOT / "analysis" / "native_runtime.log"
+    log_path = ROOT / "analysis" / "native_runtime.log"
     log = Logger(log_path)
     log.log("INIT", f"native_runtime prototype start, log={log_path}")
     rt = None
@@ -5613,18 +3700,6 @@ def main() -> int:
                     if rt.stopped:
                         log.log("LIFECYCLE", f"stopped during {m}")
                         break
-                # Optional opt-in Java->native callbacks on PaybackActivity that Android
-                # normally delivers (online permission result, cloud save complete, ...).
-                # Default off so experiments can isolate their effect.
-                cb_list = [c.strip() for c in
-                           (args.java_callbacks or os.environ.get("PB_JAVA_CALLBACKS", "")).split(",")
-                           if c.strip()]
-                for cb in cb_list:
-                    if rt.stopped:
-                        break
-                    log.log("LIFECYCLE", f"Java -> PaybackActivity.{cb}() (opt-in)")
-                    rt.java_call("net/apex_designs/pb3/PaybackActivity", cb,
-                                 timeout_s=args.timeout, obj=0x1002)
                 if args.hold is not None and not rt.stopped:
                     hold_s = args.hold
                     label = f"{hold_s:.0f}s" if hold_s > 0 else "until window close / Ctrl+C"
@@ -5729,43 +3804,6 @@ def main() -> int:
                             log.log("HOLD", f"t={now - start:.0f}s runnable_threads={runnable} "
                                             f"vk_calls={vk_calls} heap_live_mb={rt.heap_live / 1048576:.1f} "
                                             f"input_events={rt.input_event_count}")
-                            if os.environ.get("PB_LOAD_PROBE", "0") not in ("", "0"):
-                                # Engine loading-progress state read straight from guest memory
-                                # (offsets found by disassembling GAME_GetPercentComplete and the
-                                # online-permission / cloud-save callbacks).
-                                try:
-                                    nitems = rt.rd32(rt.base + 0x455df98)
-                                    st_ptr = rt.rd64(rt.base + 0x455e018)
-                                    arr_ptr = rt.rd64(rt.base + 0x427cb68)
-                                    arr_n = rt.rd32(rt.base + 0x427cb70)
-                                    active = 0
-                                    done_units = 0
-                                    hist: dict[int, int] = {}
-                                    if 0 < nitems < 1000000 and st_ptr and arr_ptr:
-                                        lim = min(nitems, arr_n)
-                                        raw = rt.rd(st_ptr, lim)
-                                        st = rt.rd(arr_ptr, lim)
-                                        for b, s in zip(raw, st):
-                                            if b == 0xFF:
-                                                continue
-                                            active += 1
-                                            done_units += s & 3
-                                            hist[s & 3] = hist.get(s & 3, 0) + 1
-                                    pct = (done_units * 100 // (3 * active)) if active else -1
-
-                                    def _b(off: int) -> int:
-                                        return rt.uc.mem_read(rt.base + off, 1)[0]
-                                    wcnt = rt.rd32(rt.base + 0x45607c8)
-                                    wptr = rt.rd64(rt.base + 0x45607c0)
-                                    log.log("LOADPROBE",
-                                            f"loadPct={pct}% active={active} (nitems={nitems} arr_n={arr_n}) "
-                                            f"stages=" + ",".join(f"{k}:{v}" for k, v in sorted(hist.items()))
-                                            + f" wcnt={wcnt} wptr=0x{wptr:x} ack9205a={_b(0x449205a)}"
-                                            + f" onlinePerm={_b(0x5e6790)}"
-                                            + f" flag5d650c={_b(0x5d650c)}"
-                                            + f" cloudSaveBusy={_b(0x5f33c5)}")
-                                except Exception as exc:  # noqa: BLE001
-                                    log.log("LOADPROBE", f"probe error: {exc!r}")
                             # Compact thread map: name=R|B(kind)@pc, to see who is busy or waiting.
                             states = " ".join(
                                 f"{th.name}={'R' if th.state == 'runnable' else 'B'}"
@@ -5773,8 +3811,6 @@ def main() -> int:
                                 f"@0x{th.pc:x}"
                                 for th in sorted(rt.threads.values(), key=lambda x: x.tid))
                             log.log("HOLD", f"  threads: {states}")
-                            if os.environ.get("PB_WAITGRAPH", "0").strip() not in ("", "0"):
-                                rt._waitgraph_dump(log)
                         return True
 
                     try:
@@ -5782,25 +3818,6 @@ def main() -> int:
                     except KeyboardInterrupt:
                         log.log("LIFECYCLE", "hold: interrupted (Ctrl+C)")
                     log.log("LIFECYCLE", f"hold: finished after {time.time() - start:.1f}s")
-                    # Opt-in in-process checkpoint validation: roll back guest
-                    # state N times and replay the crash to check determinism.
-                    # Host Vulkan objects stay alive in vk_bridge.dll.
-                    restore_dir = os.environ.get("PB_CHECKPOINT_RESTORE", "").strip()
-                    restore_repeats = int(os.environ.get("PB_CHECKPOINT_RESTORE_REPEATS", "0") or "0")
-                    if not restore_dir and rt._checkpoint_replay_dir is not None:
-                        restore_dir = str(rt._checkpoint_replay_dir)
-                        restore_repeats = rt._checkpoint_replay_repeats
-                    if restore_dir and restore_repeats > 0:
-                        from checkpoint import restore as cp_restore
-                        for rep in range(1, restore_repeats + 1):
-                            try:
-                                rsum = cp_restore(rt, Path(restore_dir))
-                                log.log("RESTORE", f"#{rep} from {restore_dir}: {rsum}")
-                                rt.pump(0.0, on_tick=_hold_tick)
-                                log.log("RESTORE", f"#{rep} replay ended (stopped={rt.stopped})")
-                            except KeyboardInterrupt:
-                                log.log("RESTORE", f"#{rep} interrupted (Ctrl+C)")
-                                break
         if args.call == "GameActivity_onCreate":
             fn = base + lib.export["GameActivity_onCreate"][0]
             log.log("INIT", f"calling GameActivity_onCreate at 0x{fn:x} with zeroed fake android_app")
@@ -5819,31 +3836,10 @@ def main() -> int:
                            f"{HEAP_SIZE / 1048576:.0f} MB, live {rt.heap_live / 1048576:.1f} MB, "
                            f"peak live {rt.heap_max_live / 1048576:.1f} MB, blocks {len(rt._blk_addrs)}, "
                            f"free blocks {len(rt._free_sorted)}, allocs {rt.heap_alloc_count}, frees {rt.heap_free_count}")
-        if rt._job_cache_path:
-            log.log("JOBCACHE", f"version={rt._job_version} hits={rt._job_hits} "
-                                f"misses={rt._job_misses} saved={rt._job_saved} "
-                                f"entries={len(rt._job_cache)} "
-                                f"verify(hits={rt._job_verify_hits}, ok={rt._job_verify_ok}, "
-                                f"mismatch={rt._job_verify_mismatch})")
-        if rt.prof is not None:
-            if rt.prof.phase == "loading":
-                rt.prof.write_report(rt, log, "loading", completed=False,
-                                     reason="world completion marker not reached")
-                note = ("=== PROFILE REPORT: render (not reached) ===\n"
-                        "world completion marker 0x44920a4 == 0x3f7fbe77 was never reached; "
-                        "the render phase did not start.\n")
-                (rt.prof.directory / "prof_render.txt").write_text(note, encoding="utf-8")
-                log.log("PROF", "render phase not reached; wrote prof_render.txt")
-            else:
-                rt.prof.write_report(rt, log, "render", completed=True,
-                                     reason="run ended")
         return 0
     finally:
-        if rt is not None:
-            if rt._job_cache_path:
-                rt._job_cache_flush()
-            if rt.vk_bridge is not None:
-                rt.vk_bridge.close()
+        if rt is not None and rt.vk_bridge is not None:
+            rt.vk_bridge.close()
         log.close()
 
 

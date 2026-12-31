@@ -1,0 +1,34 @@
+# Payback 3 native runtime - God Mode cheat table (template)
+#
+# Copy to .runtime-data/godmode.ini (default path, override with PB_GOD_CONFIG)
+# and fill in calibrated addresses. Nothing here is active until an address is
+# present AND God Mode is enabled (PB_GOD_MODE=1 or [general] enabled = 1 or
+# the toggle key, default F2 = VK 0x71, in the --hold window).
+#
+# See NOTES_DEBUG_PAYBACK3.md section 19.31 for the calibration procedure and
+# the known limits (the addresses are game-build specific and were not yet
+# calibrated on the 3.0.6 / versionCode 25 binary).
+
+[general]
+# initial state; PB_GOD_MODE=1 overrides this
+enabled = 0
+
+[locks]
+# <va> <size> <value>   -> re-written every ~100 ms while God Mode is ON
+# va is an absolute guest address (or an RVA < 0x40000000, base is added).
+# size is 1, 2, 4 or 8 bytes; value is decimal or 0x-hex.
+# Typical use: freeze the player's health / armour at max, e.g.
+# 0x00000000 4 100
+
+[ret]
+# <rva> <value|void>    -> patch the function entry to "mov w0,#value; ret"
+# (or a plain "ret" when value is "void"/omitted).
+# Typical use: make damage / death / mission-fail functions return 0
+# (false) so they do nothing, e.g.
+# 0x000000 0
+
+[nop]
+# <rva>                  -> replace the instruction with NOP (0xD503201F)
+# Typical use: neutralise a conditional branch that leads to the death or
+# fail path, e.g.
+# 0x000000
