@@ -734,6 +734,24 @@ class DynarmicUc:
         lib.ajit_set_sentinel_range.restype = None
         lib.ajit_set_callbacks.argtypes = [vp, u64, cls._CODE_CB, cls._INTR_CB, cls._INSN_CB, cls._MEM_CB]
         lib.ajit_set_callbacks.restype = None
+        lib.ajit_set_fast_thunks.argtypes = [vp, ctypes.POINTER(u64), ctypes.POINTER(ctypes.c_char_p), ctypes.c_size_t]
+        lib.ajit_set_fast_thunks.restype = None
+        lib.ajit_take_coop_yield.argtypes = [vp]
+        lib.ajit_take_coop_yield.restype = ctypes.c_int
+        lib.ajit_arena_base.argtypes = []
+        lib.ajit_arena_base.restype = u64
+        lib.ajit_set_cur_handle.argtypes = [vp, u64]
+        lib.ajit_set_cur_handle.restype = None
+        lib.ajit_mutex_get.argtypes = [vp, u64, ctypes.POINTER(u64),
+                                       ctypes.POINTER(u32), ctypes.POINTER(u32)]
+        lib.ajit_mutex_get.restype = ctypes.c_int
+        lib.ajit_mutex_set.argtypes = [vp, u64, u64, u32, u32]
+        lib.ajit_mutex_set.restype = None
+        lib.ajit_mutex_set_waiters.argtypes = [vp, u64, u32]
+        lib.ajit_mutex_set_waiters.restype = None
+        lib.ajit_set_vk_dispatch.argtypes = [vp, vp, vp, ctypes.POINTER(u64),
+                                             ctypes.POINTER(ctypes.c_char_p), ctypes.c_size_t]
+        lib.ajit_set_vk_dispatch.restype = None
         lib.ajit_set_code_hooks.argtypes = [vp, ctypes.POINTER(u64), ctypes.c_size_t]
         lib.ajit_set_code_hooks.restype = None
         lib.ajit_invalidate_cache.argtypes = [vp, u64, u64]
@@ -798,6 +816,7 @@ class DynarmicUc:
         self._cb_exc: BaseException | None = None
         self._emu_stop_seen = False
         self._last_fault_access = 19
+        self.coop_yielded = False
 
         self._cb_refs = (
             self._CODE_CB(self._on_c_code),
@@ -1115,15 +1134,64 @@ class DynarmicUc:
         self._emu_stop_seen = True
         type(self)._lib.ajit_emu_stop(self._h)
 
+    def set_fast_thunks(self, entries) -> None:
+        if not entries:
+            return
+        n = len(entries)
+        vas = (ctypes.c_uint64 * n)(*[int(a) for a, _ in entries])
+        names = (ctypes.c_char_p * n)(*[str(nm).encode("utf-8") for _, nm in entries])
+        type(self)._lib.ajit_set_fast_thunks(self._h, vas, names, n)
+
+    def set_vk_dispatch(self, fn_dispatch: int, fn_dispatch_args: int, entries) -> None:
+        n = len(entries)
+        vas = (ctypes.c_uint64 * n)(*[int(a) for a, _ in entries])
+        names = (ctypes.c_char_p * n)(*[str(nm).encode("utf-8") for _, nm in entries])
+        type(self)._lib.ajit_set_vk_dispatch(self._h, fn_dispatch, fn_dispatch_args,
+                                             vas, names, n)
+
+    def arena_base(self) -> int:
+        return int(type(self)._lib.ajit_arena_base())
+
+    def native_vk_mem_callbacks(self, read_ctype, write_ctype):
+        """Wrap ajit_mem_read/write as C callbacks for vk_bridge (no Python)."""
+        lib = type(self)._lib
+        lib.ajit_mem_read.argtypes = [ctypes.c_void_p, u64, ctypes.c_void_p, ctypes.c_size_t]
+        lib.ajit_mem_read.restype = ctypes.c_int
+        lib.ajit_mem_write.argtypes = [ctypes.c_void_p, u64, ctypes.c_void_p, ctypes.c_size_t]
+        lib.ajit_mem_write.restype = ctypes.c_int
+        rd_addr = ctypes.cast(lib.ajit_mem_read, ctypes.c_void_p).value
+        wr_addr = ctypes.cast(lib.ajit_mem_write, ctypes.c_void_p).value
+        return read_ctype(rd_addr), write_ctype(wr_addr), self._h
+
+    def set_cur_handle(self, handle: int) -> None:
+        type(self)._lib.ajit_set_cur_handle(self._h, int(handle))
+
+    def mutex_get(self, m: int) -> tuple[int, int, int]:
+        owner = ctypes.c_uint64(0)
+        cnt = ctypes.c_uint32(0)
+        wt = ctypes.c_uint32(0)
+        if not type(self)._lib.ajit_mutex_get(self._h, int(m), ctypes.byref(owner),
+                                              ctypes.byref(cnt), ctypes.byref(wt)):
+            return (0, 0, 0)
+        return (int(owner.value), int(cnt.value), int(wt.value))
+
+    def mutex_set(self, m: int, owner: int, count: int, waiters: int) -> None:
+        type(self)._lib.ajit_mutex_set(self._h, int(m), int(owner), int(count), int(waiters))
+
+    def mutex_set_waiters(self, m: int, waiters: int) -> None:
+        type(self)._lib.ajit_mutex_set_waiters(self._h, int(m), int(waiters))
+
     def emu_start(self, begin, until, timeout=0, count=0):
         self._cb_exc = None
         self._emu_stop_seen = False
+        self.coop_yielded = False
         self._push()
         lib = type(self)._lib
         st = lib.ajit_emu_start(
             self._h, int(begin), int(until), int(max(0, timeout)),
             ctypes.byref(self._out_g), ctypes.byref(self._out_s),
         )
+        self.coop_yielded = bool(lib.ajit_take_coop_yield(self._h))
         self._pull()
         if self._prof_add is not None:
             g = self._out_g.value
@@ -1376,6 +1444,7 @@ class Runtime:
         if load_lib:
             self.lib = Elf(ROOT / "extracted" / "arm64" / "lib" / "arm64-v8a" / "libpayback3.so")
             self.load_elf(self.lib)
+            self._register_fast_thunks()
             # Optional startup memory pokes: PB_POKE="0x4537a644=1,0x...=0x1234"
             poke = os.environ.get("PB_POKE", "").strip()
             if poke:
@@ -2929,13 +2998,13 @@ class Runtime:
                     f"({tgt.name} start=0x{tgt.start - self.base:x})" if tgt and getattr(tgt, "start", None)
                     else "")
             elif wk == "mutex":
-                oh = self.mutex_owner.get(t.wait_obj)
+                oh = self._mutex_get(t.wait_obj)[0] or None
                 ot = self.handles.get(oh) if oh else None
                 info += f" -> mutex=0x{t.wait_obj:x} owner=" + (
                     f"{ot.name}(start=0x{ot.start - self.base:x})" if ot and getattr(ot, "start", None)
                     else (f"handle=0x{oh:x}" if oh else "none"))
             elif wk == "cond":
-                mo = self.mutex_owner.get(t.wait_mutex) if t.wait_mutex else None
+                mo = (self._mutex_get(t.wait_mutex)[0] or None) if t.wait_mutex else None
                 info += f" cv=0x{t.wait_obj:x}" + (f" reacq_mutex_owner=0x{mo:x}" if mo else "")
             edges.append(info)
         log.log("WAITGRAPH", f"{len(edges)} blocked: " + " | ".join(edges[:50]))
@@ -3058,6 +3127,43 @@ class Runtime:
         addr = STUB_BASE + idx * 16
         self.uc.mem_write(addr, RET_A64)
         return addr
+
+    def register_vk_fast(self) -> None:
+        """Route vk* import thunks directly to vk_bridge.dll in C++ (no Python)."""
+        uc = self.uc
+        vb = getattr(self, "vk_bridge", None)
+        if not isinstance(uc, DynarmicUc) or vb is None or not getattr(vb, "native", False):
+            return
+        if os.environ.get("PB_VK_FAST", "1").strip() in ("", "0"):
+            return
+        if os.environ.get("PB_VK_LR", "").strip() not in ("", "0"):
+            return
+        fda = getattr(vb, "_vk_dispatch_args", None)
+        fd = getattr(vb, "_vk_dispatch", None)
+        if fda is None and fd is None:
+            return
+        entries = [(STUB_BASE + i * 16, name)
+                   for i, (kind, name) in enumerate(self.thunks)
+                   if kind == "import" and name.startswith("vk")]
+        if not entries:
+            return
+        uc.set_vk_dispatch(
+            ctypes.cast(fd, ctypes.c_void_p).value if fd is not None else 0,
+            ctypes.cast(fda, ctypes.c_void_p).value if fda is not None else 0,
+            entries)
+        self.log.log("VKBRIDGE", f"C++ fast vk thunks registered: {len(entries)} symbols")
+
+    def _register_fast_thunks(self) -> None:
+        """Register hot imported math thunks for the C++ native fast path."""
+        uc = self.uc
+        if not isinstance(uc, DynarmicUc):
+            return
+        entries = []
+        for i, (kind, name) in enumerate(self.thunks):
+            if kind == "import":
+                entries.append((STUB_BASE + i * 16, name))
+        if entries:
+            uc.set_fast_thunks(entries)
 
     def _hook_thunk(self, uc, address, size, user_data):
         idx = (address - STUB_BASE) // 16
@@ -3534,6 +3640,7 @@ class Runtime:
             cs.tpidr = int(t.tls)
             uc._dirty = True
             self.cur = t
+            uc.set_cur_handle(t.handle)
             return
         for i in range(29):
             uc.reg_write(UC_ARM64_REG_X0 + i, t.regs[i])
@@ -3546,6 +3653,36 @@ class Runtime:
         uc.reg_write(UC_ARM64_REG_TPIDR_EL0, t.tls)
         uc.reg_write(UC_ARM64_REG_PC, t.pc)
         self.cur = t
+        if isinstance(uc, DynarmicUc):
+            uc.set_cur_handle(t.handle)
+
+    # ---- mutex bookkeeping (C++ fast table when using Dynarmic) -----------
+    def _mutex_get(self, m: int) -> tuple[int, int, int]:
+        uc = self.uc
+        if isinstance(uc, DynarmicUc):
+            return uc.mutex_get(m)
+        return (self.mutex_owner.get(m, 0), self.mutex_count.get(m, 1),
+                len(self.mutex_waiters.get(m, [])))
+
+    def _mutex_set(self, m: int, owner: int, count: int = 1,
+                   waiters: int | None = None) -> None:
+        if waiters is None:
+            waiters = len(self.mutex_waiters.get(m, []))
+        uc = self.uc
+        if isinstance(uc, DynarmicUc):
+            uc.mutex_set(m, owner, count, waiters)
+        else:
+            if owner:
+                self.mutex_owner[m] = owner
+                self.mutex_count[m] = count
+            else:
+                self.mutex_owner.pop(m, None)
+                self.mutex_count.pop(m, None)
+
+    def _mutex_sync_waiters(self, m: int) -> None:
+        uc = self.uc
+        if isinstance(uc, DynarmicUc):
+            uc.mutex_set_waiters(m, len(self.mutex_waiters.get(m, [])))
 
     def thread_by_handle(self, handle: int) -> Thread | None:
         t = self.handles.get(handle)
@@ -3598,9 +3735,9 @@ class Runtime:
             # A cond-wait only completes once the mutex is owned again.
             m = t.wait_mutex
             t.wait_mutex = None
-            if self.mutex_owner.get(m) in (None, t.handle):
-                self.mutex_owner[m] = t.handle
-                self.mutex_count[m] = 1
+            owner = self._mutex_get(m)[0]
+            if owner in (0, t.handle):
+                self._mutex_set(m, t.handle, 1)
                 t.regs[0] = ret & MASK64
                 t.wait_kind = None
                 t.wait_obj = None
@@ -3611,6 +3748,7 @@ class Runtime:
                 t.wait_obj = m
                 t.state = "blocked"
                 self.mutex_waiters.setdefault(m, []).append(t)
+                self._mutex_sync_waiters(m)
             return
         t.regs[0] = ret & MASK64
         t.wait_kind = None
@@ -3747,13 +3885,13 @@ class Runtime:
         while waiters:
             w = waiters.pop(0)
             if w.state == "blocked" and w.wait_kind == "mutex":
-                self.mutex_owner[m] = w.handle
-                self.mutex_count[m] = 1
+                self._mutex_set(m, w.handle, 1, waiters=len(waiters))
                 w.wait_kind = None
                 w.wait_obj = None
                 w.regs[0] = w.pending_ret & MASK64
                 w.state = "runnable"
                 return
+        self._mutex_set(m, 0, 0, waiters=0)
 
     def _next_deadline(self) -> float | None:
         ds = [t.wake_time for t in self.threads.values()
@@ -3797,6 +3935,8 @@ class Runtime:
             for i, fv in enumerate(float_args[:8]):
                 main.q[i] = struct.unpack("<I", struct.pack("<f", float(fv)))[0]
         self.cur = main
+        if isinstance(self.uc, DynarmicUc):
+            self.uc.set_cur_handle(main.handle)
 
     def setup_jni(self) -> None:
         """Fake JavaVM, JNIEnv and JNINativeInterface tables built from thunks."""
@@ -5329,51 +5469,49 @@ class Runtime:
         if n in ("pthread_mutex_lock", "pthread_mutex_timedlock"):
             m = x(0)
             if m:
-                owner = self.mutex_owner.get(m)
-                if owner is not None and owner != self.cur.handle:
+                owner, cnt, _wt = self._mutex_get(m)
+                if owner and owner != self.cur.handle:
                     self.mutex_waiters.setdefault(m, []).append(self.cur)
+                    self._mutex_sync_waiters(m)
                     self.cur.pending_ret = 0
                     self.block_current("mutex", m)
                     return
                 if owner == self.cur.handle:
                     # Recursive lock by the owner: count nesting depth.
-                    self.mutex_count[m] = self.mutex_count.get(m, 1) + 1
+                    self._mutex_set(m, owner, cnt + 1)
                 else:
-                    self.mutex_owner[m] = self.cur.handle
-                    self.mutex_count[m] = 1
+                    self._mutex_set(m, self.cur.handle, 1)
             self.set_x0(0)
             return
         if n == "pthread_mutex_trylock":
             m = x(0)
             if m:
-                owner = self.mutex_owner.get(m)
-                if owner is not None and owner != self.cur.handle:
+                owner, cnt, _wt = self._mutex_get(m)
+                if owner and owner != self.cur.handle:
                     self.set_x0(16)  # EBUSY
                     return
                 if owner == self.cur.handle:
-                    self.mutex_count[m] = self.mutex_count.get(m, 1) + 1
+                    self._mutex_set(m, owner, cnt + 1)
                 else:
-                    self.mutex_owner[m] = self.cur.handle
-                    self.mutex_count[m] = 1
+                    self._mutex_set(m, self.cur.handle, 1)
             self.set_x0(0)
             return
         if n == "pthread_mutex_unlock":
             m = x(0)
-            if m and self.mutex_owner.get(m) == self.cur.handle:
-                cnt = self.mutex_count.get(m, 1) - 1
-                if cnt > 0:
-                    self.mutex_count[m] = cnt
-                else:
-                    self.mutex_owner.pop(m, None)
-                    self.mutex_count.pop(m, None)
-                    self._mutex_handoff(m)
+            if m:
+                owner, cnt, _wt = self._mutex_get(m)
+                if owner == self.cur.handle:
+                    if cnt > 1:
+                        self._mutex_set(m, owner, cnt - 1)
+                    else:
+                        self._mutex_set(m, 0, 0)
+                        self._mutex_handoff(m)
             self.set_x0(0)
             return
         if n == "pthread_mutex_init":
             m = x(0)
             if m:
-                self.mutex_owner.pop(m, None)
-                self.mutex_count.pop(m, None)
+                self._mutex_set(m, 0, 0)
             self.set_x0(0)
             return
         if n in ("pthread_mutex_destroy", "pthread_mutexattr_init", "pthread_mutexattr_destroy",
@@ -5390,9 +5528,8 @@ class Runtime:
             return
         if n in ("pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_timedwait_monotonic_np"):
             cv, m = x(0), x(1)
-            if m and self.mutex_owner.get(m) == self.cur.handle:
-                self.mutex_owner.pop(m, None)
-                self.mutex_count.pop(m, None)
+            if m and self._mutex_get(m)[0] == self.cur.handle:
+                self._mutex_set(m, 0, 0)
                 self._mutex_handoff(m)
             self.cond_waiters.setdefault(cv, []).append(self.cur)
             kind = "cond" if n == "pthread_cond_wait" else "cond_timed"
@@ -7295,6 +7432,11 @@ class Runtime:
                 _pt = self._thr_time
                 _pt[t.name] = _pt.get(t.name, 0.0) + _ttd
                 self._thr_slices[t.name] = self._thr_slices.get(t.name, 0) + 1
+                if getattr(uc, "coop_yielded", False):
+                    uc.coop_yielded = False
+                    _cy_pc = uc.reg_read(UC_ARM64_REG_PC)
+                    self.save_context(t, pc=_cy_pc)
+                    continue
             except UcError as exc:
                 pc = uc.reg_read(UC_ARM64_REG_PC)
                 self.log.log("UCERR", f"{exc} at pc=0x{pc:x} ({self.describe(pc)}) in {t.name}")
@@ -7365,6 +7507,11 @@ class Runtime:
             until = SENTINEL if t is main else t.exit_sentinel
             try:
                 uc.emu_start(t.pc, until, timeout=int(max(remaining, 0.001) * 1_000_000))
+                if getattr(uc, "coop_yielded", False):
+                    uc.coop_yielded = False
+                    _cy_pc = uc.reg_read(UC_ARM64_REG_PC)
+                    self.save_context(t, pc=_cy_pc)
+                    continue
             except UcError as exc:
                 pc = uc.reg_read(UC_ARM64_REG_PC)
                 self.log.log("UCERR", f"{exc} at pc=0x{pc:x} ({self.describe(pc)}) in {t.name}")
@@ -7467,6 +7614,7 @@ def main() -> int:
             rt.vk_bridge = VulkanBridge(rt, log)
             if args.show_window and not rt.vk_bridge.show_window(True):
                 log.log("LIFECYCLE", "WARNING: --show-window requested but the native bridge window is unavailable")
+            rt.register_vk_fast()
         lib = rt.lib
         base = rt.base
         if args.post_restore:

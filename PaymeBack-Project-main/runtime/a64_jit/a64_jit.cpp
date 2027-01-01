@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
@@ -33,6 +34,7 @@
 #include <mutex>
 #include <optional>
 #include <shared_mutex>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -100,6 +102,25 @@ std::mutex g_engines_mu;
 std::vector<struct AjitEngine*> g_engines;
 std::mutex g_proc_mu;
 std::vector<bool> g_proc_used(256, false);
+
+struct FastMutexEnt {
+    uint64_t owner = 0;
+    uint32_t count = 0;
+    uint32_t waiters = 0;
+};
+// Guest pthread_mutex fast table, keyed by guest mutex address. Shared by all
+// engines; guarded by an SRWLOCK so future native vCPU threads can use it too.
+std::unordered_map<uint64_t, FastMutexEnt> g_fmutex;
+SRWLOCK g_fmutex_mu = SRWLOCK_INIT;
+
+// Native Vulkan bridge dispatch (function pointers provided by vk_bridge.dll
+// once the bridge initializes). When set, vk* import thunks run fully in C++.
+using VkDispatchArgsFn = int(__cdecl*)(const char*, const uint64_t*, uint32_t, uint64_t,
+                                       void*, uint64_t, uint64_t, uint64_t*);
+using VkDispatchFn = int(__cdecl*)(const char*, const uint64_t*, uint64_t,
+                                   void*, uint64_t, uint64_t, uint64_t*);
+std::atomic<VkDispatchArgsFn> g_vk_dispatch_args{nullptr};
+std::atomic<VkDispatchFn> g_vk_dispatch{nullptr};
 
 std::atomic<uint64_t> g_global_os_wait_ns{0};
 std::atomic<uint64_t> g_total_jit_ns{0};
@@ -316,6 +337,13 @@ struct AjitEngine {
     size_t soft_n = 0;
 
     std::atomic<bool> stop_flag{false};
+    // Fast native import handlers (math/libm), registered by the runtime before
+    // execution. Read-only during emulation, so lookups need no lock.
+    std::unordered_map<uint64_t, int> fast_thunks;
+    std::unordered_map<uint64_t, std::string> vk_thunks;
+    uint32_t fast_calls = 0;
+    bool coop_yielded = false;
+    uint64_t cur_handle = 0;  // host handle of the guest thread currently running
 
     uint64_t cb_user = 0;
     CodeCbFn code_cb = nullptr;
@@ -868,6 +896,379 @@ bool fh_free_locked(uint64_t p, FhHdr& h) {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// Native fast-path handlers for hot imported math symbols. These execute
+// directly in the BRK trap handler without round-tripping through Python.
+// ---------------------------------------------------------------------------
+enum FastMathId : int {
+    FM_NONE = 0,
+    FM_ACOSF, FM_ASINF, FM_ATANF, FM_SINF, FM_COSF, FM_TANF,
+    FM_SINHF, FM_COSHF, FM_TANHF, FM_ASINHF, FM_ACOSHF, FM_ATANHF,
+    FM_EXPF, FM_EXP2F, FM_EXPM1F, FM_LOGF, FM_LOG2F, FM_LOG10F, FM_LOG1PF,
+    FM_SQRTF, FM_CBRTF, FM_FABSF, FM_FLOORF, FM_CEILF, FM_ROUNDF, FM_TRUNCF,
+    FM_RINTF, FM_NEARBYINTF, FM_LGAMMAF, FM_TGAMMAF, FM_ERFF, FM_ERFCF,
+    FM_FMODF, FM_POWF, FM_ATAN2F, FM_HYPOTF, FM_COPYSIGNF, FM_FMAXF, FM_FMINF,
+    FM_FDIMF, FM_REMAINDERF, FM_NEXTAFTERF,
+    FM_LROUNDF, FM_LLROUNDF, FM_LRINTF, FM_LLRINTF,
+    FM_LROUND, FM_LLROUND, FM_LRINT, FM_LLRINT,
+    FM_FREXPF, FM_FREXP, FM_LDEXPF, FM_LDEXP, FM_SCALBNF, FM_SCALBN,
+    FM_SINCOSF, FM_SINCOS,
+    FM_SIN, FM_COS, FM_TAN, FM_ASIN, FM_ACOS, FM_ATAN,
+    FM_SINH, FM_COSH, FM_TANH, FM_ASINH, FM_ACOSH, FM_ATANH,
+    FM_EXP, FM_EXP2, FM_EXPM1, FM_LOG, FM_LOG2, FM_LOG10, FM_LOG1P,
+    FM_SQRT, FM_CBRT, FM_FABS, FM_FLOOR, FM_CEIL, FM_ROUND, FM_TRUNC,
+    FM_RINT, FM_NEARBYINT, FM_LGAMMA, FM_TGAMMA, FM_ERF, FM_ERFC,
+    FM_ATAN2, FM_POW, FM_HYPOT, FM_FMOD, FM_COPYSIGN, FM_FMAX, FM_FMIN,
+    FM_FDIM, FM_REMAINDER, FM_NEXTAFTER,
+    FM_ISNANF, FM_ISINFF, FM_FINITEF, FM_SIGNBITF,
+    FM_ISNAN, FM_ISINF, FM_FINITE, FM_SIGNBIT,
+    FM_PTHREAD_MUTEX_LOCK, FM_PTHREAD_MUTEX_TRYLOCK,
+    FM_PTHREAD_MUTEX_UNLOCK, FM_PTHREAD_MUTEX_INIT
+};
+
+FastMathId fast_math_id(const char* n) {
+    struct Entry { const char* name; FastMathId id; };
+    static const Entry kEntries[] = {
+        {"acosf", FM_ACOSF}, {"asinf", FM_ASINF}, {"atanf", FM_ATANF},
+        {"sinf", FM_SINF}, {"cosf", FM_COSF}, {"tanf", FM_TANF},
+        {"sinhf", FM_SINHF}, {"coshf", FM_COSHF}, {"tanhf", FM_TANHF},
+        {"asinhf", FM_ASINHF}, {"acoshf", FM_ACOSHF}, {"atanhf", FM_ATANHF},
+        {"expf", FM_EXPF}, {"exp2f", FM_EXP2F}, {"expm1f", FM_EXPM1F},
+        {"logf", FM_LOGF}, {"log2f", FM_LOG2F}, {"log10f", FM_LOG10F},
+        {"log1pf", FM_LOG1PF}, {"sqrtf", FM_SQRTF}, {"cbrtf", FM_CBRTF},
+        {"fabsf", FM_FABSF}, {"floorf", FM_FLOORF}, {"ceilf", FM_CEILF},
+        {"roundf", FM_ROUNDF}, {"truncf", FM_TRUNCF}, {"rintf", FM_RINTF},
+        {"nearbyintf", FM_NEARBYINTF}, {"lgammaf", FM_LGAMMAF},
+        {"tgammaf", FM_TGAMMAF}, {"erff", FM_ERFF}, {"erfcf", FM_ERFCF},
+        {"fmodf", FM_FMODF}, {"powf", FM_POWF}, {"atan2f", FM_ATAN2F},
+        {"hypotf", FM_HYPOTF}, {"copysignf", FM_COPYSIGNF},
+        {"fmaxf", FM_FMAXF}, {"fminf", FM_FMINF}, {"fdimf", FM_FDIMF},
+        {"remainderf", FM_REMAINDERF}, {"nextafterf", FM_NEXTAFTERF},
+        {"lroundf", FM_LROUNDF}, {"llroundf", FM_LLROUNDF},
+        {"lrintf", FM_LRINTF}, {"llrintf", FM_LLRINTF},
+        {"lround", FM_LROUND}, {"llround", FM_LLROUND},
+        {"lrint", FM_LRINT}, {"llrint", FM_LLRINT},
+        {"frexpf", FM_FREXPF}, {"frexp", FM_FREXP},
+        {"ldexpf", FM_LDEXPF}, {"ldexp", FM_LDEXP},
+        {"scalbnf", FM_SCALBNF}, {"scalbn", FM_SCALBN},
+        {"sincosf", FM_SINCOSF}, {"sincos", FM_SINCOS},
+        {"sin", FM_SIN}, {"cos", FM_COS}, {"tan", FM_TAN},
+        {"asin", FM_ASIN}, {"acos", FM_ACOS}, {"atan", FM_ATAN},
+        {"sinh", FM_SINH}, {"cosh", FM_COSH}, {"tanh", FM_TANH},
+        {"asinh", FM_ASINH}, {"acosh", FM_ACOSH}, {"atanh", FM_ATANH},
+        {"exp", FM_EXP}, {"exp2", FM_EXP2}, {"expm1", FM_EXPM1},
+        {"log", FM_LOG}, {"log2", FM_LOG2}, {"log10", FM_LOG10},
+        {"log1p", FM_LOG1P}, {"sqrt", FM_SQRT}, {"cbrt", FM_CBRT},
+        {"fabs", FM_FABS}, {"floor", FM_FLOOR}, {"ceil", FM_CEIL},
+        {"round", FM_ROUND}, {"trunc", FM_TRUNC}, {"rint", FM_RINT},
+        {"nearbyint", FM_NEARBYINT}, {"lgamma", FM_LGAMMA},
+        {"tgamma", FM_TGAMMA}, {"erf", FM_ERF}, {"erfc", FM_ERFC},
+        {"atan2", FM_ATAN2}, {"pow", FM_POW}, {"hypot", FM_HYPOT},
+        {"fmod", FM_FMOD}, {"copysign", FM_COPYSIGN}, {"fmax", FM_FMAX},
+        {"fmin", FM_FMIN}, {"fdim", FM_FDIM}, {"remainder", FM_REMAINDER},
+        {"nextafter", FM_NEXTAFTER},
+        {"__isnanf", FM_ISNANF}, {"__isinff", FM_ISINFF},
+        {"__finitef", FM_FINITEF}, {"__signbitf", FM_SIGNBITF},
+        {"__isnan", FM_ISNAN}, {"__isinf", FM_ISINF},
+        {"__finite", FM_FINITE}, {"__signbit", FM_SIGNBIT},
+        {"pthread_mutex_lock", FM_PTHREAD_MUTEX_LOCK},
+        {"pthread_mutex_timedlock", FM_PTHREAD_MUTEX_LOCK},
+        {"pthread_mutex_trylock", FM_PTHREAD_MUTEX_TRYLOCK},
+        {"pthread_mutex_unlock", FM_PTHREAD_MUTEX_UNLOCK},
+        {"pthread_mutex_init", FM_PTHREAD_MUTEX_INIT},
+    };
+    for (const auto& e : kEntries) {
+        if (std::strcmp(e.name, n) == 0) return e.id;
+    }
+    return FM_NONE;
+}
+
+inline float fast_get_s(AjitEngine* e, size_t idx) {
+    auto v = e->jit->GetVector(idx);
+    uint32_t b = static_cast<uint32_t>(v[0]);
+    float f;
+    std::memcpy(&f, &b, sizeof(f));
+    return f;
+}
+inline void fast_set_s(AjitEngine* e, float f) {
+    uint32_t b;
+    std::memcpy(&b, &f, sizeof(b));
+    auto v = e->jit->GetVector(0);
+    v[0] = (v[0] & 0xFFFFFFFF00000000ULL) | b;
+    e->jit->SetVector(0, v);
+}
+inline double fast_get_d(AjitEngine* e, size_t idx) {
+    auto v = e->jit->GetVector(idx);
+    double d;
+    std::memcpy(&d, &v[0], sizeof(d));
+    return d;
+}
+inline void fast_set_d(AjitEngine* e, double d) {
+    auto v = e->jit->GetVector(0);
+    std::memcpy(&v[0], &d, sizeof(d));
+    e->jit->SetVector(0, v);
+}
+inline bool fast_store_bytes(uint64_t ptr, const void* src, size_t n) {
+    if (!ptr || !range_has_prot(ptr, n, UC_PROT_WRITE)) return false;
+    std::memcpy(g_arena + ptr, src, n);
+    return true;
+}
+
+// Execute a registered fast native import. Returns false if the operation
+// must fall back to the Python handler (e.g. invalid output pointer).
+bool run_fast_import(AjitEngine* e, int id) {
+    using std::acos; using std::asin; using std::atan; using std::sin; using std::cos;
+    using std::tan; using std::sinh; using std::cosh; using std::tanh; using std::asinh;
+    using std::acosh; using std::atanh; using std::exp; using std::exp2; using std::expm1;
+    using std::log; using std::log2; using std::log10; using std::log1p; using std::sqrt;
+    using std::cbrt; using std::fabs; using std::floor; using std::ceil; using std::round;
+    using std::trunc; using std::rint; using std::nearbyint; using std::lgamma;
+    using std::tgamma; using std::erf; using std::erfc; using std::fmod; using std::pow;
+    using std::atan2; using std::hypot; using std::copysign; using std::fmax; using std::fmin;
+    using std::fdim; using std::remainder; using std::nextafter;
+
+    if (id == FM_PTHREAD_MUTEX_LOCK || id == FM_PTHREAD_MUTEX_TRYLOCK ||
+        id == FM_PTHREAD_MUTEX_UNLOCK || id == FM_PTHREAD_MUTEX_INIT) {
+        const uint64_t m = e->jit->GetRegister(0);
+        const uint64_t me = e->cur_handle;
+        if (id == FM_PTHREAD_MUTEX_INIT) {
+            if (m) {
+                AcquireSRWLockExclusive(&g_fmutex_mu);
+                g_fmutex.erase(m);
+                ReleaseSRWLockExclusive(&g_fmutex_mu);
+            }
+            e->jit->SetRegister(0, 0);
+            return true;
+        }
+        if (id == FM_PTHREAD_MUTEX_UNLOCK) {
+            if (m) {
+                AcquireSRWLockExclusive(&g_fmutex_mu);
+                auto it = g_fmutex.find(m);
+                if (it != g_fmutex.end() && it->second.owner == me) {
+                    if (it->second.count > 1) {
+                        it->second.count--;
+                        ReleaseSRWLockExclusive(&g_fmutex_mu);
+                        e->jit->SetRegister(0, 0);
+                        return true;
+                    }
+                    if (it->second.waiters == 0) {
+                        g_fmutex.erase(it);
+                        ReleaseSRWLockExclusive(&g_fmutex_mu);
+                        e->jit->SetRegister(0, 0);
+                        return true;
+                    }
+                    ReleaseSRWLockExclusive(&g_fmutex_mu);
+                    return false;  // waiters present: Python handoff
+                }
+                ReleaseSRWLockExclusive(&g_fmutex_mu);
+            }
+            e->jit->SetRegister(0, 0);
+            return true;
+        }
+        // lock / trylock
+        if (m) {
+            AcquireSRWLockExclusive(&g_fmutex_mu);
+            auto it = g_fmutex.find(m);
+            if (it == g_fmutex.end() || it->second.owner == 0) {
+                g_fmutex[m] = FastMutexEnt{me, 1, it == g_fmutex.end() ? 0 : it->second.waiters};
+                ReleaseSRWLockExclusive(&g_fmutex_mu);
+                e->jit->SetRegister(0, 0);
+                return true;
+            }
+            if (it->second.owner == me) {
+                it->second.count++;
+                ReleaseSRWLockExclusive(&g_fmutex_mu);
+                e->jit->SetRegister(0, 0);
+                return true;
+            }
+            ReleaseSRWLockExclusive(&g_fmutex_mu);
+            if (id == FM_PTHREAD_MUTEX_TRYLOCK) {
+                e->jit->SetRegister(0, 16);  // EBUSY
+                return true;
+            }
+            return false;  // contended lock: Python scheduler blocks/yields
+        }
+        e->jit->SetRegister(0, 0);
+        return true;
+    }
+    // Float unary: double math then cast to float, matching Python int/float path.
+    switch (id) {
+        case FM_ACOSF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(acos(static_cast<double>(a)))); return true; }
+        case FM_ASINF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(asin(static_cast<double>(a)))); return true; }
+        case FM_ATANF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(atan(static_cast<double>(a)))); return true; }
+        case FM_SINF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(sin(static_cast<double>(a)))); return true; }
+        case FM_COSF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(cos(static_cast<double>(a)))); return true; }
+        case FM_TANF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(tan(static_cast<double>(a)))); return true; }
+        case FM_SINHF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(sinh(static_cast<double>(a)))); return true; }
+        case FM_COSHF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(cosh(static_cast<double>(a)))); return true; }
+        case FM_TANHF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(tanh(static_cast<double>(a)))); return true; }
+        case FM_ASINHF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(asinh(static_cast<double>(a)))); return true; }
+        case FM_ACOSHF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(acosh(static_cast<double>(a)))); return true; }
+        case FM_ATANHF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(atanh(static_cast<double>(a)))); return true; }
+        case FM_EXPF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(exp(static_cast<double>(a)))); return true; }
+        case FM_EXP2F: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(exp2(static_cast<double>(a)))); return true; }
+        case FM_EXPM1F: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(expm1(static_cast<double>(a)))); return true; }
+        case FM_LOGF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(log(static_cast<double>(a)))); return true; }
+        case FM_LOG2F: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(log2(static_cast<double>(a)))); return true; }
+        case FM_LOG10F: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(log10(static_cast<double>(a)))); return true; }
+        case FM_LOG1PF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(log1p(static_cast<double>(a)))); return true; }
+        case FM_SQRTF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(sqrt(static_cast<double>(a)))); return true; }
+        case FM_CBRTF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(copysign(pow(fabs(static_cast<double>(a)), 1.0 / 3.0), static_cast<double>(a)))); return true; }
+        case FM_FABSF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(fabs(static_cast<double>(a)))); return true; }
+        case FM_FLOORF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(floor(static_cast<double>(a)))); return true; }
+        case FM_CEILF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(ceil(static_cast<double>(a)))); return true; }
+        case FM_ROUNDF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(round(static_cast<double>(a)))); return true; }
+        case FM_TRUNCF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(trunc(static_cast<double>(a)))); return true; }
+        case FM_RINTF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(rint(static_cast<double>(a)))); return true; }
+        case FM_NEARBYINTF: { float a = fast_get_s(e, 0); fast_set_s(e, static_cast<float>(nearbyint(static_cast<double>(a)))); return true; }
+        case FM_LGAMMAF: { fast_set_s(e, 0.0f); return true; }
+        case FM_TGAMMAF: { fast_set_s(e, 0.0f); return true; }
+        case FM_ERFF: { fast_set_s(e, 0.0f); return true; }
+        case FM_ERFCF: { fast_set_s(e, 0.0f); return true; }
+        case FM_FMODF: { float a = fast_get_s(e, 0), b = fast_get_s(e, 1); fast_set_s(e, static_cast<float>(fmod(static_cast<double>(a), static_cast<double>(b)))); return true; }
+        case FM_POWF: { float a = fast_get_s(e, 0), b = fast_get_s(e, 1); fast_set_s(e, static_cast<float>(pow(static_cast<double>(a), static_cast<double>(b)))); return true; }
+        case FM_ATAN2F: { float a = fast_get_s(e, 0), b = fast_get_s(e, 1); fast_set_s(e, static_cast<float>(atan2(static_cast<double>(a), static_cast<double>(b)))); return true; }
+        case FM_HYPOTF: { float a = fast_get_s(e, 0), b = fast_get_s(e, 1); fast_set_s(e, static_cast<float>(hypot(static_cast<double>(a), static_cast<double>(b)))); return true; }
+        case FM_COPYSIGNF: { float a = fast_get_s(e, 0), b = fast_get_s(e, 1); fast_set_s(e, static_cast<float>(copysign(static_cast<double>(a), static_cast<double>(b)))); return true; }
+        case FM_FMAXF: { float a = fast_get_s(e, 0), b = fast_get_s(e, 1); fast_set_s(e, a >= b ? a : b); return true; }
+        case FM_FMINF: { float a = fast_get_s(e, 0), b = fast_get_s(e, 1); fast_set_s(e, a <= b ? a : b); return true; }
+        case FM_FDIMF: { float a = fast_get_s(e, 0), b = fast_get_s(e, 1); fast_set_s(e, a > b ? static_cast<float>(a - b) : 0.0f); return true; }
+        case FM_REMAINDERF: { float a = fast_get_s(e, 0), b = fast_get_s(e, 1); fast_set_s(e, static_cast<float>(remainder(static_cast<double>(a), static_cast<double>(b)))); return true; }
+        case FM_NEXTAFTERF: { float a = fast_get_s(e, 0), b = fast_get_s(e, 1); fast_set_s(e, static_cast<float>(nextafter(static_cast<double>(a), static_cast<double>(b)))); return true; }
+        case FM_LROUNDF: case FM_LLROUNDF: case FM_LRINTF: case FM_LLRINTF: {
+            float a = fast_get_s(e, 0);
+            long long v = 0;
+            if (std::isfinite(a)) {
+                if (id == FM_LROUNDF || id == FM_LLROUNDF)
+                    v = static_cast<long long>(std::floor(static_cast<double>(a) + 0.5));
+                else
+                    v = static_cast<long long>(std::llrint(static_cast<double>(a)));
+                if (id == FM_LROUNDF || id == FM_LLROUNDF) {
+                    if (a < 0.0f) v = static_cast<long long>(std::ceil(static_cast<double>(a) - 0.5));
+                }
+            }
+            e->jit->SetRegister(0, static_cast<uint64_t>(v));
+            return true;
+        }
+        case FM_LROUND: case FM_LLROUND: case FM_LRINT: case FM_LLRINT: {
+            double a = fast_get_d(e, 0);
+            long long v = 0;
+            if (std::isfinite(a)) {
+                if (id == FM_LROUND || id == FM_LLROUND) {
+                    v = a >= 0.0 ? static_cast<long long>(std::floor(a + 0.5))
+                                 : static_cast<long long>(std::ceil(a - 0.5));
+                } else {
+                    v = static_cast<long long>(std::llrint(a));
+                }
+            }
+            e->jit->SetRegister(0, static_cast<uint64_t>(v));
+            return true;
+        }
+        case FM_FREXPF: case FM_FREXP: {
+            bool dbl = (id == FM_FREXP);
+            int ex = 0;
+            double v = dbl ? fast_get_d(e, 0) : static_cast<double>(fast_get_s(e, 0));
+            double m = std::frexp(v, &ex);
+            uint64_t ptr = e->jit->GetRegister(0);
+            if (ptr && !fast_store_bytes(ptr, &ex, sizeof(int))) return false;
+            if (dbl) fast_set_d(e, m); else fast_set_s(e, static_cast<float>(m));
+            e->jit->SetRegister(0, 0);
+            return true;
+        }
+        case FM_LDEXPF: case FM_LDEXP: case FM_SCALBNF: case FM_SCALBN: {
+            bool dbl = (id == FM_LDEXP || id == FM_SCALBN);
+            int ex = static_cast<int>(static_cast<int32_t>(e->jit->GetRegister(0) & 0xFFFFFFFFu));
+            double v = dbl ? fast_get_d(e, 0) : static_cast<double>(fast_get_s(e, 0));
+            double r = std::ldexp(v, ex);
+            if (dbl) fast_set_d(e, r); else fast_set_s(e, static_cast<float>(r));
+            return true;
+        }
+        case FM_SINCOSF: {
+            double v = static_cast<double>(fast_get_s(e, 0));
+            float sv = static_cast<float>(sin(v)), cv = static_cast<float>(cos(v));
+            uint64_t psin = e->jit->GetRegister(0);
+            uint64_t pcos = e->jit->GetRegister(1);
+            if (psin && !fast_store_bytes(psin, &sv, 4)) return false;
+            if (pcos && !fast_store_bytes(pcos, &cv, 4)) return false;
+            e->jit->SetRegister(0, 0);
+            return true;
+        }
+        case FM_SINCOS: {
+            double v = fast_get_d(e, 0);
+            double sv = sin(v), cv = cos(v);
+            uint64_t psin = e->jit->GetRegister(0);
+            uint64_t pcos = e->jit->GetRegister(1);
+            if (psin && !fast_store_bytes(psin, &sv, 8)) return false;
+            if (pcos && !fast_store_bytes(pcos, &cv, 8)) return false;
+            e->jit->SetRegister(0, 0);
+            return true;
+        }
+        // Double unary
+        case FM_SIN: { fast_set_d(e, sin(fast_get_d(e, 0))); return true; }
+        case FM_COS: { fast_set_d(e, cos(fast_get_d(e, 0))); return true; }
+        case FM_TAN: { fast_set_d(e, tan(fast_get_d(e, 0))); return true; }
+        case FM_ASIN: { fast_set_d(e, asin(fast_get_d(e, 0))); return true; }
+        case FM_ACOS: { fast_set_d(e, acos(fast_get_d(e, 0))); return true; }
+        case FM_ATAN: { fast_set_d(e, atan(fast_get_d(e, 0))); return true; }
+        case FM_SINH: { fast_set_d(e, sinh(fast_get_d(e, 0))); return true; }
+        case FM_COSH: { fast_set_d(e, cosh(fast_get_d(e, 0))); return true; }
+        case FM_TANH: { fast_set_d(e, tanh(fast_get_d(e, 0))); return true; }
+        case FM_ASINH: { fast_set_d(e, asinh(fast_get_d(e, 0))); return true; }
+        case FM_ACOSH: { fast_set_d(e, acosh(fast_get_d(e, 0))); return true; }
+        case FM_ATANH: { fast_set_d(e, atanh(fast_get_d(e, 0))); return true; }
+        case FM_EXP: { fast_set_d(e, exp(fast_get_d(e, 0))); return true; }
+        case FM_EXP2: { fast_set_d(e, exp2(fast_get_d(e, 0))); return true; }
+        case FM_EXPM1: { fast_set_d(e, expm1(fast_get_d(e, 0))); return true; }
+        case FM_LOG: { fast_set_d(e, log(fast_get_d(e, 0))); return true; }
+        case FM_LOG2: { fast_set_d(e, log2(fast_get_d(e, 0))); return true; }
+        case FM_LOG10: { fast_set_d(e, log10(fast_get_d(e, 0))); return true; }
+        case FM_LOG1P: { fast_set_d(e, log1p(fast_get_d(e, 0))); return true; }
+        case FM_SQRT: { fast_set_d(e, sqrt(fast_get_d(e, 0))); return true; }
+        case FM_CBRT: { fast_set_d(e, cbrt(fast_get_d(e, 0))); return true; }
+        case FM_FABS: { fast_set_d(e, fabs(fast_get_d(e, 0))); return true; }
+        case FM_FLOOR: { fast_set_d(e, floor(fast_get_d(e, 0))); return true; }
+        case FM_CEIL: { fast_set_d(e, ceil(fast_get_d(e, 0))); return true; }
+        case FM_ROUND: { fast_set_d(e, round(fast_get_d(e, 0))); return true; }
+        case FM_TRUNC: { fast_set_d(e, trunc(fast_get_d(e, 0))); return true; }
+        case FM_RINT: { fast_set_d(e, rint(fast_get_d(e, 0))); return true; }
+        case FM_NEARBYINT: { fast_set_d(e, nearbyint(fast_get_d(e, 0))); return true; }
+        case FM_LGAMMA: case FM_TGAMMA: case FM_ERF: case FM_ERFC: { fast_set_d(e, 0.0); return true; }
+        // Double binary
+        case FM_ATAN2: { fast_set_d(e, atan2(fast_get_d(e, 0), fast_get_d(e, 1))); return true; }
+        case FM_POW: { fast_set_d(e, pow(fast_get_d(e, 0), fast_get_d(e, 1))); return true; }
+        case FM_HYPOT: { fast_set_d(e, hypot(fast_get_d(e, 0), fast_get_d(e, 1))); return true; }
+        case FM_FMOD: { fast_set_d(e, fmod(fast_get_d(e, 0), fast_get_d(e, 1))); return true; }
+        case FM_COPYSIGN: { fast_set_d(e, copysign(fast_get_d(e, 0), fast_get_d(e, 1))); return true; }
+        case FM_FMAX: { double a = fast_get_d(e, 0), b = fast_get_d(e, 1); fast_set_d(e, a >= b ? a : b); return true; }
+        case FM_FMIN: { double a = fast_get_d(e, 0), b = fast_get_d(e, 1); fast_set_d(e, a <= b ? a : b); return true; }
+        case FM_FDIM: { double a = fast_get_d(e, 0), b = fast_get_d(e, 1); fast_set_d(e, a > b ? a - b : 0.0); return true; }
+        case FM_REMAINDER: { fast_set_d(e, remainder(fast_get_d(e, 0), fast_get_d(e, 1))); return true; }
+        case FM_NEXTAFTER: { fast_set_d(e, nextafter(fast_get_d(e, 0), fast_get_d(e, 1))); return true; }
+        case FM_ISNANF: case FM_ISINFF: case FM_FINITEF: case FM_SIGNBITF: {
+            float a = fast_get_s(e, 0);
+            int r = 0;
+            if (id == FM_ISNANF) r = std::isnan(a) ? 1 : 0;
+            else if (id == FM_ISINFF) r = std::isinf(a) ? 1 : 0;
+            else if (id == FM_FINITEF) r = std::isfinite(a) ? 1 : 0;
+            else r = std::signbit(a) ? 1 : 0;
+            e->jit->SetRegister(0, static_cast<uint64_t>(r));
+            return true;
+        }
+        case FM_ISNAN: case FM_ISINF: case FM_FINITE: case FM_SIGNBIT: {
+            double a = fast_get_d(e, 0);
+            int r = 0;
+            if (id == FM_ISNAN) r = std::isnan(a) ? 1 : 0;
+            else if (id == FM_ISINF) r = std::isinf(a) ? 1 : 0;
+            else if (id == FM_FINITE) r = std::isfinite(a) ? 1 : 0;
+            else r = std::signbit(a) ? 1 : 0;
+            e->jit->SetRegister(0, static_cast<uint64_t>(r));
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -1141,6 +1542,92 @@ __declspec(dllexport) void ajit_set_callbacks(void* handle, uint64_t user,
     e->mem_cb = mem_cb;
 }
 
+// Register hot imported thunks handled natively in C++ (no Python callback).
+// Must be called while the engine is not executing (safe at startup).
+__declspec(dllexport) void ajit_set_fast_thunks(void* handle, const uint64_t* thunk_vas,
+                                                const char* const* names, size_t count) {
+    auto* e = static_cast<AjitEngine*>(handle);
+    if (!e || !thunk_vas || !names) return;
+    e->fast_thunks.clear();
+    for (size_t i = 0; i < count; ++i) {
+        FastMathId id = names[i] ? fast_math_id(names[i]) : FM_NONE;
+        if (id != FM_NONE && thunk_vas[i]) {
+            e->fast_thunks.emplace(thunk_vas[i], static_cast<int>(id));
+        }
+    }
+}
+
+__declspec(dllexport) void ajit_set_vk_dispatch(void* handle, void* fn_dispatch,
+                                                void* fn_dispatch_args,
+                                                const uint64_t* thunk_vas,
+                                                const char* const* names, size_t count) {
+    g_vk_dispatch.store(reinterpret_cast<VkDispatchFn>(fn_dispatch), std::memory_order_release);
+    g_vk_dispatch_args.store(reinterpret_cast<VkDispatchArgsFn>(fn_dispatch_args),
+                             std::memory_order_release);
+    auto* e = static_cast<AjitEngine*>(handle);
+    if (!e || !thunk_vas || !names) return;
+    e->vk_thunks.clear();
+    for (size_t i = 0; i < count; ++i) {
+        if (thunk_vas[i] && names[i]) e->vk_thunks.emplace(thunk_vas[i], std::string(names[i]));
+    }
+}
+
+__declspec(dllexport) void ajit_set_cur_handle(void* handle, uint64_t h) {
+    if (auto* e = static_cast<AjitEngine*>(handle)) e->cur_handle = h;
+}
+
+// Python <-> fast mutex table sync. waiters is the number of cooperative
+// waiters blocked on the mutex; when non-zero, release falls back to Python so
+// the scheduler handoff can transfer ownership.
+__declspec(dllexport) int ajit_mutex_get(void* /*handle*/, uint64_t m,
+                                         uint64_t* owner, uint32_t* count, uint32_t* waiters) {
+    AcquireSRWLockShared(&g_fmutex_mu);
+    auto it = g_fmutex.find(m);
+    int found = it != g_fmutex.end() ? 1 : 0;
+    if (found) {
+        if (owner) *owner = it->second.owner;
+        if (count) *count = it->second.count;
+        if (waiters) *waiters = it->second.waiters;
+    }
+    ReleaseSRWLockShared(&g_fmutex_mu);
+    return found;
+}
+
+__declspec(dllexport) void ajit_mutex_set(void* /*handle*/, uint64_t m, uint64_t owner,
+                                          uint32_t count, uint32_t waiters) {
+    AcquireSRWLockExclusive(&g_fmutex_mu);
+    if (owner == 0) {
+        if (waiters == 0) g_fmutex.erase(m);
+        else g_fmutex[m] = FastMutexEnt{0, 0, waiters};
+    } else {
+        g_fmutex[m] = FastMutexEnt{owner, count ? count : 1, waiters};
+    }
+    ReleaseSRWLockExclusive(&g_fmutex_mu);
+}
+
+__declspec(dllexport) void ajit_mutex_set_waiters(void* /*handle*/, uint64_t m, uint32_t waiters) {
+    AcquireSRWLockExclusive(&g_fmutex_mu);
+    if (waiters == 0) {
+        auto it = g_fmutex.find(m);
+        if (it != g_fmutex.end()) {
+            it->second.waiters = 0;
+            if (it->second.owner == 0) g_fmutex.erase(it);
+        }
+    } else {
+        auto& ent = g_fmutex[m];
+        ent.waiters = waiters;
+    }
+    ReleaseSRWLockExclusive(&g_fmutex_mu);
+}
+
+__declspec(dllexport) int ajit_take_coop_yield(void* handle) {
+    auto* e = static_cast<AjitEngine*>(handle);
+    if (!e) return 0;
+    const bool y = e->coop_yielded;
+    e->coop_yielded = false;
+    return y ? 1 : 0;
+}
+
 // pairs: flat array of (begin, end_inclusive) uint64_t pairs for soft code hooks
 // (excludes the thunk range). Rebuilds set and clears JIT code cache so changed
 // addresses retranslate.
@@ -1199,6 +1686,7 @@ __declspec(dllexport) int ajit_emu_start(void* handle, uint64_t begin, uint64_t 
                                         double* out_sync_ms) {
     auto* e = static_cast<AjitEngine*>(handle);
     e->stop_flag.store(false, std::memory_order_release);
+    e->coop_yielded = false;
     CbState& ms = e->main_cbs.st;
     ms.interp_pending = false;
     ms.fault_pending = false;
@@ -1300,6 +1788,65 @@ __declspec(dllexport) int ajit_emu_start(void* handle, uint64_t begin, uint64_t 
                 const bool is_thunk = e->is_thunk_addr(tpc);
                 const bool is_hook = !is_thunk && e->is_soft_hook_addr(tpc);
                 if (is_thunk && !is_hook) {
+                    // Native Vulkan bridge dispatch: vk* calls run entirely in C++.
+                    auto vit = e->vk_thunks.find(tpc);
+                    if (vit != e->vk_thunks.end()) {
+                        VkDispatchArgsFn fda = g_vk_dispatch_args.load(std::memory_order_acquire);
+                        VkDispatchFn fd = g_vk_dispatch.load(std::memory_order_acquire);
+                        if (fda || fd) {
+                            uint64_t vargs[10];
+                            for (int ai = 0; ai < 8; ++ai)
+                                vargs[ai] = e->jit->GetRegister(static_cast<size_t>(ai));
+                            uint32_t argc = 8;
+                            if (vit->second == "vkCmdPipelineBarrier") {
+                                argc = 10;
+                                const uint64_t sp = e->jit->GetSP();
+                                if (range_has_prot(sp, 16, UC_PROT_READ)) {
+                                    std::memcpy(&vargs[8], g_arena + sp, 8);
+                                    std::memcpy(&vargs[9], g_arena + sp + 8, 8);
+                                } else {
+                                    vargs[8] = 0;
+                                    vargs[9] = 0;
+                                }
+                            }
+                            uint64_t out = 0;
+                            int rc;
+                            if (fda) {
+                                rc = fda(vit->second.c_str(), vargs, argc,
+                                         e->jit->GetRegister(30), g_arena, 0, ARENA_SIZE, &out);
+                            } else {
+                                rc = fd(vit->second.c_str(), vargs, e->jit->GetRegister(30),
+                                        g_arena, 0, ARENA_SIZE, &out);
+                            }
+                            if (rc != 0)
+                                e->jit->SetRegister(0, 0xFFFFFFF7ULL);  // VK_ERROR_INITIALIZATION_FAILED
+                            else
+                                e->jit->SetRegister(0, out & 0xFFFFFFFFULL);
+                            e->jit->SetPC(e->jit->GetRegister(30));
+                            if (++e->fast_calls >= 8192) {
+                                e->fast_calls = 0;
+                                e->coop_yielded = true;
+                                status = 0;
+                                break;
+                            }
+                            continue;
+                        }
+                    }
+                    // Native fast import (math/libm): no Python round-trip.
+                    auto fit = e->fast_thunks.find(tpc);
+                    if (fit != e->fast_thunks.end()) {
+                        if (run_fast_import(e, fit->second)) {
+                            e->jit->SetPC(e->jit->GetRegister(30));
+                            if (++e->fast_calls >= 8192) {
+                                e->fast_calls = 0;
+                                e->coop_yielded = true;
+                                status = 0;
+                                break;
+                            }
+                            continue;
+                        }
+                        e->jit->SetPC(tpc);
+                    }
                     const int fh_op = e->fh_op_for_pc(tpc);
                     if (fh_op >= 0) {
                         const uint64_t x0 = e->jit->GetRegister(0);

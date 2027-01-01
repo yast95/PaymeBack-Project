@@ -1,4 +1,5 @@
 [RAMP] PB_RAMP_FIX armed (soft hooks active only after loader release)
+[THUNKPROF] total_s: getauxval=0.0s/1x
 [LIFECYCLE] surface size: 1264x681
 [LIFECYCLE] Java -> setInputConnectionNative('0x90002cf0', '0x0')
 [LIFECYCLE] Java -> onStartNative('0x90002cf0',)
@@ -8,67 +9,70 @@
 [INPUT] file.getAbsolutePath()Ljava/lang/String; -> 5136
 [LIFECYCLE] Java -> onWindowFocusChangedNative('0x90002cf0', '0x1')
 [LIFECYCLE] Java -> onWindowInsetsChangedNative('0x90002cf0',)
-[LIFECYCLE] hold: keeping guest threads running (175s)
+[PROF] GPU timestamp ring for device=0x21db18d00d0 pool=0x21db2694f90 period_ns=1.0000 family=0 bits=64 ok=1
+[LIFECYCLE] hold: keeping guest threads running (280s)
+[INPUT] scripted tap armed at (1212,80) every 3600.0s starting 25s after loader release
 [POKE] armed 2 poke(s): rva 0x313a70 (va 0x40313a70)<-0xd503201f@12s; rva 0x30560f0 (va 0x430560f0)<-0x1@20s
-[HOLD] t=10s runnable_threads=10 vk_calls=10102 heap_live_mb=51.3+88.9fh input_events=0 frames=0 fps=0.00 god=off thr=[t1=2.0s/71 t8=1.6s/27 t9=1.5s/25 t3=1.2s/73 t31=0.9s/53 t33=0.7s/38]
+[PROF] frames=1 wall=0.000ms guest=254.468 bridge=436.858 sync=0.638 gpu=0.000 ms | top CPU: vkCmdCopyBufferToImage(267.5ms,10/f) vkMapMemory(201.3ms,7/f) vkWaitForFences(200.0ms,16/f) vkCreateDevice(128.6ms,1/f) vkAllocateMemory(74.2ms,269/f) vkCreateInstance(71.1ms,1/f)
+[PROF] frames=2 wall=4641.465ms guest=2843.512 bridge=597.118 sync=204.786 gpu=0.000 ms | top CPU: vkCreateGraphicsPipelines(165.4ms,558/f) vkCmdCopyBufferToImage(133.4ms,4/f) vkAllocateDescriptorSets(44.3ms,1907/f) vkCreatePipelineLayout(44.2ms,97/f) vkWaitForFences(30.8ms,5/f) vkCreateShaderModule(11.4ms,188/f)
+[HOLD] t=10s runnable_threads=11 vk_calls=9751 heap_live_mb=51.3+98.0fh input_events=0 frames=0 fps=0.00 god=off thr=[t1=2.3s/69 t3=1.4s/71 t8=1.4s/23 t9=1.2s/21 t35=0.6s/36 t25=0.5s/48]
 [STATE] st=0x0(0) f89c=0 fb28=0 f8d4=0 p1920=0x405c7228 f8cc=0 f8d0=0 objcnt=4294967295 objarr=0x0 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=0 prog=0 tgt=256 e770=3
-[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x403a1788(snprintf) t2=B(sem)@0x401145b0(sem_wait) slcb=R@0x40114010(sem_post) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(mutex)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(mutex)@0x4039afa4(pthread_mutex_lock) t9=R@0x4039afa4(pthread_mutex_lock) t10=B(mutex)@0x4039afec(pthread_mutex_lock) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=B(join)@0x405ab948(pthread_join) t17=R@0x110001a0(memcpy) t18=B(cond)@0x40131514(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=B(cond)@0x401bbe44(pthread_cond_wait) t26=R@0x110001a0(memcpy) t27=B(cond)@0x401bbe44(pthread_cond_wait) t28=R@0x110001a0(memcpy) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=B(cond)@0x401bbe44(pthread_cond_wait) t31=R@0x110001a0(memcpy) t32=R@0x110001a0(memcpy) slcb=R@0x40114010(sem_post) slcb=R@0x40114010(sem_post) t36=R@0x11000038(memset)
-[HOLD] t=20s runnable_threads=12 vk_calls=10388 heap_live_mb=51.3+325.1fh input_events=0 frames=0 fps=0.00 god=off thr=[t3=2.1s/170 t32=1.3s/155 t9=1.2s/69 t8=1.0s/69 t28=0.7s/157 t40=0.7s/90]
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x403a1788(snprintf) t2=B(sem)@0x401145b0(sem_wait) t3=R@0x11000318(strncmp) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(mutex)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(mutex)@0x4039afa4(pthread_mutex_lock) t9=R@0x4039afa4(pthread_mutex_lock) t10=B(mutex)@0x4039afec(pthread_mutex_lock) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=B(join)@0x405ab948(pthread_join) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bbe44(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=R@0x110001a0(memcpy) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=R@0x110001a0(memcpy) t26=B(cond)@0x401bbe44(pthread_cond_wait) t27=R@0x110001a0(memcpy) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=R@0x110001a0(memcpy) t31=B(cond)@0x401bbe44(pthread_cond_wait) t32=R@0x110001a0(memcpy) slcb=R@0x40114010(sem_post) slcb=R@0x40114010(sem_post) t35=R@0x11000038(memset) slcb=R@0x40114010(sem_post)
+[HOLD] t=20s runnable_threads=15 vk_calls=10366 heap_live_mb=51.3+328.3fh input_events=0 frames=0 fps=0.00 god=off thr=[t35=1.8s/111 t9=1.6s/52 t8=1.4s/53 t27=1.3s/126 t25=0.8s/127 t3=0.5s/141]
 [STATE] st=0x0(0) f89c=0 fb28=0 f8d4=0 p1920=0x405c7228 f8cc=0 f8d0=0 objcnt=4294967295 objarr=0x0 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=0 prog=0 tgt=256 e770=3
-[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x403a1788(snprintf) t2=B(sem)@0x401145b0(sem_wait) t3=R@0x11000038(memset) t4=R@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(mutex)@0x4039afa4(pthread_mutex_lock) t9=B(mutex)@0x4039af44(pthread_mutex_lock) t10=B(mutex)@0x4039afec(pthread_mutex_lock) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=B(join)@0x405ab948(pthread_join) t17=R@0x110001a0(memcpy) t18=B(cond)@0x40131514(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=B(cond)@0x401bbe44(pthread_cond_wait) t26=R@0x110001a0(memcpy) t27=B(cond)@0x401bbe44(pthread_cond_wait) t28=R@0x110001a0(memcpy) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=B(cond)@0x401bbe44(pthread_cond_wait) t31=R@0x110001a0(memcpy) t32=R@0x110001a0(memcpy) t34=R@0x11000038(memset) t35=R@0x11000038(memset) t38=R@0x11000038(memset) t39=R@0x11000038(memset) t40=R@0x110001a0(memcpy)
-[HOLD] t=31s runnable_threads=15 vk_calls=10616 heap_live_mb=64.2+321.9fh input_events=0 frames=0 fps=0.00 god=off thr=[t32=2.8s/366 t40=1.2s/301 t3=1.2s/381 t35=1.2s/337 t39=1.2s/329 t34=1.1s/331]
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x403a1788(snprintf) t2=R@0x401145b0(sem_wait) t3=R@0x11000038(memset) t4=R@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(mutex)@0x4039afa4(pthread_mutex_lock) t9=B(mutex)@0x4039af44(pthread_mutex_lock) t10=B(mutex)@0x4039afec(pthread_mutex_lock) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=B(join)@0x405ab948(pthread_join) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bbe44(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=R@0x110001a0(memcpy) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=R@0x110001a0(memcpy) t26=B(cond)@0x401bbe44(pthread_cond_wait) t27=R@0x110001a0(memcpy) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=R@0x110001a0(memcpy) t31=B(cond)@0x401bbe44(pthread_cond_wait) t32=R@0x110001a0(memcpy) t33=R@0x11000038(memset) t34=R@0x11000038(memset) t35=R@0x11000038(memset) slcb=R@0x40114010(sem_post) t37=R@0x4023f030(memmove) slcb=R@0x40114010(sem_post) t39=R@0x11000038(memset)
+[HOLD] t=30s runnable_threads=13 vk_calls=10590 heap_live_mb=56.1+355.0fh input_events=0 frames=0 fps=0.00 god=off thr=[t27=1.4s/289 t34=1.1s/259 t37=1.0s/253 t33=1.0s/255 t39=1.0s/223 t3=1.0s/304]
 [STATE] st=0x0(0) f89c=0 fb28=0 f8d4=0 p1920=0x405c7228 f8cc=0 f8d0=0 objcnt=4294967295 objarr=0x0 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=0 prog=0 tgt=256 e770=3
-[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x403a1788(snprintf) t2=B(sem)@0x401145b0(sem_wait) t3=R@0x110000d0(memmove) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(mutex)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=R@0x4039afa4(pthread_mutex_lock) t9=B(mutex)@0x4039af44(pthread_mutex_lock) t10=B(mutex)@0x4039afec(pthread_mutex_lock) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=B(join)@0x405ab948(pthread_join) t17=R@0x110001a0(memcpy) t18=B(cond)@0x40131514(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=B(cond)@0x401bbe44(pthread_cond_wait) t26=R@0x110001a0(memcpy) t27=B(cond)@0x401bbe44(pthread_cond_wait) t28=R@0x110001a0(memcpy) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=B(cond)@0x401bbe44(pthread_cond_wait) t31=R@0x110001a0(memcpy) t32=R@0x110001a0(memcpy) slcb=R@0x40114010(sem_post) t34=R@0x11000038(memset) t35=R@0x11000038(memset) slcb=R@0x40114010(sem_post) slcb=R@0x40114010(sem_post) t38=R@0x11000038(memset) t39=R@0x11000038(memset) t40=R@0x11000038(memset)
-[HOLD] t=41s runnable_threads=18 vk_calls=10716 heap_live_mb=64.2+553.2fh input_events=0 frames=0 fps=0.00 god=off thr=[t31=1.5s/517 t28=1.2s/518 t32=1.0s/516 t33=1.0s/51 t26=0.7s/519 t3=0.6s/527]
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x403a1788(snprintf) t2=B(sem)@0x401145b0(sem_wait) t3=R@0x11000038(memset) t4=R@0x4039af44(pthread_mutex_lock) t5=B(mutex)@0x4039afa4(pthread_mutex_lock) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(mutex)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) t10=B(mutex)@0x4039afec(pthread_mutex_lock) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=B(join)@0x405ab948(pthread_join) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bbe44(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=R@0x110001a0(memcpy) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=R@0x110001a0(memcpy) t26=B(cond)@0x401bbe44(pthread_cond_wait) t27=R@0x110001a0(memcpy) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=R@0x110001a0(memcpy) t31=B(cond)@0x401bbe44(pthread_cond_wait) t32=R@0x110001a0(memcpy) t33=R@0x11000038(memset) t34=R@0x110000d0(memmove) t35=R@0x11000038(memset) slcb=R@0x40114010(sem_post) t37=R@0x11000038(memset) t39=R@0x11000038(memset)
+[HOLD] t=40s runnable_threads=12 vk_calls=10664 heap_live_mb=64.2+319.2fh input_events=0 frames=0 fps=0.00 god=off thr=[t32=1.6s/425 t27=1.6s/426 t34=0.8s/396 t35=0.8s/411 t39=0.8s/360 t30=0.8s/424]
 [STATE] st=0x0(0) f89c=0 fb28=0 f8d4=0 p1920=0x405c7228 f8cc=0 f8d0=0 objcnt=4294967295 objarr=0x0 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=0 prog=0 tgt=256 e770=3
-[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x403a1788(snprintf) t2=B(sem)@0x401145b0(sem_wait) t3=B(join)@0x405ab948(pthread_join) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(mutex)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=R@0x4039af44(pthread_mutex_lock) t9=B(mutex)@0x4039afa4(pthread_mutex_lock) t10=B(mutex)@0x4039afec(pthread_mutex_lock) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=B(join)@0x405ab948(pthread_join) t17=R@0x110001a0(memcpy) t18=B(cond)@0x40131514(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=B(cond)@0x401bbe44(pthread_cond_wait) t26=R@0x110001a0(memcpy) t27=B(cond)@0x401bbe44(pthread_cond_wait) t28=R@0x110001a0(memcpy) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=B(cond)@0x401bbe44(pthread_cond_wait) t31=R@0x110001a0(memcpy) t32=R@0x110001a0(memcpy) t33=R@0x110000d0(memmove) t34=R@0x11000038(memset) t35=R@0x110001a0(memcpy) t36=R@0x110001a0(memcpy) t37=R@0x110001a0(memcpy) t38=R@0x11000038(memset) t39=R@0x11000038(memset) t40=R@0x11000038(memset) t41=R@0x110000d0(memmove) slcb=R@0x40114010(sem_post) slcb=R@0x40114010(sem_post) slcb=R@0x40114010(sem_post)
-[HOLD] t=52s runnable_threads=18 vk_calls=10820 heap_live_mb=64.2+556.5fh input_events=0 frames=0 fps=0.00 god=off thr=[t31=2.1s/687 t40=1.1s/567 t32=1.0s/686 t34=0.9s/585 t38=0.9s/581 t33=0.9s/221]
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x403a1788(snprintf) t2=B(sem)@0x401145b0(sem_wait) t3=R@0x11000038(memset) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=R@0x4039af5c(pthread_cond_wait) t8=B(mutex)@0x4039af44(pthread_mutex_lock) t9=B(mutex)@0x4039afa4(pthread_mutex_lock) t10=B(mutex)@0x4039afec(pthread_mutex_lock) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=B(join)@0x405ab948(pthread_join) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bbe44(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=R@0x110001a0(memcpy) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=R@0x110001a0(memcpy) t26=B(cond)@0x401bbe44(pthread_cond_wait) t27=R@0x110001a0(memcpy) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=R@0x110001a0(memcpy) t31=B(cond)@0x401bbe44(pthread_cond_wait) t32=R@0x110001a0(memcpy) t33=R@0x11000038(memset) t34=R@0x110000d0(memmove) t35=R@0x110000d0(memmove) t37=R@0x110000d0(memmove) t39=R@0x110000d0(memmove)
+[HOLD] t=50s runnable_threads=15 vk_calls=10742 heap_live_mb=64.2+547.6fh input_events=0 frames=0 fps=0.00 god=off thr=[t27=1.6s/570 t33=1.4s/467 t32=1.3s/569 t25=1.2s/571 t37=0.8s/525 t35=0.6s/486]
 [STATE] st=0x0(0) f89c=0 fb28=0 f8d4=0 p1920=0x405c7228 f8cc=0 f8d0=0 objcnt=4294967295 objarr=0x0 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=0 prog=0 tgt=256 e770=3
-[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x403a1788(snprintf) t2=B(sem)@0x401145b0(sem_wait) t3=B(join)@0x405ab948(pthread_join) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(mutex)@0x4039af5c(pthread_cond_wait) t8=R@0x4039afa4(pthread_mutex_lock) t9=B(mutex)@0x4039afa4(pthread_mutex_lock) t10=B(mutex)@0x4039afec(pthread_mutex_lock) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=B(join)@0x405ab948(pthread_join) t17=R@0x110001a0(memcpy) t18=B(cond)@0x40131514(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=B(cond)@0x401bbe44(pthread_cond_wait) t26=R@0x110001a0(memcpy) t27=B(cond)@0x401bbe44(pthread_cond_wait) t28=R@0x110001a0(memcpy) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=B(cond)@0x401bbe44(pthread_cond_wait) t31=R@0x110001a0(memcpy) t32=R@0x110001a0(memcpy) t33=R@0x11000038(memset) t34=R@0x11000038(memset) t35=R@0x110001a0(memcpy) t36=R@0x110001a0(memcpy) t37=R@0x110001a0(memcpy) t38=R@0x11000038(memset) t39=R@0x11000038(memset) t40=R@0x11000038(memset) t41=R@0x11000038(memset) slcb=R@0x40114010(sem_post) slcb=R@0x40114010(sem_post) slcb=R@0x40114010(sem_post)
-[HOLD] t=62s runnable_threads=8 vk_calls=10918 heap_live_mb=69.1+428.0fh input_events=0 frames=0 fps=0.00 god=off thr=[t34=1.0s/779 t26=1.0s/706 t38=1.0s/789 t32=1.0s/702 t41=0.9s/400 t40=0.9s/756]
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x403a1788(snprintf) t2=B(sem)@0x401145b0(sem_wait) t3=B(join)@0x405ab948(pthread_join) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=R@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(mutex)@0x4039afa4(pthread_mutex_lock) t9=B(mutex)@0x4039af44(pthread_mutex_lock) t10=B(mutex)@0x4039afec(pthread_mutex_lock) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=B(join)@0x405ab948(pthread_join) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bbe44(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=R@0x110001a0(memcpy) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=R@0x110001a0(memcpy) t26=B(cond)@0x401bbe44(pthread_cond_wait) t27=R@0x110001a0(memcpy) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=R@0x110001a0(memcpy) t31=B(cond)@0x401bbe44(pthread_cond_wait) t32=R@0x110001a0(memcpy) t33=R@0x11000038(memset) t34=R@0x110001a0(memcpy) t35=R@0x11000038(memset) t36=R@0x110001a0(memcpy) t37=R@0x11000038(memset) t38=R@0x110001a0(memcpy) t39=R@0x11000038(memset) t40=R@0x110000d0(memmove) t41=R@0x11000038(memset)
+[HOLD] t=60s runnable_threads=18 vk_calls=10872 heap_live_mb=64.2+534.9fh input_events=0 frames=0 fps=0.00 god=off thr=[t32=2.2s/702 t30=1.1s/701 t25=1.0s/704 t40=0.8s/193 t33=0.8s/600 t37=0.8s/658]
 [STATE] st=0x0(0) f89c=0 fb28=0 f8d4=0 p1920=0x405c7228 f8cc=0 f8d0=0 objcnt=4294967295 objarr=0x0 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=0 prog=0 tgt=256 e770=3
-[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x403a1788(snprintf) t2=B(sem)@0x401145b0(sem_wait) slcb=R@0x40114010(sem_post) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=R@0x4039af44(pthread_mutex_lock) t10=B(mutex)@0x4039afec(pthread_mutex_lock) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=B(join)@0x405ab948(pthread_join) t17=R@0x110001a0(memcpy) t18=B(cond)@0x40131514(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=B(cond)@0x401bbe44(pthread_cond_wait) slcb=R@0x40114010(sem_post) t27=B(cond)@0x401bbe44(pthread_cond_wait) slcb=R@0x40114010(sem_post) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=B(cond)@0x401bbe44(pthread_cond_wait) t35=R@0x110001a0(memcpy) t36=R@0x110001a0(memcpy) t37=R@0x110001a0(memcpy)
-[HOLD] t=72s runnable_threads=7 vk_calls=10918 heap_live_mb=69.1+404.9fh input_events=0 frames=0 fps=0.00 god=off thr=[t10=3.5s/2491 t9=1.5s/1476 t5=1.4s/1475 t4=1.0s/1135 t6=0.9s/1046 t7=0.4s/922]
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=R@0x403a1788(snprintf) t2=B(sem)@0x401145b0(sem_wait) t3=B(join)@0x405ab948(pthread_join) t4=R@0x4039af44(pthread_mutex_lock) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(mutex)@0x4039af5c(pthread_cond_wait) t7=B(mutex)@0x4039afa4(pthread_mutex_lock) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) t10=B(mutex)@0x4039afec(pthread_mutex_lock) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=B(join)@0x405ab948(pthread_join) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bbe44(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=R@0x110001a0(memcpy) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=R@0x110001a0(memcpy) t26=B(cond)@0x401bbe44(pthread_cond_wait) t27=R@0x110001a0(memcpy) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=R@0x11000318(strncmp) t31=B(cond)@0x401bbe44(pthread_cond_wait) t33=R@0x110001a0(memcpy) t34=R@0x110001a0(memcpy) t35=R@0x11000038(memset) t36=R@0x110001a0(memcpy) t37=R@0x110000d0(memmove) t38=R@0x110001a0(memcpy) t39=R@0x110000d0(memmove) t40=R@0x11000038(memset) t41=R@0x11000038(memset) slcb=R@0x40114010(sem_post) slcb=R@0x40114010(sem_post) slcb=R@0x40114010(sem_post)
+[HOLD] t=70s runnable_threads=8 vk_calls=10918 heap_live_mb=64.2+435.2fh input_events=0 frames=0 fps=0.00 god=off thr=[t10=1.4s/1088 t35=1.0s/795 t40=1.0s/387 t37=0.9s/864 t41=0.9s/365 t33=0.8s/733]
 [STATE] st=0x0(0) f89c=0 fb28=0 f8d4=0 p1920=0x405c7228 f8cc=0 f8d0=0 objcnt=4294967295 objarr=0x0 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=0 prog=0 tgt=256 e770=3
-[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x403a1788(snprintf) t2=B(sem)@0x401145b0(sem_wait) t4=R@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) t10=B(mutex)@0x4039afec(pthread_mutex_lock) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=B(join)@0x405ab948(pthread_join) t17=B(cond)@0x4050aab4(pthread_cond_wait) t18=B(cond)@0x40131514(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=B(cond)@0x401bbe44(pthread_cond_wait) slcb=R@0x40114010(sem_post) t27=B(cond)@0x401bbe44(pthread_cond_wait) slcb=R@0x40114010(sem_post) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=B(cond)@0x401bbe44(pthread_cond_wait) slcb=R@0x40114010(sem_post) t35=R@0x110001a0(memcpy) t36=R@0x110001a0(memcpy) t37=R@0x110001a0(memcpy)
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x403a1788(snprintf) t2=B(sem)@0x401145b0(sem_wait) slcb=R@0x40114010(sem_post) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=R@0x4039af44(pthread_mutex_lock) t10=B(mutex)@0x4039afec(pthread_mutex_lock) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=B(join)@0x405ab948(pthread_join) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bbe44(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=R@0x110001a0(memcpy) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) slcb=R@0x40114010(sem_post) t26=B(cond)@0x401bbe44(pthread_cond_wait) slcb=R@0x40114010(sem_post) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t31=B(cond)@0x401bbe44(pthread_cond_wait) t34=R@0x110001a0(memcpy) t36=R@0x110001a0(memcpy) t38=R@0x110001a0(memcpy)
 [WAITL] holding t1 before level init (poll #1, obj=0x0/0x0/0x0, objarr=0x0, ack=0, done=False, world_init=False, world_seq=False, terrain_detail=False)
+[HOLD] t=80s runnable_threads=3 vk_calls=10918 heap_live_mb=64.2+402.4fh input_events=0 frames=0 fps=0.00 god=off thr=[t10=3.1s/2519 t7=1.4s/1330 t4=1.3s/1484 t6=1.1s/1227 t9=0.9s/1417 t5=0.6s/851]
+[STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x405c7228 f8cc=0 f8d0=0 objcnt=4294967295 objarr=0x0 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=0 prog=0 tgt=256 e770=3
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x402e6d34(memset) t2=B(sem)@0x401145b0(sem_wait) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=B(join)@0x405ab948(pthread_join) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bbe44(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=B(cond)@0x403d292c(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t26=B(cond)@0x401bbe44(pthread_cond_wait) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t31=B(cond)@0x401bbe44(pthread_cond_wait) t34=R@0x110001a0(memcpy) t36=R@0x110001a0(memcpy) t38=R@0x110001a0(memcpy)
 [WAITL] loader manager at ObjStructure step 0x39c8dc (t=t16)
-[HOLD] t=82s runnable_threads=1 vk_calls=11403 heap_live_mb=69.1+458.8fh input_events=0 frames=0 fps=0.00 god=off thr=[t16=2.4s/16811 t32=0.7s/19954 t10=0.7s/19028 t26=0.6s/16311 t31=0.6s/16421 t3=0.5s/16139]
+[HOLD] t=90s runnable_threads=5 vk_calls=11403 heap_live_mb=64.3+409.6fh input_events=0 frames=0 fps=0.00 god=off thr=[t16=1.8s/16272 t25=0.7s/16441 t3=0.7s/15890 t30=0.7s/16208 t32=0.7s/16068 t10=0.6s/17952]
 [STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x405c7228 f8cc=0 f8d0=0 objcnt=4294967295 objarr=0x0 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=0 prog=0 tgt=256 e770=3
-[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x402e6d34(memset) t2=B(sem)@0x401145b0(sem_wait) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=R@0x110000d0(memmove) t17=B(cond)@0x403d292c(pthread_cond_wait) t18=B(cond)@0x40131514(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=B(cond)@0x401bbe44(pthread_cond_wait) t27=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=B(cond)@0x401bbe44(pthread_cond_wait)
-[HOLD] t=92s runnable_threads=5 vk_calls=11404 heap_live_mb=69.1+385.5fh input_events=0 frames=0 fps=0.00 god=off thr=[t16=4.8s/26091 t28=0.5s/30123 t3=0.5s/29213 t26=0.5s/29345 t10=0.4s/29959 t31=0.4s/26932]
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x402e6d34(memset) t2=B(sem)@0x401145b0(sem_wait) t3=R@0x11000398(memcmp) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) t10=R@0x11000398(memcmp) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=R@0x110001a0(memcpy) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bbe44(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=B(cond)@0x403d292c(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t26=B(cond)@0x401bbe44(pthread_cond_wait) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=R@0x110001a0(memcpy) t31=B(cond)@0x401bbe44(pthread_cond_wait) t32=R@0x110001a0(memcpy)
+[WAITL] holding t1 before level init (poll #20, obj=0x93e5c400/0x93e5da10/0x942b36f0, objarr=0x93b10cc0, ack=0, done=False, world_init=False, world_seq=False, terrain_detail=False)
+[HOLD] t=101s runnable_threads=5 vk_calls=11403 heap_live_mb=64.3+328.4fh input_events=0 frames=0 fps=0.00 god=off thr=[t16=3.9s/25729 t27=0.7s/29991 t3=0.6s/29155 t25=0.6s/29475 t10=0.6s/29954 t32=0.6s/28360]
 [STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x405c7228 f8cc=0 f8d0=0 objcnt=4294967295 objarr=0x0 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=0 prog=0 tgt=256 e770=3
-[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x402e6d34(memset) t2=B(sem)@0x401145b0(sem_wait) slcb=R@0x40114010(sem_post) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) slcb=R@0x40114010(sem_post) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=R@0x11000398(memcmp) t17=R@0x110000d0(memmove) t18=B(cond)@0x40131514(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=B(cond)@0x401bbe44(pthread_cond_wait) slcb=R@0x40114010(sem_post) t27=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=B(cond)@0x401bbe44(pthread_cond_wait)
-[WAITL] holding t1 before level init (poll #20, obj=0x961eaa00/0x93f23750/0x9607ff70, objarr=0x96024450, ack=1, done=False, world_init=False, world_seq=False, terrain_detail=False)
-[HOLD] t=102s runnable_threads=5 vk_calls=11404 heap_live_mb=69.1+476.5fh input_events=0 frames=0 fps=0.00 god=off thr=[t3=4.9s/29239 t16=1.4s/26721 t17=0.9s/4730 qsort=0.1s/18581 t2=0.0s/1527 slcb=0.0s/2609]
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x402e6d34(memset) t2=B(sem)@0x401145b0(sem_wait) slcb=R@0x40114010(sem_post) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) slcb=R@0x40114010(sem_post) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=R@0x40146020(qsort) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bbe44(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=R@0x403d292c(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) slcb=R@0x40114010(sem_post) t26=B(cond)@0x401bbe44(pthread_cond_wait) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t31=B(cond)@0x401bbe44(pthread_cond_wait)
+[HOLD] t=112s runnable_threads=5 vk_calls=11404 heap_live_mb=64.3+481.3fh input_events=0 frames=0 fps=0.00 god=off thr=[t16=3.9s/26698 t3=2.7s/29166 t20=1.0s/4699 qsort=0.2s/16309 t2=0.1s/1788 slcb=0.0s/3037]
 [STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x405c7228 f8cc=0 f8d0=0 objcnt=4294967295 objarr=0x0 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=0 prog=0 tgt=256 e770=3
-[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x402e6d34(memset) t2=B(sem)@0x401145b0(sem_wait) qsort=R@0x4052ac18 t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) slcb=R@0x40114010(sem_post) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=R@0x11000398(memcmp) t17=B(qsort)@0x405007ec(qsort) t18=B(cond)@0x40131514(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=B(cond)@0x401bbe44(pthread_cond_wait) slcb=R@0x40114010(sem_post) t27=B(cond)@0x401bbe44(pthread_cond_wait) slcb=R@0x40114010(sem_post) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=B(cond)@0x401bbe44(pthread_cond_wait)
-[WAITL] world thread finished 0x404a2144 (t=t17); park cells / terrain init built
-[WAITL] world thread finished its whole init sequence (t=t17)
-[HOLD] t=112s runnable_threads=7 vk_calls=11452 heap_live_mb=69.1+638.0fh input_events=0 frames=0 fps=0.00 god=off thr=[t16=3.3s/27412 t17=2.2s/4877 t3=0.9s/29316 t10=0.9s/30048 t31=0.8s/27008 t26=0.8s/29419]
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x402e6d34(memset) t2=B(sem)@0x401145b0(sem_wait) slcb=R@0x40114010(sem_post) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) slcb=R@0x40114010(sem_post) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=R@0x11000398(memcmp) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bbe44(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=R@0x404ff0e4(pthread_create) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) slcb=R@0x40114010(sem_post) t26=B(cond)@0x401bbe44(pthread_cond_wait) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t31=B(cond)@0x401bbe44(pthread_cond_wait)
+[WAITL] world thread finished 0x404a2144 (t=t20); park cells / terrain init built
+[WAITL] world thread finished its whole init sequence (t=t20)
+[THUNKPROF] total_s: vkCmdCopyBufferToImage=16.2s/50x, qsort=2.6s/772x, memcpy=1.4s/170737x, Queue.Enqueue=0.7s/3121x, AAssetManager_open=0.6s/576x, memset=0.6s/24777x, vkMapMemory=0.6s/19x, vkWaitForFences=0.6s/58x, memcmp=0.4s/81893x, snprintf=0.4s/3269x, vkCreateGraphicsPipelines=0.3s/943x, memmove=0.2s/7605x, pthread_mutex_lock=0.2s/7179x, fopen=0.2s/135x, pthread_mutex_unlock=0.2s/7184x
+[HOLD] t=122s runnable_threads=6 vk_calls=11452 heap_live_mb=64.3+628.6fh input_events=0 frames=0 fps=0.00 god=off thr=[t16=3.0s/27349 t3=2.7s/29196 t20=2.0s/4804 t10=0.3s/29975 t30=0.3s/26941 t25=0.2s/29484]
 [STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x405c7228 f8cc=0 f8d0=0 objcnt=4294967295 objarr=0x0 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=0 prog=0 tgt=256 e770=3
-[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x402e6d34(memset) t2=R@0x401145b0(sem_wait) t3=R@0x110001a0(memcpy) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) t10=R@0x110001a0(memcpy) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=R@0x40160e8c(acosf) t17=R@0x110001a0(memcpy) t18=B(cond)@0x40131514(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=B(cond)@0x401bbe44(pthread_cond_wait) t26=R@0x110001a0(memcpy) t27=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=B(cond)@0x401bbe44(pthread_cond_wait) t31=R@0x110001a0(memcpy)
-[WAITL] holding t1 before level init (poll #40, obj=0x961eaa00/0x93f23750/0x9607ff70, objarr=0x96024450, ack=1, done=False, world_init=True, world_seq=True, terrain_detail=False)
-[HOLD] t=122s runnable_threads=1 vk_calls=11812 heap_live_mb=69.1+1211.2fh input_events=0 frames=0 fps=0.00 god=off thr=[t16=1.9s/28978 t26=1.6s/30238 t31=1.6s/27828 t3=1.5s/30335 t17=1.5s/5900 t10=1.5s/30860]
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x402e6d34(memset) t2=B(sem)@0x401145b0(sem_wait) t3=R@0x110001a0(memcpy) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) t10=R@0x110001a0(memcpy) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=R@0x110001a0(memcpy) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bbe44(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=R@0x110001a0(memcpy) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=R@0x110001a0(memcpy) t26=B(cond)@0x401bbe44(pthread_cond_wait) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=R@0x110001a0(memcpy) t31=B(cond)@0x401bbe44(pthread_cond_wait)
+[WAITL] holding t1 before level init (poll #40, obj=0x93e5c400/0x93e5da10/0x942b36f0, objarr=0x93b10cc0, ack=1, done=False, world_init=True, world_seq=True, terrain_detail=False)
+[HOLD] t=132s runnable_threads=6 vk_calls=11614 heap_live_mb=64.3+699.3fh input_events=0 frames=0 fps=0.00 god=off thr=[t25=2.0s/29675 t3=1.9s/29388 t30=1.9s/27133 t20=1.9s/4996 t10=1.9s/30167 t16=0.1s/27541]
 [STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x405c7228 f8cc=0 f8d0=0 objcnt=4294967295 objarr=0x0 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=0 prog=0 tgt=256 e770=3
-[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x402e6d34(memset) t2=B(sem)@0x401145b0(sem_wait) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=R@0x11000398(memcmp) t18=B(cond)@0x40131514(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=B(cond)@0x401bbe44(pthread_cond_wait) t27=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=B(cond)@0x401bbe44(pthread_cond_wait)
-[HOLD] t=132s runnable_threads=3 vk_calls=20216 heap_live_mb=104.2+463.2fh input_events=0 frames=0 fps=0.00 god=off thr=[t16=6.6s/29875 t3=3.1s/30705 t2=0.1s/2160 slcb=0.0s/3661 t1=0.0s/175 t9=0.0s/1483]
-[STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x405c7228 f8cc=0 f8d0=0 objcnt=4294967295 objarr=0x0 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=0 prog=0 tgt=256 e770=3
-[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x402e6d34(memset) t2=B(sem)@0x401145b0(sem_wait) t3=R@0x4044a8b8(frexp) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) slcb=R@0x40114010(sem_post) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=R@0x40188358(sincos) t18=B(cond)@0x40131514(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=B(cond)@0x401bbe44(pthread_cond_wait) t27=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=B(cond)@0x401bbe44(pthread_cond_wait)
-[WAITL] holding t1 before level init (poll #60, obj=0x961eaa00/0x93f23750/0x9607ff70, objarr=0x96024450, ack=1, done=False, world_init=True, world_seq=True, terrain_detail=False)
-[HOLD] t=142s runnable_threads=5 vk_calls=20216 heap_live_mb=104.2+463.2fh input_events=0 frames=0 fps=0.00 god=off thr=[t16=5.1s/30421 t3=4.6s/31252 t2=0.2s/2547 slcb=0.0s/4172 t1=0.0s/185 t9=0.0s/1483]
-[STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x405c7228 f8cc=0 f8d0=0 objcnt=4294967295 objarr=0x0 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=0 prog=0 tgt=256 e770=3
-[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x402e6d34(memset) t2=B(sem)@0x401145b0(sem_wait) t3=R@0x4044abc8(ldexp) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) slcb=R@0x40114010(sem_post) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=R@0x40188358(sincos) slcb=R@0x40114010(sem_post) t18=B(cond)@0x40131514(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=B(cond)@0x401bbe44(pthread_cond_wait) slcb=R@0x40114010(sem_post) t27=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=B(cond)@0x401bbe44(pthread_cond_wait)
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x402e6d34(memset) t2=B(sem)@0x401145b0(sem_wait) t3=R@0x110001a0(memcpy) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) t10=R@0x110001a0(memcpy) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=R@0x11000398(memcmp) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bbe44(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=R@0x110001a0(memcpy) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=R@0x110001a0(memcpy) t26=B(cond)@0x401bbe44(pthread_cond_wait) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=R@0x110001a0(memcpy) t31=B(cond)@0x401bbe44(pthread_cond_wait)
 [WAITL] loader manager entering terrain-detail loader 0x404f8d50 (t=t16)
-[WAITL] terrain-detail loader returned (t=t16); height grid [0x4537a760]=0x920fdc50
-[HOLD] t=152s runnable_threads=1 vk_calls=26364 heap_live_mb=104.2+463.8fh input_events=0 frames=0 fps=0.00 god=off thr=[t16=6.8s/31112 t3=2.2s/31513 t5=0.3s/1499 t9=0.3s/1500 t2=0.1s/2883 slcb=0.0s/4652]
+[WAITL] terrain-detail loader returned (t=t16); height grid [0x4537a760]=0x9ebc6890
+[HOLD] t=142s runnable_threads=4 vk_calls=26387 heap_live_mb=99.4+463.4fh input_events=0 frames=0 fps=0.00 god=off thr=[t16=6.6s/29426 t3=0.8s/30358 t30=0.4s/27817 t20=0.4s/5889 t7=0.4s/1347 t4=0.4s/1501]
 [STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x405c7228 f8cc=0 f8d0=0 objcnt=4294967295 objarr=0x0 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=0 prog=0 tgt=256 e770=3
-[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x402e6d34(memset) t2=B(sem)@0x401145b0(sem_wait) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=R@0x403a3b8c(logf) t18=B(cond)@0x40131514(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t20=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=B(cond)@0x401bbe44(pthread_cond_wait) t27=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=B(cond)@0x401bbe44(pthread_cond_wait)
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(sleep)@0x402e6d34(memset) t2=B(sem)@0x401145b0(sem_wait) slcb=R@0x40114010(sem_post) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) slcb=R@0x40114010(sem_post) t11=B(cond)@0x4050f54c(pthread_cond_wait) t12=B(cond)@0x4050f54c(pthread_cond_wait) t13=B(cond)@0x4050f54c(pthread_cond_wait) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x4050f66c(pthread_cond_wait) t16=R@0x401ee074(sprintf) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bbe44(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) slcb=R@0x40114010(sem_post) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t26=B(cond)@0x401bbe44(pthread_cond_wait) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t31=B(cond)@0x401bbe44(pthread_cond_wait)
 [WAITL] loader manager reached its normal exit (t=t16)
-[WAITL] loader ready (done=True, obj=0x961eaa00/0x93f23750/0x9607ff70, objarr=0x96024450, ack=1, world_init=True, world_seq=True, terrain_detail=True) after 74 wait(s); proceeding to level init
+[WAITL] loader ready (done=True, obj=0x93e5c400/0x93e5da10/0x942b36f0, objarr=0x93b10cc0, ack=1, world_init=True, world_seq=True, terrain_detail=True) after 55 wait(s); proceeding to level init
 [RAMP] start completed prog=0 tgt=256
-[FPS] FPSLOG presents=3 fps=0.01 frame_ms=77187.5
+[INPUT] scripted tap delay elapsed, first tap at (1212,80)
+[FPS] FPSLOG presents=3 fps=0.01 frame_ms=72211.0
 [RAMP] tick#1 phase=ramp prog=0 tgt=256 max=0 evvar=0 st=0x0 cur=0x0 act=0x444fd250
+[PROF] frames=4 wall=70714.175ms guest=44925.602 bridge=9014.605 sync=575.346 gpu=0.000 ms | top CPU: vkCmdCopyBufferToImage(15890.6ms,178/f) vkMapMemory(835.1ms,10/f) vkQueueSubmit(735.9ms,87/f) vkWaitForFences(379.2ms,86/f) vkUpdateDescriptorSets(179.4ms,1180/f) vkUnmapMemory(132.4ms,8/f)
 [WAITL] re-entry 0x2e6d34 #1 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
 [RAMP] tick#2 phase=ramp prog=16 tgt=256 max=16 evvar=0 st=0x0 cur=0x0 act=0x444fd250
 [RAMP] tick#3 phase=ramp prog=32 tgt=256 max=32 evvar=0 st=0x0 cur=0x0 act=0x444fd250
@@ -77,431 +81,226 @@
 [RAMP] tick#5 phase=ramp prog=64 tgt=256 max=64 evvar=0 st=0x0 cur=0x0 act=0x444fd250
 [WAITL] re-entry 0x2e6d34 #3 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
 [RAMP] tick#6 phase=ramp prog=88 tgt=256 max=88 evvar=0 st=0x0 cur=0x0 act=0x444fd250
+[FPS] FPSLOG presents=9 fps=1.18 frame_ms=849.0
 [RAMP] tick#7 phase=ramp prog=104 tgt=256 max=104 evvar=0 st=0x0 cur=0x0 act=0x444fd250
 [WAITL] re-entry 0x2e6d34 #4 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
 [RAMP] tick#8 phase=ramp prog=128 tgt=256 max=128 evvar=0 st=0x0 cur=0x0 act=0x444fd250
 [WAITL] re-entry 0x2e6d34 #5 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
 [WAITL] re-entry 0x2e6d34 #6 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
 [WAITL] re-entry 0x2e6d34 #7 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
-[RAMP] tick#14 phase=drain prog=256 tgt=256 max=256 evvar=0 st=0x0 cur=0x0 act=0x444fd250
-[RAMP] tick#15 phase=drain prog=256 tgt=256 max=256 evvar=0 st=0x0 cur=0x0 act=0x444fd250
 [WAITL] re-entry 0x2e6d34 #8 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
-[RAMP] tick#16 phase=drain prog=224 tgt=0 max=256 evvar=5 st=0x0 cur=0x0 act=0x444fd250
-[RAMP] tick#17 phase=drain prog=208 tgt=0 max=256 evvar=5 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] tick#16 phase=ramp prog=256 tgt=256 max=256 evvar=0 st=0x0 cur=0x0 act=0x444fd250
 [WAITL] re-entry 0x2e6d34 #9 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
-[RAMP] tick#18 phase=drain prog=176 tgt=0 max=256 evvar=5 st=0x0 cur=0x0 act=0x444fd250
-[RAMP] tick#19 phase=drain prog=160 tgt=0 max=256 evvar=5 st=0x0 cur=0x0 act=0x444fd250
 [WAITL] re-entry 0x2e6d34 #10 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
-[RAMP] tick#20 phase=drain prog=128 tgt=0 max=256 evvar=5 st=0x0 cur=0x0 act=0x444fd250
-[FPS] FPSLOG presents=23 fps=3.89 frame_ms=257.1
-[RAMP] tick#21 phase=drain prog=112 tgt=0 max=256 evvar=5 st=0x0 cur=0x0 act=0x444fd250
+[PROF] frames=22 wall=288.982ms guest=188.175 bridge=15.754 sync=2.709 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(65.8ms,151/f) vkCmdBeginRenderPass(39.5ms,40/f) vkCmdSetViewport(36.6ms,75/f) vkWaitForFences(32.1ms,2/f) vkCmdSetScissor(18.5ms,75/f) vkCmdBindVertexBuffers(16.7ms,43/f)
 [WAITL] re-entry 0x2e6d34 #11 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
-[RAMP] tick#22 phase=drain prog=80 tgt=0 max=256 evvar=5 st=0x0 cur=0x0 act=0x444fd250
-[RAMP] tick#23 phase=drain prog=64 tgt=0 max=256 evvar=5 st=0x0 cur=0x0 act=0x444fd250
 [WAITL] re-entry 0x2e6d34 #12 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
-[RAMP] tick#24 phase=drain prog=32 tgt=0 max=256 evvar=5 st=0x0 cur=0x0 act=0x444fd250
-[RAMP] tick#25 phase=drain prog=16 tgt=0 max=256 evvar=5 st=0x0 cur=0x0 act=0x444fd250
-[RAMP] NONZERO EVENT w0=0x5 after 25 ticks prog=0 tgt=0 evvar=5 st=0x0 cur=0x0 act=0x444fd250 -> ramp forcing OFF
-[RAMP] event 5 with cur=0 -> redirect st 5 -> 0x12 (native menu state handler)
-[RAMP] native menu state 0x12 executing SetScreen(0x444fb0a8)
-[RAMP] cleared p1920=0 after menu state 0x12; cur=0x444fb0a8 act=0x444fb0a8 fb30=1
-[MENU_FIX] delayed patch 0x402ed458: 0xaa0803e0 -> 0x14000272 (tb flushed)
-[MENU_FIX] delayed patch 0x402eddd8: 0x34008609 -> 0x14000012 (tb flushed)
-[MENU_FIX] delayed MENU_FIX active with current_screen=0x444fb0a8; flag8b4=0 p1920=0 locked per outer pass
+[HOLD] t=152s runnable_threads=5 vk_calls=54185 heap_live_mb=99.4+470.9fh input_events=0 frames=0 fps=0.00 god=off thr=[t1=4.2s/409 t12=1.3s/221 t11=1.2s/230 t16=0.9s/29428 t13=0.5s/240 t2=0.3s/2369]
+[STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x43060648 f8cc=0 f8d0=0 objcnt=8 objarr=0x430ae778 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=1 prog=256 tgt=256 e770=3
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=R@0x403c9ecc(pthread_mutex_lock) t2=B(sem)@0x401145b0(sem_wait) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(mutex)@0x4039afa4(pthread_mutex_lock) t11=R@0x110001a0(memcpy) t12=R@0x110001a0(memcpy) t13=R@0x11000038(memset) t14=R@0x11000038(memset) t15=B(cond)@0x4050f66c(pthread_cond_wait) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bc19c(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t26=B(cond)@0x401bbe44(pthread_cond_wait) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t31=B(cond)@0x401bbe44(pthread_cond_wait)
 [WAITL] re-entry 0x2e6d34 #13 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
 [WAITL] re-entry 0x2e6d34 #14 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
 [WAITL] re-entry 0x2e6d34 #15 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
-[HOLD] t=162s runnable_threads=7 vk_calls=61181 heap_live_mb=104.2+472.2fh input_events=0 frames=1 fps=0.10 god=off thr=[t1=4.9s/700 t16=1.5s/31164 t13=0.6s/467 t12=0.5s/489 t11=0.5s/489 t14=0.4s/486]
-[STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x0 f8cc=0 f8d0=0 objcnt=10 objarr=0x430ae778 cur=0x444fb0a8 cur_t=8 t940=8 t998=8 f8b4=0 prog=0 tgt=0 e770=3
-[HOLD]   threads: main=B(idle)@0x190000000(write) t1=R@0x404f6b94(pthread_mutex_lock) t2=B(sem)@0x401145b0(sem_wait) slcb=R@0x40114010(sem_post) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) slcb=R@0x40114010(sem_post) t11=R@0x110001a0(memcpy) t12=R@0x110001a0(memcpy) t13=B(mutex)@0x404f3ee0(pthread_mutex_lock) t14=R@0x110001a0(memcpy) t15=B(cond)@0x40163b70(pthread_cond_wait) slcb=R@0x40114010(sem_post) t18=B(cond)@0x40131514(pthread_cond_wait) t19=B(cond)@0x401bc19c(pthread_cond_wait) t20=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=B(cond)@0x401bbe44(pthread_cond_wait) t27=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=B(cond)@0x401bbe44(pthread_cond_wait)
 [WAITL] re-entry 0x2e6d34 #16 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
+[RAMP] tick#32 phase=ramp prog=256 tgt=256 max=256 evvar=0 st=0x0 cur=0x0 act=0x444fd250
 [WAITL] re-entry 0x2e6d34 #17 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
 [WAITL] re-entry 0x2e6d34 #18 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
 [WAITL] re-entry 0x2e6d34 #19 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
 [WAITL] re-entry 0x2e6d34 #20 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
-[INPUT] Java -> onTouchEventNative action=0x0 pointers=[(0, 741.0, 465.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 741.0
-[INPUT] motion.getRawY(I)F -> 465.0
-[INPUT] motion.getAxisValue(II)F -> 741.0
-[INPUT] motion.getAxisValue(II)F -> 465.0
-[INPUT] Java -> onTouchEventNative action=0x1 pointers=[(0, 741.0, 465.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 741.0
-[INPUT] motion.getRawY(I)F -> 465.0
-[INPUT] motion.getAxisValue(II)F -> 741.0
-[INPUT] motion.getAxisValue(II)F -> 465.0
-[INPUT] Java -> onTouchEventNative action=0x0 pointers=[(0, 741.0, 465.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 741.0
-[INPUT] motion.getRawY(I)F -> 465.0
-[INPUT] motion.getAxisValue(II)F -> 741.0
-[INPUT] motion.getAxisValue(II)F -> 465.0
-[INPUT] Java -> onTouchEventNative action=0x1 pointers=[(0, 741.0, 465.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 741.0
-[INPUT] motion.getRawY(I)F -> 465.0
-[INPUT] motion.getAxisValue(II)F -> 741.0
-[INPUT] motion.getAxisValue(II)F -> 465.0
-[FPS] FPSLOG presents=53 fps=5.68 frame_ms=176.0
+[FPS] FPSLOG presents=49 fps=7.71 frame_ms=129.7
+[RAMP] tick#48 phase=ramp prog=256 tgt=256 max=256 evvar=0 st=0x0 cur=0x0 act=0x444fd250
+[PROF] frames=52 wall=126.942ms guest=42.862 bridge=13.194 sync=4.702 gpu=0.000 ms | top CPU: vkWaitForFences(116.6ms,1/f) vkCmdBindDescriptorSets(101.0ms,142/f) vkCmdBeginRenderPass(55.1ms,36/f) vkCmdSetViewport(44.7ms,69/f) vkCmdBindVertexBuffers(31.7ms,42/f) vkCmdSetScissor(27.9ms,69/f)
 [POKE] wrote 0xd503201f to 0x313a70 (12s after release) [tb flushed]
-[FPS] FPSLOG presents=95 fps=8.22 frame_ms=121.7
-[INPUT] Java -> onTouchEventNative action=0x0 pointers=[(0, 410.0, 371.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 410.0
-[INPUT] motion.getRawY(I)F -> 371.0
-[INPUT] motion.getAxisValue(II)F -> 410.0
-[INPUT] motion.getAxisValue(II)F -> 371.0
-[INPUT] Java -> onTouchEventNative action=0x1 pointers=[(0, 410.0, 371.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 410.0
-[INPUT] motion.getRawY(I)F -> 371.0
-[INPUT] motion.getAxisValue(II)F -> 410.0
-[INPUT] motion.getAxisValue(II)F -> 371.0
-[INPUT] Java -> onTouchEventNative action=0x0 pointers=[(0, 412.0, 383.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 412.0
-[INPUT] motion.getRawY(I)F -> 383.0
-[INPUT] motion.getAxisValue(II)F -> 412.0
-[INPUT] motion.getAxisValue(II)F -> 383.0
-[INPUT] Java -> onTouchEventNative action=0x1 pointers=[(0, 412.0, 383.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 412.0
-[INPUT] motion.getRawY(I)F -> 383.0
-[INPUT] motion.getAxisValue(II)F -> 412.0
-[INPUT] motion.getAxisValue(II)F -> 383.0
-[HOLD] t=172s runnable_threads=5 vk_calls=114456 heap_live_mb=104.2+472.4fh input_events=8 frames=1 fps=0.00 god=off thr=[t1=4.4s/1376 t14=1.0s/1221 t13=0.8s/1222 t12=0.7s/1264 t11=0.5s/1265 t2=0.4s/3358]
-[STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x0 f8cc=0 f8d0=0 objcnt=2 objarr=0x430ae778 cur=0x444fb0a8 cur_t=8 t940=8 t998=8 f8b4=0 prog=0 tgt=0 e770=3
-[HOLD]   threads: main=B(idle)@0x190000000(pthread_mutex_unlock) t1=R@0x403c9fcc(pthread_mutex_lock) t2=B(sem)@0x401145b0(sem_wait) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=R@0x403b6390(tanhf) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(mutex)@0x4039af44(pthread_mutex_lock) t9=B(mutex)@0x4039afa4(pthread_mutex_lock) t11=R@0x110001a0(memcpy) t12=R@0x110001a0(memcpy) t13=R@0x11000398(memcmp) t14=B(mutex)@0x404dd02c(pthread_mutex_lock) t15=B(cond)@0x4050f66c(pthread_cond_wait) t18=B(cond)@0x40131514(pthread_cond_wait) t19=B(cond)@0x401bc19c(pthread_cond_wait) t20=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t25=B(cond)@0x401bbe44(pthread_cond_wait) t27=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t30=B(cond)@0x401bbe44(pthread_cond_wait)
-[INPUT] Java -> onKeyDownNative keyCode=4
-[INPUT] key.getDeviceId()I -> 0
-[INPUT] key.getSource()I -> 257
-[INPUT] key.getAction()I -> 0
-[INPUT] key.getEventTime()J -> 1798755582405
-[INPUT] key.getDownTime()J -> 1798755582405
-[INPUT] key.getFlags()I -> 0
-[INPUT] key.getMetaState()I -> 0
-[INPUT] key.getModifiers()I -> 0
-[INPUT] key.getRepeatCount()I -> 0
-[INPUT] key.getKeyCode()I -> 4
-[INPUT] key.getScanCode()I -> 0
-[INPUT] key.getUnicodeChar()I -> 0
-[INPUT] Java -> onKeyUpNative keyCode=4
-[INPUT] key.getDeviceId()I -> 0
-[INPUT] key.getSource()I -> 257
-[INPUT] key.getAction()I -> 1
-[INPUT] key.getEventTime()J -> 1798755582599
-[INPUT] key.getDownTime()J -> 1798755582599
-[INPUT] key.getFlags()I -> 0
-[INPUT] key.getMetaState()I -> 0
-[INPUT] key.getModifiers()I -> 0
-[INPUT] key.getRepeatCount()I -> 0
-[INPUT] key.getKeyCode()I -> 4
-[INPUT] key.getScanCode()I -> 0
-[INPUT] key.getUnicodeChar()I -> 0
-[INPUT] Java -> onKeyDownNative keyCode=4
-[INPUT] key.getDeviceId()I -> 0
-[INPUT] key.getSource()I -> 257
-[INPUT] key.getAction()I -> 0
-[INPUT] key.getEventTime()J -> 1798755582748
-[INPUT] key.getDownTime()J -> 1798755582748
-[INPUT] key.getFlags()I -> 0
-[INPUT] key.getMetaState()I -> 0
-[INPUT] key.getModifiers()I -> 0
-[INPUT] key.getRepeatCount()I -> 0
-[INPUT] key.getKeyCode()I -> 4
-[INPUT] key.getScanCode()I -> 0
-[INPUT] key.getUnicodeChar()I -> 0
-[INPUT] Java -> onKeyUpNative keyCode=4
-[INPUT] key.getDeviceId()I -> 0
-[INPUT] key.getSource()I -> 257
-[INPUT] key.getAction()I -> 1
-[INPUT] key.getEventTime()J -> 1798755582885
-[INPUT] key.getDownTime()J -> 1798755582885
-[INPUT] key.getFlags()I -> 0
-[INPUT] key.getMetaState()I -> 0
-[INPUT] key.getModifiers()I -> 0
-[INPUT] key.getRepeatCount()I -> 0
-[INPUT] key.getKeyCode()I -> 4
-[INPUT] key.getScanCode()I -> 0
-[INPUT] key.getUnicodeChar()I -> 0
-[INPUT] Java -> onTouchEventNative action=0x0 pointers=[(0, 498.0, 285.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 498.0
-[INPUT] motion.getRawY(I)F -> 285.0
-[INPUT] motion.getAxisValue(II)F -> 498.0
-[INPUT] motion.getAxisValue(II)F -> 285.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 494.0, 284.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 494.0
-[INPUT] motion.getRawY(I)F -> 284.0
-[INPUT] motion.getAxisValue(II)F -> 494.0
-[INPUT] motion.getAxisValue(II)F -> 284.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 439.0, 288.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 439.0
-[INPUT] motion.getRawY(I)F -> 288.0
-[INPUT] motion.getAxisValue(II)F -> 439.0
-[INPUT] motion.getAxisValue(II)F -> 288.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 413.0, 288.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 413.0
-[INPUT] motion.getRawY(I)F -> 288.0
-[INPUT] motion.getAxisValue(II)F -> 413.0
-[INPUT] motion.getAxisValue(II)F -> 288.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 368.0, 289.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 368.0
-[INPUT] motion.getRawY(I)F -> 289.0
-[INPUT] motion.getAxisValue(II)F -> 368.0
-[INPUT] motion.getAxisValue(II)F -> 289.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 304.0, 292.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 304.0
-[INPUT] motion.getRawY(I)F -> 292.0
-[INPUT] motion.getAxisValue(II)F -> 304.0
-[INPUT] motion.getAxisValue(II)F -> 292.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 233.0, 299.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 233.0
-[INPUT] motion.getRawY(I)F -> 299.0
-[INPUT] motion.getAxisValue(II)F -> 233.0
-[INPUT] motion.getAxisValue(II)F -> 299.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 214.0, 301.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 214.0
-[INPUT] motion.getRawY(I)F -> 301.0
-[INPUT] motion.getAxisValue(II)F -> 214.0
-[INPUT] motion.getAxisValue(II)F -> 301.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 158.0, 306.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 158.0
-[INPUT] motion.getRawY(I)F -> 306.0
-[INPUT] motion.getAxisValue(II)F -> 158.0
-[INPUT] motion.getAxisValue(II)F -> 306.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 140.0, 307.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 140.0
-[INPUT] motion.getRawY(I)F -> 307.0
-[INPUT] motion.getAxisValue(II)F -> 140.0
-[INPUT] motion.getAxisValue(II)F -> 307.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 124.0, 308.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 124.0
-[INPUT] motion.getRawY(I)F -> 308.0
-[INPUT] motion.getAxisValue(II)F -> 124.0
-[INPUT] motion.getAxisValue(II)F -> 308.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 110.0, 308.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 110.0
-[INPUT] motion.getRawY(I)F -> 308.0
-[INPUT] motion.getAxisValue(II)F -> 110.0
-[INPUT] motion.getAxisValue(II)F -> 308.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 78.0, 308.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 78.0
-[INPUT] motion.getRawY(I)F -> 308.0
-[INPUT] motion.getAxisValue(II)F -> 78.0
-[INPUT] motion.getAxisValue(II)F -> 308.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 63.0, 309.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 63.0
-[INPUT] motion.getRawY(I)F -> 309.0
-[INPUT] motion.getAxisValue(II)F -> 63.0
-[INPUT] motion.getAxisValue(II)F -> 309.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 64.0, 309.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 64.0
-[INPUT] motion.getRawY(I)F -> 309.0
-[INPUT] motion.getAxisValue(II)F -> 64.0
-[INPUT] motion.getAxisValue(II)F -> 309.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 66.0, 308.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 66.0
-[INPUT] motion.getRawY(I)F -> 308.0
-[INPUT] motion.getAxisValue(II)F -> 66.0
-[INPUT] motion.getAxisValue(II)F -> 308.0
-[INPUT] Java -> onTouchEventNative action=0x1 pointers=[(0, 66.0, 308.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 66.0
-[INPUT] motion.getRawY(I)F -> 308.0
-[INPUT] motion.getAxisValue(II)F -> 66.0
-[INPUT] motion.getAxisValue(II)F -> 308.0
+[PROF] frames=60 wall=145.889ms guest=46.343 bridge=17.780 sync=3.233 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(30.9ms,170/f) vkCmdBeginRenderPass(25.3ms,60/f) vkCmdSetViewport(19.3ms,94/f) vkWaitForFences(18.2ms,2/f) vkCmdSetScissor(11.7ms,94/f) vkCmdEndRenderPass(10.1ms,60/f)
+[RAMP] tick#64 phase=ramp prog=256 tgt=256 max=256 evvar=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] tick#80 phase=ramp prog=256 tgt=256 max=256 evvar=0 st=0x0 cur=0x0 act=0x444fd250
+[FPS] FPSLOG presents=86 fps=7.40 frame_ms=135.1
+[PROF] frames=90 wall=130.651ms guest=42.222 bridge=14.675 sync=2.485 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(104.0ms,157/f) vkCmdBeginRenderPass(70.9ms,49/f) vkCmdSetViewport(49.7ms,82/f) vkWaitForFences(48.6ms,1/f) vkCmdSetScissor(33.1ms,82/f) vkCmdBindVertexBuffers(29.4ms,42/f)
+[RAMP] tick#96 phase=ramp prog=256 tgt=256 max=256 evvar=0 st=0x0 cur=0x0 act=0x444fd250
+[PROF] frames=102 wall=95.398ms guest=28.588 bridge=10.356 sync=0.765 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(31.0ms,140/f) vkCmdBeginRenderPass(17.9ms,30/f) vkCmdSetViewport(12.6ms,62/f) vkCmdBindVertexBuffers(11.0ms,44/f) vkCmdSetScissor(8.9ms,62/f) vkCmdPushConstants(7.9ms,50/f)
+[HOLD] t=162s runnable_threads=9 vk_calls=120874 heap_live_mb=99.4+480.6fh input_events=0 frames=0 fps=0.00 god=off thr=[t1=5.2s/870 t12=0.5s/830 t11=0.5s/835 t6=0.4s/1418 t14=0.4s/847 t7=0.4s/1525]
+[STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x43060648 f8cc=0 f8d0=0 objcnt=0 objarr=0x430ae778 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=0 prog=256 tgt=256 e770=3
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=R@0x40385404(snprintf) t2=B(sem)@0x401145b0(sem_wait) slcb=R@0x40114010(sem_post) t4=R@0x4039af44(pthread_mutex_lock) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) slcb=R@0x40114010(sem_post) t11=R@0x110001a0(memcpy) t12=R@0x11000038(memset) t13=R@0x110001a0(memcpy) t14=R@0x110001a0(memcpy) t15=B(cond)@0x4050f66c(pthread_cond_wait) slcb=R@0x40114010(sem_post) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bc19c(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t26=B(cond)@0x401bbe44(pthread_cond_wait) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t31=B(cond)@0x401bbe44(pthread_cond_wait)
+[RAMP] tick#112 phase=ramp prog=256 tgt=256 max=256 evvar=0 st=0x0 cur=0x0 act=0x444fd250
 [POKE] wrote 0x1 to 0x30560f0 (20s after release)
-[INPUT] Java -> onTouchEventNative action=0x0 pointers=[(0, 536.0, 223.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 536.0
-[INPUT] motion.getRawY(I)F -> 223.0
-[INPUT] motion.getAxisValue(II)F -> 536.0
-[INPUT] motion.getAxisValue(II)F -> 223.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 535.0, 223.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 535.0
-[INPUT] motion.getRawY(I)F -> 223.0
-[INPUT] motion.getAxisValue(II)F -> 535.0
-[INPUT] motion.getAxisValue(II)F -> 223.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 534.0, 223.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 534.0
-[INPUT] motion.getRawY(I)F -> 223.0
-[INPUT] motion.getAxisValue(II)F -> 534.0
-[INPUT] motion.getAxisValue(II)F -> 223.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 525.0, 224.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 525.0
-[INPUT] motion.getRawY(I)F -> 224.0
-[INPUT] motion.getAxisValue(II)F -> 525.0
-[INPUT] motion.getAxisValue(II)F -> 224.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 510.0, 227.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 510.0
-[INPUT] motion.getRawY(I)F -> 227.0
-[INPUT] motion.getAxisValue(II)F -> 510.0
-[INPUT] motion.getAxisValue(II)F -> 227.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 500.0, 229.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 500.0
-[INPUT] motion.getRawY(I)F -> 229.0
-[INPUT] motion.getAxisValue(II)F -> 500.0
-[INPUT] motion.getAxisValue(II)F -> 229.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 467.0, 235.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 467.0
-[INPUT] motion.getRawY(I)F -> 235.0
-[INPUT] motion.getAxisValue(II)F -> 467.0
-[INPUT] motion.getAxisValue(II)F -> 235.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 389.0, 252.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 389.0
-[INPUT] motion.getRawY(I)F -> 252.0
-[INPUT] motion.getAxisValue(II)F -> 389.0
-[INPUT] motion.getAxisValue(II)F -> 252.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 329.0, 266.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 329.0
-[INPUT] motion.getRawY(I)F -> 266.0
-[INPUT] motion.getAxisValue(II)F -> 329.0
-[INPUT] motion.getAxisValue(II)F -> 266.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 177.0, 289.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 177.0
-[INPUT] motion.getRawY(I)F -> 289.0
-[INPUT] motion.getAxisValue(II)F -> 177.0
-[INPUT] motion.getAxisValue(II)F -> 289.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 150.0, 293.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 150.0
-[INPUT] motion.getRawY(I)F -> 293.0
-[INPUT] motion.getAxisValue(II)F -> 150.0
-[INPUT] motion.getAxisValue(II)F -> 293.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 142.0, 294.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 142.0
-[INPUT] motion.getRawY(I)F -> 294.0
-[INPUT] motion.getAxisValue(II)F -> 142.0
-[INPUT] motion.getAxisValue(II)F -> 294.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 140.0, 294.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 140.0
-[INPUT] motion.getRawY(I)F -> 294.0
-[INPUT] motion.getAxisValue(II)F -> 140.0
-[INPUT] motion.getAxisValue(II)F -> 294.0
-[INPUT] Java -> onTouchEventNative action=0x1 pointers=[(0, 140.0, 294.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 140.0
-[INPUT] motion.getRawY(I)F -> 294.0
-[INPUT] motion.getAxisValue(II)F -> 140.0
-[INPUT] motion.getAxisValue(II)F -> 294.0
-[INPUT] Java -> onTouchEventNative action=0x0 pointers=[(0, 431.0, 239.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 431.0
-[INPUT] motion.getRawY(I)F -> 239.0
-[INPUT] motion.getAxisValue(II)F -> 431.0
-[INPUT] motion.getAxisValue(II)F -> 239.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 431.0, 238.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 431.0
-[INPUT] motion.getRawY(I)F -> 238.0
-[INPUT] motion.getAxisValue(II)F -> 431.0
-[INPUT] motion.getAxisValue(II)F -> 238.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 400.0, 236.0)]
-[INPUT] motion.getPointerId(I)I -> 0
-[INPUT] motion.getToolType(I)I -> 1
-[INPUT] motion.getRawX(I)F -> 400.0
-[INPUT] motion.getRawY(I)F -> 236.0
-[INPUT] motion.getAxisValue(II)F -> 400.0
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 386.0, 236.0)]
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 368.0, 235.0)]
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 347.0, 231.0)]
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 338.0, 229.0)]
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 330.0, 226.0)]
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 301.0, 218.0)]
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 291.0, 215.0)]
-[INPUT] Java -> onTouchEventNative action=0x1 pointers=[(0, 291.0, 215.0)]
-[INPUT] Java -> onTouchEventNative action=0x0 pointers=[(0, 130.0, 85.0)]
-[INPUT] Java -> onTouchEventNative action=0x1 pointers=[(0, 130.0, 85.0)]
 [WAITL] re-entry 0x2e6d34 #60 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
-[INPUT] Java -> onTouchEventNative action=0x0 pointers=[(0, 82.0, 98.0)]
-[INPUT] Java -> onTouchEventNative action=0x1 pointers=[(0, 82.0, 98.0)]
-[INPUT] Java -> onTouchEventNative action=0x0 pointers=[(0, 82.0, 98.0)]
-[INPUT] Java -> onTouchEventNative action=0x1 pointers=[(0, 82.0, 98.0)]
-[INPUT] Java -> onTouchEventNative action=0x0 pointers=[(0, 82.0, 98.0)]
-[INPUT] Java -> onKeyDownNative keyCode=4
-[INPUT] Java -> onTouchEventNative action=0x2 pointers=[(0, 83.0, 97.0)]
-[INPUT] Java -> onKeyUpNative keyCode=4
-[INPUT] Java -> onTouchEventNative action=0x1 pointers=[(0, 83.0, 97.0)]
-[INPUT] Java -> onTouchEventNative action=0x0 pointers=[(0, 83.0, 97.0)]
-[INPUT] Java -> onTouchEventNative action=0x1 pointers=[(0, 83.0, 97.0)]
-[INPUT] Java -> onTouchEventNative action=0x0 pointers=[(0, 83.0, 100.0)]
-[INPUT] Java -> onKeyDownNative keyCode=4
-[INPUT] Java -> onTouchEventNative action=0x1 pointers=[(0, 83.0, 100.0)]
-[INPUT] Java -> onKeyUpNative keyCode=4
-[LIFECYCLE] hold: finished after 175.1s
-[SUMMARY] import thunks called: 223 distinct symbols, 2192709 calls
-[SUMMARY]   top: logf x419762, sincos x332442, frexp x297428, ldexp x297428, acosf x237372, pthread_mutex_unlock x78886, pthread_mutex_lock x78650, exp2f x46287, tanhf x35718, coshf x32640, memset x30590, atan2f x28613, memcpy x26345, snprintf x25291, vkCmdBindDescriptorSets x19569, cos x14152, vkCmdBindPipeline x13686, fmodf x11472, vkCmdSetViewport x9399, vkCmdSetScissor x9399, clock_gettime x8298, vkCmdPushConstants x7874, fread x6993, vkCmdDrawIndexed x6857, vkCmdPipelineBarrier x6448
-[SUMMARY] JNIEnv calls: 23 distinct, 19029 calls: GetMethodID x4371, DeleteLocalRef x4333, NewStringUTF x4326, CallVoidMethodV x4034, CallIntMethodV x841, CallBooleanMethodV x585, CallFloatMethodV x254, CallObjectMethodV x144, GetFieldID x27, RegisterNatives x23, GetIntField x17, CallLongMethodV x16, FindClass x14, GetStaticMethodID x10, CallStaticIntMethodV x9, NewGlobalRef x7, ExceptionCheck x5, GetStringUTFChars x4, ReleaseStringUTFChars x4, GetObjectClass x2
-[SUMMARY] Java methods called via JNI (60 distinct, 5409 calls) top: ANDROID_StorePhrase x3901, GMS_ownsIAP x378, GMS_isSignedIn x133, GMS_haveIAPsUpdated x127, ANDROID_GetRateStateUpdated x127, ANDROID_GetAdViewed x127, ANDROID_SyncCohort x64, HW_GetTellAFriendSentType x63, HW_GetAndResetCoinsAwarded x63, GMS_nextCoinPurchase x63, GMS_getLastInviter x63, GMS_getLastInviteVariant x63, GMS_getInviteSent x63, HW_CanTellAFriend x63, ANDROID_setAdPriorityVideo x22, ANDROID_addNotificationToQueue x22, ANDROID_setAdPriorityInterstitial x12, getWindowInsets x9, HW_IsKeyboardVisible x3, HW_SetDisplayModeHz x2, GMS_isSigningIn x2, getLocales x1, size x1, getCacheDir x1, getPackageCodePath x1, getContentResolver x1, getWindowManager x1, is24HourFormat x1, ANDROID_GetLargestScreen x1, ANDROID_ResetState x1, ANDROID_getScreenDensity x1, ANDROID_getScreenPPI x1, ANDROID_getReceivedURL x1, ANDROID_getLanguage x1, ANDROID_ResetPhrases x1, captionBar x1, displayCutout x1, ime x1, mandatorySystemGestures x1, navigationBars x1
+[RAMP] tick#128 phase=ramp prog=256 tgt=256 max=256 evvar=0 st=0x0 cur=0x0 act=0x444fd250
+[PROF] frames=132 wall=103.846ms guest=37.286 bridge=10.307 sync=1.291 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(73.3ms,141/f) vkCmdBeginRenderPass(38.6ms,35/f) vkCmdSetViewport(31.2ms,68/f) vkCmdBindVertexBuffers(23.7ms,44/f) vkCmdSetScissor(22.0ms,68/f) vkMapMemory(20.3ms,0/f)
+[FPS] FPSLOG presents=135 fps=9.28 frame_ms=107.8
+[RAMP] tick#144 phase=ramp prog=256 tgt=256 max=256 evvar=0 st=0x0 cur=0x0 act=0x444fd250
+[PROF] frames=148 wall=109.060ms guest=38.745 bridge=10.278 sync=3.433 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(46.0ms,165/f) vkWaitForFences(43.1ms,1/f) vkCmdBeginRenderPass(26.6ms,42/f) vkCmdSetViewport(20.6ms,83/f) vkCmdSetScissor(14.7ms,83/f) vkCmdBindVertexBuffers(14.5ms,50/f)
+[RAMP] tick#160 phase=ramp prog=256 tgt=256 max=256 evvar=0 st=0x0 cur=0x0 act=0x444fd250
+[INPUT] scripted tap at (1212,80)
+[INPUT] Java -> onTouchEventNative action=0x0 pointers=[(0, 1212.0, 80.0)]
+[INPUT] motion.getPointerId(I)I -> 0
+[INPUT] motion.getToolType(I)I -> 1
+[INPUT] motion.getRawX(I)F -> 1212.0
+[INPUT] motion.getRawY(I)F -> 80.0
+[INPUT] motion.getAxisValue(II)F -> 1212.0
+[INPUT] motion.getAxisValue(II)F -> 80.0
+[INPUT] Java -> onTouchEventNative action=0x1 pointers=[(0, 1212.0, 80.0)]
+[INPUT] motion.getPointerId(I)I -> 0
+[INPUT] motion.getToolType(I)I -> 1
+[INPUT] motion.getRawX(I)F -> 1212.0
+[INPUT] motion.getRawY(I)F -> 80.0
+[INPUT] motion.getAxisValue(II)F -> 1212.0
+[INPUT] motion.getAxisValue(II)F -> 80.0
+[RAMP] tick#167 phase=drain prog=256 tgt=256 max=256 evvar=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] tick#168 phase=drain prog=224 tgt=0 max=256 evvar=5 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] tick#169 phase=drain prog=208 tgt=0 max=256 evvar=5 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] tick#170 phase=drain prog=176 tgt=0 max=256 evvar=5 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] tick#171 phase=drain prog=160 tgt=0 max=256 evvar=5 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] tick#172 phase=drain prog=128 tgt=0 max=256 evvar=5 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] tick#173 phase=drain prog=112 tgt=0 max=256 evvar=5 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] tick#174 phase=drain prog=80 tgt=0 max=256 evvar=5 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] tick#175 phase=drain prog=64 tgt=0 max=256 evvar=5 st=0x0 cur=0x0 act=0x444fd250
+[PROF] frames=178 wall=104.059ms guest=34.498 bridge=10.841 sync=2.328 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(75.4ms,147/f) vkWaitForFences(51.5ms,1/f) vkCmdBeginRenderPass(46.7ms,47/f) vkCmdSetViewport(35.7ms,80/f) vkCmdSetScissor(25.9ms,80/f) vkCmdBindVertexBuffers(22.2ms,41/f)
+[RAMP] tick#176 phase=drain prog=32 tgt=0 max=256 evvar=5 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] tick#177 phase=drain prog=16 tgt=0 max=256 evvar=5 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] NONZERO EVENT w0=0x5 after 177 ticks prog=0 tgt=0 evvar=5 st=0x0 cur=0x0 act=0x444fd250 -> ramp forcing OFF
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[FPS] FPSLOG presents=183 fps=9.54 frame_ms=104.8
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[PROF] frames=196 wall=106.154ms guest=31.869 bridge=11.873 sync=3.396 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(59.0ms,166/f) vkWaitForFences(48.6ms,2/f) vkCmdBeginRenderPass(37.4ms,49/f) vkCmdSetViewport(26.5ms,86/f) vkCmdSetScissor(18.2ms,86/f) vkCmdEndRenderPass(15.3ms,49/f)
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[HOLD] t=172s runnable_threads=7 vk_calls=199788 heap_live_mb=99.4+480.1fh input_events=2 frames=0 fps=0.00 god=off thr=[t1=5.3s/1418 t13=0.5s/1573 t11=0.5s/1569 t12=0.5s/1564 t4=0.4s/1839 t14=0.4s/1570]
+[STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x43060648 f8cc=0 f8d0=0 objcnt=8 objarr=0x430ae778 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=1 prog=0 tgt=256 e770=3
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(mutex)@0x403ca05c(pthread_mutex_lock) t2=B(sem)@0x401145b0(sem_wait) slcb=R@0x40114010(sem_post) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(mutex)@0x4039afa4(pthread_mutex_lock) t6=R@0x4039af44(pthread_mutex_lock) t7=B(mutex)@0x4039af5c(pthread_cond_wait) t8=B(mutex)@0x4039afa4(pthread_mutex_lock) t9=B(cond)@0x4039af5c(pthread_cond_wait) slcb=R@0x40114010(sem_post) t11=R@0x110001a0(memcpy) t12=R@0x110001a0(memcpy) t13=R@0x110001a0(memcpy) t14=R@0x110001a0(memcpy) t15=B(cond)@0x4050f66c(pthread_cond_wait) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bc19c(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t26=B(cond)@0x401bbe44(pthread_cond_wait) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t31=B(cond)@0x401bbe44(pthread_cond_wait)
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[PROF] frames=226 wall=95.307ms guest=29.875 bridge=9.427 sync=3.394 gpu=0.000 ms | top CPU: vkWaitForFences(82.4ms,1/f) vkCmdBindDescriptorSets(69.3ms,137/f) vkCmdBeginRenderPass(39.0ms,37/f) vkCmdSetViewport(30.5ms,69/f) vkCmdSetScissor(21.7ms,69/f) vkCmdBindVertexBuffers(19.0ms,36/f)
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[FPS] FPSLOG presents=233 fps=9.97 frame_ms=100.3
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[RAMP] post-done tick ret w0=0x0 prog=0 tgt=0 st=0x0 cur=0x0 act=0x444fd250
+[WAITL] re-entry 0x2e6d34 #120 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
+[PROF] frames=244 wall=124.349ms guest=45.762 bridge=11.899 sync=2.321 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(51.4ms,150/f) vkCmdBeginRenderPass(35.0ms,45/f) vkWaitForFences(27.6ms,1/f) vkCmdSetViewport(25.4ms,79/f) vkCmdSetScissor(17.3ms,79/f) vkCmdBindVertexBuffers(14.0ms,37/f)
+[PROF] frames=274 wall=114.631ms guest=46.762 bridge=9.721 sync=2.305 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(74.1ms,137/f) vkWaitForFences(48.1ms,2/f) vkCmdBeginRenderPass(43.2ms,34/f) vkCmdSetViewport(32.7ms,67/f) vkCmdSetScissor(23.6ms,67/f) vkCmdBindVertexBuffers(21.6ms,37/f)
+[FPS] FPSLOG presents=277 fps=8.31 frame_ms=120.4
+[PROF] frames=288 wall=110.134ms guest=41.311 bridge=9.903 sync=5.097 gpu=0.000 ms | top CPU: vkWaitForFences(60.7ms,2/f) vkCmdBindDescriptorSets(36.5ms,149/f) vkCmdBeginRenderPass(21.8ms,44/f) vkCmdSetViewport(16.9ms,79/f) vkCmdSetScissor(12.1ms,79/f) vkCmdBindVertexBuffers(9.7ms,38/f)
+[HOLD] t=182s runnable_threads=7 vk_calls=270715 heap_live_mb=99.4+473.2fh input_events=2 frames=0 fps=0.00 god=off thr=[t1=4.9s/1969 t14=0.8s/2246 t12=0.7s/2270 t13=0.5s/2284 t11=0.5s/2263 t4=0.4s/1996]
+[STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x43060648 f8cc=0 f8d0=0 objcnt=4 objarr=0x430ae778 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=1 prog=0 tgt=256 e770=3
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=R@0x403c9fcc(pthread_mutex_lock) t2=B(sem)@0x401145b0(sem_wait) slcb=R@0x40114010(sem_post) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(mutex)@0x4039afa4(pthread_mutex_lock) t7=B(mutex)@0x4039af44(pthread_mutex_lock) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(mutex)@0x4039af44(pthread_mutex_lock) slcb=R@0x40114010(sem_post) t11=R@0x110001a0(memcpy) t12=R@0x11000038(memset) t13=R@0x110001a0(memcpy) t14=B(cond)@0x4050f54c(pthread_cond_wait) t15=B(cond)@0x40163b70(pthread_cond_wait) slcb=R@0x40114010(sem_post) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bc19c(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t26=B(cond)@0x401bbe44(pthread_cond_wait) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t31=B(cond)@0x401bbe44(pthread_cond_wait)
+[PROF] frames=318 wall=109.066ms guest=40.446 bridge=9.789 sync=4.559 gpu=0.000 ms | top CPU: vkWaitForFences(116.2ms,2/f) vkCmdBindDescriptorSets(72.2ms,146/f) vkCmdBeginRenderPass(45.7ms,46/f) vkCmdSetViewport(34.5ms,79/f) vkCmdSetScissor(24.7ms,80/f) vkCmdBindVertexBuffers(19.1ms,36/f)
+[FPS] FPSLOG presents=326 fps=9.80 frame_ms=102.0
+[PROF] frames=334 wall=104.550ms guest=33.861 bridge=10.123 sync=5.257 gpu=0.000 ms | top CPU: vkWaitForFences(72.4ms,2/f) vkCmdBindDescriptorSets(45.4ms,170/f) vkCmdBeginRenderPass(27.5ms,52/f) vkCmdSetViewport(20.9ms,90/f) vkCmdSetScissor(15.2ms,90/f) vkCmdBindVertexBuffers(12.2ms,44/f)
+[WAITL] re-entry 0x2e6d34 #180 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
+[PROF] frames=364 wall=108.919ms guest=39.563 bridge=10.479 sync=1.343 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(75.2ms,135/f) vkCmdBeginRenderPass(45.3ms,38/f) vkCmdSetViewport(34.9ms,69/f) vkCmdSetScissor(24.2ms,69/f) vkCmdBindVertexBuffers(20.8ms,36/f) vkWaitForFences(19.5ms,1/f)
+[FPS] FPSLOG presents=373 fps=9.17 frame_ms=109.0
+[PROF] frames=382 wall=101.575ms guest=36.106 bridge=9.399 sync=1.937 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(43.7ms,144/f) vkCmdBeginRenderPass(24.6ms,38/f) vkWaitForFences(22.9ms,2/f) vkCmdSetViewport(19.9ms,74/f) vkCmdSetScissor(13.8ms,74/f) vkCmdBindVertexBuffers(12.7ms,40/f)
+[HOLD] t=192s runnable_threads=6 vk_calls=344674 heap_live_mb=99.4+477.7fh input_events=2 frames=0 fps=0.00 god=off thr=[t1=5.1s/2537 t12=0.7s/3022 t14=0.6s/2995 t13=0.5s/3030 t11=0.5s/3014 t9=0.4s/2090]
+[STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x43060648 f8cc=0 f8d0=0 objcnt=7 objarr=0x430ae778 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=1 prog=0 tgt=256 e770=3
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=R@0x403a969c(qsort) t2=R@0x401145b0(sem_wait) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) t11=R@0x11000038(memset) t12=R@0x110001a0(memcpy) t13=R@0x11000038(memset) t14=R@0x110001a0(memcpy) t15=B(cond)@0x4050f66c(pthread_cond_wait) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bc19c(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t26=B(cond)@0x401bbe44(pthread_cond_wait) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t31=B(cond)@0x401bbe44(pthread_cond_wait)
+[PROF] frames=412 wall=94.997ms guest=30.912 bridge=9.732 sync=2.930 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(71.0ms,140/f) vkWaitForFences(68.4ms,2/f) vkCmdBeginRenderPass(35.5ms,32/f) vkCmdSetViewport(30.1ms,68/f) vkCmdBindVertexBuffers(21.9ms,42/f) vkCmdSetScissor(21.3ms,68/f)
+[FPS] FPSLOG presents=423 fps=9.91 frame_ms=100.9
+[PROF] frames=431 wall=114.967ms guest=45.862 bridge=9.439 sync=3.206 gpu=0.000 ms | top CPU: vkWaitForFences(57.8ms,2/f) vkCmdBindDescriptorSets(46.8ms,145/f) vkCmdBeginRenderPass(25.3ms,36/f) vkCmdSetViewport(20.6ms,72/f) vkCmdSetScissor(14.5ms,72/f) vkCmdBindVertexBuffers(13.8ms,40/f)
+[PROF] frames=461 wall=111.376ms guest=45.587 bridge=9.223 sync=1.891 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(71.0ms,142/f) vkCmdBeginRenderPass(41.0ms,39/f) vkCmdSetViewport(31.8ms,72/f) vkWaitForFences(27.7ms,2/f) vkCmdSetScissor(22.8ms,72/f) vkCmdBindVertexBuffers(20.4ms,38/f)
+[FPS] FPSLOG presents=469 fps=9.09 frame_ms=110.1
+[PROF] frames=478 wall=98.092ms guest=34.777 bridge=8.648 sync=3.675 gpu=0.000 ms | top CPU: vkWaitForFences(51.0ms,2/f) vkCmdBindDescriptorSets(38.3ms,131/f) vkCmdBeginRenderPass(21.7ms,36/f) vkCmdSetViewport(17.2ms,68/f) vkCmdSetScissor(12.5ms,68/f) vkCmdBindVertexBuffers(11.0ms,35/f)
+[WAITL] re-entry 0x2e6d34 #240 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
+[HOLD] t=202s runnable_threads=8 vk_calls=416938 heap_live_mb=99.5+480.8fh input_events=2 frames=0 fps=0.00 god=off thr=[t1=5.0s/3177 t14=0.7s/3791 t11=0.6s/3825 t12=0.6s/3834 t13=0.6s/3827 t6=0.4s/2043]
+[STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x43060648 f8cc=0 f8d0=0 objcnt=6 objarr=0x430ae778 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=1 prog=0 tgt=256 e770=3
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(mutex)@0x403ca0c8(pthread_mutex_lock) t2=B(sem)@0x401145b0(sem_wait) slcb=R@0x40114010(sem_post) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(mutex)@0x4039af5c(pthread_cond_wait) t6=R@0x4039afa4(pthread_mutex_lock) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(mutex)@0x4039afa4(pthread_mutex_lock) slcb=R@0x40114010(sem_post) t11=R@0x11000038(memset) t12=R@0x110001a0(memcpy) t13=R@0x110001a0(memcpy) t14=R@0x110001a0(memcpy) t15=B(cond)@0x40163b70(pthread_cond_wait) slcb=R@0x40114010(sem_post) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bc19c(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t26=B(cond)@0x401bbe44(pthread_cond_wait) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t31=B(cond)@0x401bbe44(pthread_cond_wait)
+[PROF] frames=508 wall=120.990ms guest=46.841 bridge=11.309 sync=4.581 gpu=0.000 ms | top CPU: vkWaitForFences(117.4ms,2/f) vkCmdBindDescriptorSets(77.5ms,152/f) vkCmdBeginRenderPass(46.2ms,45/f) vkCmdSetViewport(36.6ms,80/f) vkCmdSetScissor(25.2ms,80/f) vkMapMemory(24.1ms,0/f)
+[FPS] FPSLOG presents=513 fps=8.51 frame_ms=117.5
+[PROF] frames=520 wall=114.476ms guest=39.641 bridge=10.563 sync=4.557 gpu=0.000 ms | top CPU: vkWaitForFences(45.2ms,2/f) vkCmdBindDescriptorSets(33.5ms,137/f) vkCmdSetViewport(16.0ms,65/f) vkCmdBeginRenderPass(15.6ms,29/f) vkCmdSetScissor(10.7ms,65/f) vkCmdBindVertexBuffers(9.2ms,40/f)
+[PROF] frames=550 wall=109.620ms guest=37.165 bridge=11.139 sync=4.371 gpu=0.000 ms | top CPU: vkWaitForFences(111.2ms,2/f) vkCmdBindDescriptorSets(88.3ms,152/f) vkCmdBeginRenderPass(51.7ms,44/f) vkCmdSetViewport(40.3ms,80/f) vkCmdSetScissor(26.6ms,80/f) vkCmdBindVertexBuffers(22.9ms,40/f)
+[FPS] FPSLOG presents=561 fps=9.48 frame_ms=105.5
+[PROF] frames=568 wall=92.234ms guest=32.019 bridge=8.189 sync=2.862 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(41.5ms,132/f) vkWaitForFences(40.1ms,2/f) vkCmdBeginRenderPass(20.7ms,29/f) vkCmdSetViewport(17.3ms,64/f) vkCmdBindVertexBuffers(12.4ms,38/f) vkCmdSetScissor(12.2ms,64/f)
+[HOLD] t=212s runnable_threads=6 vk_calls=486898 heap_live_mb=99.5+477.6fh input_events=2 frames=0 fps=0.00 god=off thr=[t1=5.0s/3750 t12=0.7s/4564 t13=0.6s/4556 t11=0.6s/4565 t14=0.5s/4533 t6=0.4s/2190]
+[STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x43060648 f8cc=0 f8d0=0 objcnt=0 objarr=0x430ae778 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=0 prog=0 tgt=0 e770=3
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=R@0x403b6330(vkCmdPipelineBarrier) t2=R@0x401145b0(sem_wait) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) t11=R@0x11000038(memset) t12=R@0x110001a0(memcpy) t13=R@0x110001a0(memcpy) t14=R@0x110001a0(memcpy) t15=B(cond)@0x4050f66c(pthread_cond_wait) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bc19c(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t26=B(cond)@0x401bbe44(pthread_cond_wait) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t31=B(cond)@0x401bbe44(pthread_cond_wait)
+[PROF] frames=598 wall=95.860ms guest=32.040 bridge=8.966 sync=2.396 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(70.6ms,140/f) vkWaitForFences(52.4ms,1/f) vkCmdBeginRenderPass(37.9ms,35/f) vkCmdSetViewport(30.3ms,67/f) vkCmdSetScissor(21.2ms,67/f) vkCmdBindVertexBuffers(20.4ms,38/f)
+[WAITL] re-entry 0x2e6d34 #300 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
+[FPS] FPSLOG presents=611 fps=9.97 frame_ms=100.3
+[PROF] frames=616 wall=113.478ms guest=47.063 bridge=9.230 sync=3.028 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(46.0ms,152/f) vkWaitForFences(42.3ms,2/f) vkCmdBeginRenderPass(25.6ms,39/f) vkCmdSetViewport(20.2ms,75/f) vkCmdSetScissor(14.0ms,75/f) vkCmdBindVertexBuffers(13.2ms,42/f)
+[PROF] frames=646 wall=118.101ms guest=47.649 bridge=9.756 sync=3.382 gpu=0.000 ms | top CPU: vkWaitForFences(81.9ms,2/f) vkCmdBindDescriptorSets(71.3ms,138/f) vkCmdBeginRenderPass(41.9ms,39/f) vkCmdSetViewport(32.7ms,71/f) vkCmdSetScissor(22.8ms,71/f) vkCmdBindVertexBuffers(20.2ms,36/f)
+[FPS] FPSLOG presents=653 fps=8.32 frame_ms=120.2
+[PROF] frames=660 wall=111.789ms guest=38.615 bridge=11.601 sync=1.196 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(39.6ms,155/f) vkCmdBeginRenderPass(26.5ms,50/f) vkCmdSetViewport(19.2ms,83/f) vkCmdSetScissor(13.4ms,83/f) vkCmdEndRenderPass(11.3ms,50/f) vkCmdPushConstants(10.3ms,61/f)
+[HOLD] t=222s runnable_threads=9 vk_calls=558197 heap_live_mb=99.5+476.1fh input_events=2 frames=0 fps=0.00 god=off thr=[t1=4.8s/4334 t11=0.9s/5314 t14=0.6s/5282 t12=0.6s/5326 t13=0.5s/5314 t7=0.4s/2511]
+[STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x43060648 f8cc=0 f8d0=0 objcnt=2 objarr=0x430ae778 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=1 prog=0 tgt=0 e770=3
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=B(mutex)@0x40164168(pthread_mutex_lock) t2=B(sem)@0x401145b0(sem_wait) slcb=R@0x40114010(sem_post) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=R@0x4039af44(pthread_mutex_lock) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) slcb=R@0x40114010(sem_post) t11=R@0x11000038(memset) t12=R@0x110001a0(memcpy) t13=R@0x110001a0(memcpy) t14=R@0x110001a0(memcpy) t15=R@0x40163b70(pthread_cond_wait) slcb=R@0x40114010(sem_post) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bc19c(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t26=B(cond)@0x401bbe44(pthread_cond_wait) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t31=B(cond)@0x401bbe44(pthread_cond_wait)
+[PROF] frames=690 wall=105.784ms guest=36.240 bridge=10.216 sync=2.639 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(76.5ms,145/f) vkWaitForFences(56.5ms,1/f) vkCmdBeginRenderPass(44.6ms,40/f) vkCmdSetViewport(34.7ms,73/f) vkCmdSetScissor(24.3ms,73/f) vkCmdBindVertexBuffers(23.7ms,39/f)
+[FPS] FPSLOG presents=701 fps=9.54 frame_ms=104.8
+[PROF] frames=704 wall=112.702ms guest=49.037 bridge=8.649 sync=1.802 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(38.4ms,165/f) vkCmdBeginRenderPass(22.1ms,44/f) vkCmdSetViewport(16.8ms,83/f) vkWaitForFences(15.2ms,2/f) vkCmdSetScissor(11.8ms,83/f) vkCmdBindVertexBuffers(10.8ms,45/f)
+[WAITL] re-entry 0x2e6d34 #360 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
+[PROF] frames=734 wall=124.437ms guest=49.302 bridge=10.902 sync=5.630 gpu=0.000 ms | top CPU: vkWaitForFences(149.2ms,2/f) vkCmdBindDescriptorSets(73.4ms,146/f) vkCmdBeginRenderPass(47.9ms,48/f) vkCmdSetViewport(35.2ms,80/f) vkCmdSetScissor(25.5ms,80/f) vkCmdEndRenderPass(20.3ms,48/f)
+[FPS] FPSLOG presents=743 fps=8.12 frame_ms=123.1
+[PROF] frames=744 wall=123.731ms guest=47.912 bridge=11.232 sync=3.819 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(32.5ms,169/f) vkWaitForFences(30.3ms,2/f) vkCmdBeginRenderPass(19.0ms,44/f) vkCmdSetViewport(15.3ms,86/f) vkCmdSetScissor(10.3ms,86/f) vkCmdBindVertexBuffers(8.9ms,46/f)
+[HOLD] t=232s runnable_threads=5 vk_calls=626994 heap_live_mb=99.5+472.8fh input_events=2 frames=0 fps=0.00 god=off thr=[t1=4.6s/4901 t11=1.2s/6014 t12=0.7s/6032 t13=0.5s/6032 t14=0.5s/6005 t8=0.4s/2048]
+[STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x43060648 f8cc=0 f8d0=0 objcnt=8 objarr=0x430ae778 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=1 prog=0 tgt=256 e770=3
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=R@0x403ca05c(pthread_mutex_lock) t2=B(sem)@0x401145b0(sem_wait) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(mutex)@0x4039afa4(pthread_mutex_lock) t9=B(mutex)@0x4039af44(pthread_mutex_lock) t11=R@0x110001a0(memcpy) t12=R@0x110001a0(memcpy) t13=R@0x110001a0(memcpy) t14=R@0x110001a0(memcpy) t15=B(cond)@0x40163b70(pthread_cond_wait) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bc19c(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t26=B(cond)@0x401bbe44(pthread_cond_wait) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t31=B(cond)@0x401bbe44(pthread_cond_wait)
+[PROF] frames=774 wall=110.339ms guest=42.951 bridge=9.334 sync=3.907 gpu=0.000 ms | top CPU: vkWaitForFences(96.0ms,2/f) vkCmdBindDescriptorSets(65.2ms,131/f) vkCmdBeginRenderPass(39.3ms,36/f) vkCmdSetViewport(30.7ms,67/f) vkCmdSetScissor(21.3ms,67/f) vkCmdBindVertexBuffers(18.5ms,34/f)
+[FPS] FPSLOG presents=789 fps=9.17 frame_ms=109.0
+[PROF] frames=792 wall=108.921ms guest=38.901 bridge=9.135 sync=5.987 gpu=0.000 ms | top CPU: vkWaitForFences(94.6ms,2/f) vkCmdBindDescriptorSets(43.8ms,135/f) vkCmdBeginRenderPass(22.9ms,30/f) vkCmdSetViewport(19.2ms,66/f) vkCmdBindVertexBuffers(13.0ms,39/f) vkCmdSetScissor(13.0ms,66/f)
+[THUNKPROF] total_s: vkCmdCopyBufferToImage=16.3s/436x, snprintf=12.1s/143818x, vkCmdBindDescriptorSets=4.9s/119378x, fopen=2.8s/2201x, vkWaitForFences=2.7s/1438x, qsort=2.6s/1180x, memcpy=2.5s/225007x, vkCmdSetViewport=2.4s/60577x, vkCmdBindPipeline=2.2s/77779x, vkCmdSetScissor=2.1s/60577x, vkCmdBeginRenderPass=2.1s/32755x, AAssetManager_open=2.0s/1919x, Queue.Enqueue=1.7s/7268x, vkCmdPushConstants=1.5s/43975x, vkCmdPipelineBarrier=1.4s/25606x
+[PROF] frames=822 wall=105.012ms guest=36.484 bridge=9.775 sync=4.591 gpu=0.000 ms | top CPU: vkWaitForFences(118.2ms,2/f) vkCmdBindDescriptorSets(73.3ms,148/f) vkCmdBeginRenderPass(44.5ms,44/f) vkCmdSetViewport(35.4ms,80/f) vkCmdSetScissor(25.2ms,80/f) vkCmdBindVertexBuffers(20.9ms,40/f)
+[FPS] FPSLOG presents=837 fps=9.20 frame_ms=108.7
+[PROF] frames=838 wall=113.155ms guest=42.973 bridge=10.246 sync=2.587 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(43.9ms,166/f) vkWaitForFences(29.6ms,2/f) vkCmdBeginRenderPass(25.9ms,47/f) vkCmdSetViewport(20.7ms,85/f) vkCmdSetScissor(14.3ms,85/f) vkCmdBindVertexBuffers(12.5ms,45/f)
+[WAITL] re-entry 0x2e6d34 #420 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
+[HOLD] t=242s runnable_threads=9 vk_calls=700473 heap_live_mb=99.5+472.6fh input_events=2 frames=0 fps=0.00 god=off thr=[t1=5.1s/5494 t14=0.6s/6754 t13=0.6s/6800 t12=0.5s/6800 t11=0.5s/6774 t8=0.4s/2208]
+[STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x43060648 f8cc=0 f8d0=0 objcnt=6 objarr=0x430ae778 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=1 prog=0 tgt=256 e770=3
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=R@0x403ca05c(pthread_mutex_lock) t2=R@0x401145b0(sem_wait) slcb=R@0x40114010(sem_post) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(mutex)@0x4039af44(pthread_mutex_lock) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=R@0x4016d9d0(vkCmdSetViewport) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) t11=R@0x110001a0(memcpy) t12=R@0x11000038(memset) t13=R@0x11000038(memset) t14=R@0x110001a0(memcpy) t15=B(cond)@0x4050f66c(pthread_cond_wait) slcb=R@0x40114010(sem_post) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bc19c(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t26=B(cond)@0x401bbe44(pthread_cond_wait) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t31=B(cond)@0x401bbe44(pthread_cond_wait)
+[PROF] frames=868 wall=108.888ms guest=34.798 bridge=11.728 sync=3.722 gpu=0.000 ms | top CPU: vkWaitForFences(89.8ms,2/f) vkCmdBindDescriptorSets(83.6ms,144/f) vkCmdBeginRenderPass(62.0ms,44/f) vkCmdSetViewport(40.7ms,76/f) vkCmdSetScissor(28.1ms,76/f) vkCmdEndRenderPass(21.8ms,44/f)
+[FPS] FPSLOG presents=881 fps=8.75 frame_ms=114.3
+[PROF] frames=882 wall=126.324ms guest=54.121 bridge=10.518 sync=3.465 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(39.8ms,146/f) vkWaitForFences(38.2ms,2/f) vkCmdBeginRenderPass(21.6ms,40/f) vkCmdSetViewport(16.5ms,74/f) vkCmdSetScissor(11.2ms,74/f) vkCmdBindVertexBuffers(10.0ms,39/f)
+[PROF] frames=912 wall=101.767ms guest=32.635 bridge=10.348 sync=3.854 gpu=0.000 ms | top CPU: vkWaitForFences(95.6ms,1/f) vkCmdBindDescriptorSets(76.1ms,154/f) vkCmdBeginRenderPass(50.0ms,51/f) vkCmdSetViewport(37.1ms,84/f) vkCmdSetScissor(26.1ms,84/f) vkCmdEndRenderPass(20.9ms,51/f)
+[PROF] frames=928 wall=113.693ms guest=35.507 bridge=12.472 sync=1.361 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(52.8ms,180/f) vkCmdBeginRenderPass(33.9ms,57/f) vkCmdSetViewport(28.6ms,99/f) vkCmdSetScissor(17.8ms,99/f) vkCmdBindVertexBuffers(14.7ms,45/f) vkCmdEndRenderPass(13.9ms,57/f)
+[FPS] FPSLOG presents=929 fps=9.39 frame_ms=106.5
+[HOLD] t=252s runnable_threads=6 vk_calls=775715 heap_live_mb=99.5+473.6fh input_events=2 frames=0 fps=0.00 god=off thr=[t1=5.0s/6037 t11=0.7s/7471 t12=0.5s/7506 t4=0.5s/3110 t14=0.5s/7453 t13=0.5s/7507]
+[STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x43060648 f8cc=0 f8d0=0 objcnt=7 objarr=0x430ae778 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=1 prog=0 tgt=256 e770=3
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=R@0x4016e3c0(vkCmdBindVertexBuffers) t2=R@0x401145b0(sem_wait) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) t11=R@0x110001a0(memcpy) t12=R@0x110001a0(memcpy) t13=R@0x110001a0(memcpy) t14=R@0x110001a0(memcpy) t15=B(cond)@0x4050f66c(pthread_cond_wait) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bc19c(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t26=B(cond)@0x401bbe44(pthread_cond_wait) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t31=B(cond)@0x401bbe44(pthread_cond_wait)
+[PROF] frames=958 wall=107.161ms guest=39.593 bridge=9.690 sync=2.163 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(74.2ms,130/f) vkWaitForFences(44.2ms,2/f) vkCmdBeginRenderPass(35.8ms,28/f) vkCmdSetViewport(30.7ms,62/f) vkCmdBindVertexBuffers(22.2ms,39/f) vkCmdSetScissor(20.6ms,62/f)
+[WAITL] re-entry 0x2e6d34 #480 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
+[PROF] frames=976 wall=104.929ms guest=39.605 bridge=9.313 sync=2.197 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(49.3ms,139/f) vkWaitForFences(26.6ms,2/f) vkCmdBeginRenderPass(22.5ms,31/f) vkCmdSetViewport(18.9ms,66/f) vkCmdBindVertexBuffers(14.3ms,41/f) vkCmdSetScissor(13.0ms,66/f)
+[FPS] FPSLOG presents=977 fps=9.45 frame_ms=105.8
+[PROF] frames=1006 wall=102.933ms guest=37.199 bridge=9.107 sync=2.726 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(69.0ms,139/f) vkWaitForFences(62.9ms,1/f) vkCmdBeginRenderPass(40.6ms,40/f) vkCmdSetViewport(30.8ms,72/f) vkCmdSetScissor(22.1ms,72/f) vkCmdBindVertexBuffers(19.0ms,37/f)
+[PROF] frames=1012 wall=307.915ms guest=217.054 bridge=11.276 sync=1.597 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(20.3ms,192/f) vkCmdBeginRenderPass(12.9ms,56/f) vkCmdSetViewport(9.2ms,101/f) vkCmdSetScissor(6.6ms,101/f) vkCmdBindVertexBuffers(5.4ms,50/f) vkCmdEndRenderPass(5.0ms,56/f)
+[FPS] FPSLOG presents=1015 fps=7.33 frame_ms=136.5
+[HOLD] t=262s runnable_threads=9 vk_calls=837915 heap_live_mb=99.5+475.9fh input_events=2 frames=0 fps=0.00 god=off thr=[t1=4.4s/6628 t11=1.4s/8207 t13=0.8s/8233 t12=0.5s/8260 t14=0.5s/8209 t5=0.4s/2607]
+[STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x43060648 f8cc=0 f8d0=0 objcnt=0 objarr=0x430ae778 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=0 prog=0 tgt=0 e770=3
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=R@0x403855d0(snprintf) t2=R@0x401145b0(sem_wait) slcb=R@0x40114010(sem_post) t4=R@0x4039af44(pthread_mutex_lock) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) slcb=R@0x40114010(sem_post) t11=R@0x110001a0(memcpy) t12=R@0x11000038(memset) t13=R@0x110001a0(memcpy) t14=R@0x110001a0(memcpy) t15=B(cond)@0x4050f66c(pthread_cond_wait) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bc19c(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t26=B(cond)@0x401bbe44(pthread_cond_wait) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t31=B(cond)@0x401bbe44(pthread_cond_wait)
+[PROF] frames=1042 wall=111.252ms guest=42.518 bridge=10.242 sync=1.832 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(72.6ms,140/f) vkCmdBeginRenderPass(45.2ms,42/f) vkWaitForFences(35.4ms,2/f) vkCmdSetViewport(34.8ms,74/f) vkCmdSetScissor(24.7ms,74/f) vkCmdBindVertexBuffers(19.7ms,36/f)
+[PROF] frames=1056 wall=131.135ms guest=54.991 bridge=11.795 sync=3.371 gpu=0.000 ms | top CPU: vkWaitForFences(36.9ms,2/f) vkCmdBindDescriptorSets(36.5ms,136/f) vkMapMemory(20.5ms,0/f) vkCmdBeginRenderPass(19.3ms,33/f) vkCmdSetViewport(15.7ms,66/f) vkCmdSetScissor(10.7ms,66/f)
+[FPS] FPSLOG presents=1059 fps=8.53 frame_ms=117.2
+[WAITL] re-entry 0x2e6d34 #540 thread=t1 lr_rva=0x2eba7c sp=0x18fdfe8a0
+[PROF] frames=1086 wall=145.541ms guest=44.883 bridge=15.432 sync=3.313 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(108.9ms,154/f) vkCmdBeginRenderPass(74.2ms,52/f) vkWaitForFences(73.8ms,1/f) vkCmdSetViewport(59.5ms,85/f) vkCmdSetScissor(42.2ms,85/f) vkCmdEndRenderPass(29.3ms,52/f)
+[PROF] frames=1088 wall=228.268ms guest=145.222 bridge=11.145 sync=1.257 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(11.1ms,254/f) vkCmdBeginRenderPass(6.7ms,57/f) vkCmdSetViewport(5.7ms,122/f) vkCmdSetScissor(3.5ms,122/f) vkCmdBindVertexBuffers(2.9ms,69/f) vkFlushMappedMemoryRanges(2.5ms,24/f)
+[FPS] FPSLOG presents=1093 fps=6.72 frame_ms=148.9
+[HOLD] t=272s runnable_threads=6 vk_calls=899177 heap_live_mb=99.5+473.4fh input_events=2 frames=0 fps=0.00 god=off thr=[t1=4.8s/7152 t13=0.7s/8882 t14=0.6s/8864 t11=0.6s/8862 t12=0.5s/8905 t7=0.4s/3229]
+[STATE] st=0x0(0) f89c=0 fb28=0 f8d4=1 p1920=0x43060648 f8cc=0 f8d0=0 objcnt=6 objarr=0x430ae778 cur=0x0 cur_t=-1 t940=8 t998=8 f8b4=1 prog=0 tgt=0 e770=3
+[HOLD]   threads: main=B(idle)@0x190000000(write) t1=R@0x40113d2c(ANativeWindow_getHeight) t2=R@0x401145b0(sem_wait) t4=B(cond)@0x4039af5c(pthread_cond_wait) t5=B(cond)@0x4039af5c(pthread_cond_wait) t6=B(cond)@0x4039af5c(pthread_cond_wait) t7=B(cond)@0x4039af5c(pthread_cond_wait) t8=B(cond)@0x4039af5c(pthread_cond_wait) t9=B(cond)@0x4039af5c(pthread_cond_wait) t11=R@0x110001a0(memcpy) t12=R@0x11000038(memset) t13=R@0x110001a0(memcpy) t14=R@0x110001a0(memcpy) t15=B(cond)@0x4050f66c(pthread_cond_wait) t17=B(cond)@0x40131514(pthread_cond_wait) t18=B(cond)@0x401bc19c(pthread_cond_wait) t19=B(cond)@0x401bbe44(pthread_cond_wait) t21=B(cond)@0x401bbe44(pthread_cond_wait) t22=B(cond)@0x401bbe44(pthread_cond_wait) t23=B(cond)@0x401bbe44(pthread_cond_wait) t24=B(cond)@0x401bbe44(pthread_cond_wait) t26=B(cond)@0x401bbe44(pthread_cond_wait) t28=B(cond)@0x401bbe44(pthread_cond_wait) t29=B(cond)@0x401bbe44(pthread_cond_wait) t31=B(cond)@0x401bbe44(pthread_cond_wait)
+[PROF] frames=1118 wall=163.113ms guest=47.530 bridge=18.863 sync=1.793 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(142.1ms,129/f) vkCmdBeginRenderPass(73.6ms,32/f) vkCmdSetViewport(67.7ms,63/f) vkCmdBindVertexBuffers(37.9ms,36/f) vkCmdSetScissor(36.8ms,63/f) vkCmdEndRenderPass(29.0ms,32/f)
+[PROF] frames=1120 wall=120.874ms guest=34.109 bridge=14.248 sync=1.655 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(7.4ms,132/f) vkCmdBeginRenderPass(4.1ms,30/f) vkCmdSetViewport(2.6ms,64/f) vkQueuePresentKHR(2.5ms,2/f) vkCmdBindVertexBuffers(2.2ms,40/f) vkCmdSetScissor(2.2ms,64/f)
+[FPS] FPSLOG presents=1125 fps=6.15 frame_ms=162.6
+[LIFECYCLE] hold: finished after 280.0s
+[SUMMARY] import thunks called: 204 distinct symbols, 1435687 calls
+[SUMMARY]   top: snprintf x201672, vkCmdBindDescriptorSets x168223, vkCmdBindPipeline x109172, vkCmdSetViewport x85868, vkCmdSetScissor x85868, vkCmdDrawIndexed x61688, vkCmdPushConstants x61427, memset x55651, memcpy x51766, vkCmdBeginRenderPass x46702, vkCmdEndRenderPass x46702, vkCmdBindVertexBuffers x45153, vkCmdDraw x45054, vkCmdBindIndexBuffer x36196, vkCmdPipelineBarrier x34807, vkCmdDispatch x33433, clock_gettime x31745, pthread_mutex_unlock x20973, pthread_mutex_lock x19269, arc4random x13155, pthread_cond_signal x12663, memmove x10669, vkFlushMappedMemoryRanges x9061, vkCmdDrawIndexedIndirect x9052, sem_wait x8717
+[SUMMARY] JNIEnv calls: 22 distinct, 38488 calls: DeleteLocalRef x7396, NewStringUTF x7389, GetMethodID x6922, CallIntMethodV x5747, CallBooleanMethodV x5191, CallVoidMethodV x4542, CallObjectMethodV x1166, GetFieldID x27, RegisterNatives x23, GetIntField x17, FindClass x14, GetStaticMethodID x10, CallFloatMethodV x10, CallStaticIntMethodV x9, NewGlobalRef x7, ExceptionCheck x5, GetStringUTFChars x4, ReleaseStringUTFChars x4, GetObjectClass x2, GetJavaVM x1
+[SUMMARY] Java methods called via JNI (57 distinct, 16653 calls) top: ANDROID_StorePhrase x3901, GMS_ownsIAP x3444, GMS_isSignedIn x1170, GMS_haveIAPsUpdated x1147, ANDROID_GetRateStateUpdated x1147, ANDROID_GetAdViewed x1147, ANDROID_SyncCohort x574, HW_GetTellAFriendSentType x574, HW_GetAndResetCoinsAwarded x574, GMS_nextCoinPurchase x574, GMS_getLastInviter x574, GMS_getLastInviteVariant x574, GMS_getInviteSent x574, HW_CanTellAFriend x573, ANDROID_setAdPriorityVideo x22, ANDROID_addNotificationToQueue x22, ANDROID_setAdPriorityInterstitial x12, getWindowInsets x9, HW_SetDisplayModeHz x2, GMS_isSigningIn x2, getLocales x1, size x1, getCacheDir x1, getPackageCodePath x1, getContentResolver x1, getWindowManager x1, is24HourFormat x1, ANDROID_GetLargestScreen x1, ANDROID_ResetState x1, ANDROID_getScreenDensity x1, ANDROID_getScreenPPI x1, ANDROID_getReceivedURL x1, ANDROID_getLanguage x1, ANDROID_ResetPhrases x1, captionBar x1, displayCutout x1, ime x1, mandatorySystemGestures x1, navigationBars x1, statusBars x1
 [SUMMARY] imports that fell through to the default neutral-0 path (0): 
-[SUMMARY] heap: bump used 104.3 MB of 4608 MB, live 104.3 MB, peak live 104.3 MB, blocks 1173, free blocks 34, allocs 1192, frees 53
-[SUMMARY] C++ fast heap: window=3584 MiB bump=2943 MiB committed=2944 MiB live=477 MiB peak_live=2916 MiB malloc=1745262 free=1794573 realloc=1786157 py_fallback=39 live_blocks=27155 py_overflow_to_fast=0
+[SUMMARY] heap: bump used 99.5 MB of 4608 MB, live 99.5 MB, peak live 99.5 MB, blocks 3212, free blocks 33, allocs 3232, frees 53
+[SUMMARY] C++ fast heap: window=3584 MiB bump=2949 MiB committed=2952 MiB live=476 MiB peak_live=2916 MiB malloc=1795114 free=1884656 realloc=1827357 py_fallback=39 live_blocks=26676 py_overflow_to_fast=0
+[PROF] frames=1148 wall=122.369ms guest=37.310 bridge=13.249 sync=1.613 gpu=0.000 ms | top CPU: vkCmdBindDescriptorSets(97.6ms,157/f) vkCmdBeginRenderPass(63.7ms,47/f) vkCmdSetViewport(48.9ms,82/f) vkCmdSetScissor(32.1ms,82/f) vkCmdEndRenderPass(25.7ms,47/f) vkCmdBindVertexBuffers(25.3ms,41/f)

@@ -643,6 +643,20 @@ class VulkanBridge:
 
             self._vk_dispatch = getattr(dll, "vkb_dispatch", None)
             self._vk_dispatch_args = getattr(dll, "vkb_dispatch_args", None)
+            # Native C memory callbacks for vk_bridge raw_read/raw_write: the
+            # Dynarmic backend can route guest reads/writes straight to its own
+            # page-checked arena accessors without a Python round-trip.
+            if os.environ.get("PB_VK_NATIVE_MEM", "1").strip() not in ("", "0"):
+                try:
+                    mk = getattr(self.rt.uc, "native_vk_mem_callbacks", None)
+                    if mk is not None:
+                        nr, nw, nctx = mk(MEM_READ_CB, MEM_WRITE_CB)
+                        if nr is not None and nw is not None:
+                            self._cb_native_read = nr
+                            self._cb_native_write = nw
+                            dll.vkb_set_memory_callbacks(nr, nw, nctx)
+                except Exception as exc:  # noqa: BLE001
+                    self.log.log("VKBRIDGE", f"native memory callbacks unavailable ({exc!r}); using Python callbacks")
             self.native = True
             self.available = True
             self.log.log("VKBRIDGE", f"enabled (--enable-vk-bridge): backend=native "
