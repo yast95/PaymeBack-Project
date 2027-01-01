@@ -1474,6 +1474,7 @@ class Runtime:
         self._ramp_state = {"started": False, "draining": False, "done": False,
                             "ticks": 0, "max_prog": 0, "stall_ticks": 0,
                             "post_events": 0, "last_phase_drain": False,
+                            "hold": os.environ.get("PB_RAMP_HOLD", "0").strip() not in ("", "0"),
                             "menu_st_entered": False, "p1920_cleared": False,
                             "menu_fix_applied": False}
         if os.environ.get("PB_RAMP_FIX", "0").strip() not in ("", "0"):
@@ -2637,6 +2638,11 @@ class Runtime:
             r["stall_ticks"] += 1
         if prog >= 0x100 or (r["max_prog"] > 0 and r["stall_ticks"] > 80):
             r["draining"] = True
+        if (r.get("hold") and r["max_prog"] >= 0x100
+                and not getattr(self, "_menu_input_seen", False)):
+            # PB_RAMP_HOLD: keep the title menu up (no fade-out) until the
+            # first real input arrives, then let the normal ramp drain run.
+            r["draining"] = False
         phase_switched = r["draining"] != r["last_phase_drain"]
         r["last_phase_drain"] = r["draining"]
         if not r["draining"]:
@@ -2696,8 +2702,10 @@ class Runtime:
 
     def _hook_ramp_st_store(self, uc, address, size, user_data):
         """At 0x2ed7bc (str w23 -> st): when tick emits event 5 while current_screen
-        is still NULL, route st to PB_RAMP_MENU_ST (default 0x12), the game's native
-        'SetScreen(0x444fb0a8) + activate + fb30=1 + st=0' menu state."""
+        is still NULL, the natural state-5 default path returns to state 0 and lets
+        the engine fade the title screen out and enter the mission. Redirecting to
+        0x12 instead switches to the unpopulated 0x444fb0a8 screen and stays black,
+        so that redirect is opt-in via PB_RAMP_MENU_ST (e.g. "0x12")."""
         if not getattr(self, "_loader_released", False):
             return
         r = self._ramp_state
@@ -2706,7 +2714,7 @@ class Runtime:
             if w23 != 5:
                 return
             cur = self.rd64(self.base + 0x44bbe90)
-            mst_s = os.environ.get("PB_RAMP_MENU_ST", "0x12").strip()
+            mst_s = os.environ.get("PB_RAMP_MENU_ST", "0").strip()
             mst = int(mst_s, 0) if mst_s else 0
             if mst and cur == 0 and not r["menu_st_entered"]:
                 uc.reg_write(UC_X[23], mst)
@@ -7626,6 +7634,9 @@ def main() -> int:
                                 sx, sy = _map_xy(ex, ey)
                                 state["down"], state["x"], state["y"] = True, sx, sy
                                 state["events"] += 1
+                                if not getattr(rt, "_menu_input_seen", False) and getattr(rt, "_loader_released", False):
+                                    rt._menu_input_seen = True
+                                    log.log("INPUT", f"pointer down at ({sx:.0f},{sy:.0f}): releasing PB_RAMP_HOLD")
                                 _touch(0, sx, sy)
                             elif etype == 2 and state["down"]:
                                 sx, sy = _map_xy(ex, ey)
@@ -7725,6 +7736,7 @@ def main() -> int:
                             if _tap_ready and now >= state.get("next_tap", 0.0):
                                 state["next_tap"] = now + tap_every
                                 log.log("INPUT", f"scripted tap at ({tap_xy[0]:.0f},{tap_xy[1]:.0f})")
+                                rt._menu_input_seen = True
                                 _touch(0, tap_xy[0], tap_xy[1])
                                 _touch(1, tap_xy[0], tap_xy[1])
                         if _pokes and getattr(rt, "_loader_released", False):

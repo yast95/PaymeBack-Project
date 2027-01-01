@@ -1194,3 +1194,42 @@ ci-dessous ont été réellement lancées ; les résultats sont ceux observés d
       `0x404f02ec: ldr x4,[x19,#0x120]` puis `0x404f04ec: bl 0x404ce05c` → fault
       `0x404cfaac` (`[X4] 0x4f04ec hit#1/#2 thread=t18 x4=0x0 tbl=[0,0,0,0]`).
       Aucun faux pointeur ni table vide n'a été écrit à la main.
+
+
+86. **Session 2027-01-01 - accélération Dynarmic, `PB_RAMP_HOLD`, entrée en jeu réelle** :
+    - Gains de perf (dans `PaymeBack-Project-main/`, committés dans `65cee915`) :
+      stubs ARM64 natifs `lroundf`, `llrintf`, `rand_r`, `pthread_getspecific`,
+      `pthread_setspecific` (`runtime/arm64_stubs.py`) ; fast heap C++ et fast ctx C++
+      dans `a64_jit.dll` (stress/self-tests OK, bug `bytes_live` corrigé) ;
+      `VK_PRESENT_MODE_IMMEDIATE_KHR` forcé (fallback MAILBOX) dans `vk_bridge.cpp`.
+      FPS au menu/jeu : ~0,95 -> ~4-5 fps (run `hold` : 531 présents sur 320 s,
+      `[SUMMARY] C++ fast heap live=478 MiB`, 0 FAULT/UNIMPL).
+    - `PB_RAMP_HOLD=1` (opt-in dans `runtime/a64runtime.py`) : tant qu'aucune entrée
+      (pointeur fenêtre ou tap scripté) n'est vue après le loader release, le hook
+      ramp remet `draining=False` dès que `max_prog >= 0x100`, donc pas de drain ni
+      d'event 5 et l'écran titre reste affiché. `PB_RAMP_MENU_ST` passe à `0` par
+      défaut (le redirect vers l'écran `0x444fb0a8` restait noir car l'état 0 ne
+      tick/act rien quand `p1920==0`).
+    - Run `hold` (env validé : `PB_BACKEND=dynarmic`, `PB_RAMP_FIX=1`,
+      `PB_RAMP_HOLD=1`, `PB_RAMP_MENU_ST=0`, `PB_MENU_FIX=0`, `PB_FAST=1`,
+      `PB_LOG_SILENT=1`, `PB_VK_QUIET=1`, `PB_FPS=1`, `PB_FRAME_COUNT=1`,
+      `PB_HEAP_MB=4608`, `PB_POKE_REL='0x40313a70:0xd503201f:12;0x430560f0:1:20'`,
+      `PB_PRESENT_MODE=immediate`, `PB_TAP_AT='1212,80'`,
+      `PB_TAP_AFTER_RELEASE=25`, `PB_TAP_EVERY=8`, hold 320) : loader ready à ~162 s,
+      tap à ~192 s -> drain -> event 5 -> le jeu entre naturellement en gameplay 3D
+      interactif (objectifs type "Explore the basement", "Investigate the lover",
+      "Balance the scale", prompts `E / Read / Take`, objets manipulés) jusqu'à 320 s,
+      EXIT 0, ~4-5 fps (dernier FPSLOG 5,29 fps), aucun crash. Captures fenêtre :
+      `.tmp/view/hold_after_tap_4s.png`, `hold_after_tap_14s.png`, `hold_live.png`,
+      `hold_live2.png`.
+    - **Piège de diagnostic** : la capture BMP du swapchain (`PB_CAPTURE_DIR`) sort
+      noire sur de nombreux présents (alternance / timing de readback) alors que la
+      fenêtre réelle affiche correctement. Le "fondu au noir" du menu n'était donc pas
+      un bug de rendu : ne pas conclure depuis les BMP, vérifier avec
+      `.tmp/snap_window.py` (capture fenêtre) ou des snapshots. Les captures BMP
+      servent tout au plus à l'analyse de frames non noires.
+    - Analyse statique utile : `0x444fb0a8` = idx6 (écran titre cible de l'état 0x12),
+      `0x444fd250` = idx7 (affiché en état 0) ; `tick_screen` type 8
+      (`0x404355b4`) = fade `[x0+0x14]` + clamp `[x0+0x2034]` (1..3),
+      `201c=0, 2024=1, 2030=6`, pas du dessin ; `SetScreen` type 8 ne touche que des
+      globals audio/assets.
